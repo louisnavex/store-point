@@ -1,5 +1,6 @@
 import { redirect } from 'next/navigation';
 import { isRootUser, requireUser } from '@/lib/auth/guards';
+import { rolesLabel, rolesOf } from '@/lib/rbac';
 import { storesRepo, parseBrand } from '@/lib/db/repositories/stores.repo';
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { PageHeader } from '@/components/ui/page-header';
@@ -64,7 +65,7 @@ export default async function StoresPage() {
               <CardContent className="space-y-3">
                 {brand.tagline && <p className="text-sm italic text-muted-foreground">{brand.tagline}</p>}
                 <div className="text-sm">
-                  Your role: <span className="font-medium">{isRoot ? 'ROOT_ADMIN' : m?.role ?? 'No membership'}</span>
+                  Your role: <span className="font-medium">{isRoot ? rolesLabel(['ROOT_ADMIN']) : m ? rolesLabel(rolesOf(m)) : 'No membership'}</span>
                 </div>
                 {!active && <SwitchStoreButton storeId={s.id} />}
               </CardContent>

@@ -12,8 +12,8 @@ import { formatMoney, getCurrencySymbol } from '@/lib/utils';
 import { Calculator, Receipt, ShoppingCart, Wallet, TrendingDown } from 'lucide-react';
 
 export default async function CashUpPage() {
-  const { storeId, role } = await requireActiveStore();
-  if (!can(role, Permission.ReportsCashup)) {
+  const { storeId, roles } = await requireActiveStore();
+  if (!can(roles, Permission.ReportsCashup)) {
     return (
       <div>
         <PageHeader title="Daily cash-up" />

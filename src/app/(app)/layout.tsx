@@ -9,6 +9,7 @@ import { outboxRepo } from '@/lib/db/repositories/outbox.repo';
 import { getMongo } from '@/lib/db/mongo';
 import { env } from '@/env';
 import type { Role } from '@/lib/types';
+import { rolesOf } from '@/lib/rbac';
 import { messagingRepo } from '@/lib/db/repositories/messaging.repo';
 import { NotificationCenter } from '@/components/NotificationCenter';
 import { GlobalAnnouncementBanner } from '@/components/GlobalAnnouncementBanner';
@@ -20,13 +21,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Resolve root status and active membership from the authoritative database;
   // session membership snapshots are only presentation data.
   const root = await isRootUser(session);
-  const activeRole: Role | undefined = root
-    ? 'ROOT_ADMIN'
+  const activeRoles: Role[] = root
+    ? ['ROOT_ADMIN']
     : session.activeStoreId
-      ? membershipsRepo.activeRole(session.userId!, session.activeStoreId)?.role
-      : undefined;
-  // If role is missing, defer to /stores to pick one.
-  if (!session.activeStoreId || !activeRole) redirect('/stores');
+      ? membershipsRepo.activeRoles(session.userId!, session.activeStoreId)
+      : [];
+  // If no role, defer to /stores to pick one.
+  if (!session.activeStoreId || activeRoles.length === 0) redirect('/stores');
 
   const store = storesRepo.byId(session.activeStoreId);
   if (!store) redirect('/stores');
@@ -34,10 +35,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   // Refresh membership store names from DB — session caches them at login
   // and they go stale when the store name is changed via Brand settings.
   const freshMemberships = root
-    ? storesRepo.list().map((s) => ({ storeId: s.id, storeName: s.name, role: 'ROOT_ADMIN' as const }))
+    ? storesRepo.list().map((s) => ({ storeId: s.id, storeName: s.name, role: 'ROOT_ADMIN' as const, roles: ['ROOT_ADMIN' as Role] }))
     : membershipsRepo.forUser(session.userId!).map((m) => {
       const s = storesRepo.byId(m.storeId);
-      return { storeId: m.storeId, storeName: s?.name ?? m.storeId, role: m.role };
+      return { storeId: m.storeId, storeName: s?.name ?? m.storeId, role: m.role, roles: rolesOf(m) };
     });
 
   const brand = parseBrand(store.brandJson);
@@ -67,13 +68,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <NotificationCenter />
       <GlobalAnnouncementBanner announcements={globalAnnouncements} />
       <div className="flex min-h-screen">
-        <Sidebar role={activeRole} storeName={store.name} storeLogo={brand.logoDataUrl} isMultiStore={isMultiStore} unreadMessages={unreadMessages} />
+        <Sidebar roles={activeRoles} storeName={store.name} storeLogo={brand.logoDataUrl} isMultiStore={isMultiStore} unreadMessages={unreadMessages} />
         <div className="flex min-w-0 flex-1 flex-col">
           <Topbar
             user={{ name: session.name ?? '', email: session.email ?? '' }}
             memberships={freshMemberships}
             activeStoreId={session.activeStoreId}
-            activeRole={activeRole}
+            activeRoles={activeRoles}
             isMultiStore={isMultiStore}
             syncStatus={{ state: online ? 'online' : 'offline', pending }}
           />

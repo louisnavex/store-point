@@ -1,8 +1,7 @@
 'use server';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { requireUser } from '@/lib/auth/guards';
-import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
+import { activeRolesFor, requireUser } from '@/lib/auth/guards';
 import { salesRepo } from '@/lib/db/repositories/sales.repo';
 import { can } from '@/lib/rbac';
 import { Permission } from '@/lib/rbac';
@@ -30,9 +29,9 @@ export async function checkout(_prev: unknown, fd: FormData): Promise<CheckoutAc
   if (!session.userId) return { ok: false, error: 'Unauthorized' };
   if (!session.activeStoreId) return { ok: false, error: 'No active store' };
 
-  const membership = membershipsRepo.activeRole(session.userId, session.activeStoreId);
-  if (!membership) return { ok: false, error: 'Not a member of this store' };
-  if (!can(membership.role, Permission.SalesCreate)) {
+  const roles = await activeRolesFor(session, session.activeStoreId);
+  if (!roles) return { ok: false, error: 'Not a member of this store' };
+  if (!can(roles, Permission.SalesCreate)) {
     return { ok: false, error: 'You do not have permission to make sales' };
   }
 

@@ -1,5 +1,5 @@
 import { requireActiveStore, can } from '@/lib/auth/guards';
-import { Permission } from '@/lib/rbac';
+import { Permission, primaryRole, rolesOf } from '@/lib/rbac';
 import { usersRepo } from '@/lib/db/repositories/users.repo';
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { messagingRepo } from '@/lib/db/repositories/messaging.repo';
@@ -15,7 +15,8 @@ interface PageProps {
 
 export default async function MessagesPage({ searchParams }: PageProps) {
   const sp = await searchParams;
-  const { storeId, role, session } = await requireActiveStore();
+  const { storeId, roles, session } = await requireActiveStore();
+  const actorIsRoot = roles.includes('ROOT_ADMIN');
   const channels = messagingRepo.ensureDefaultChannels(storeId, session.userId!);
   const directConversations = messagingRepo.listDirectConversations(storeId, session.userId!);
   const selectedDirect = sp.dm ? directConversations.find((conversation) => conversation.channel.id === sp.dm) ?? null : null;
@@ -25,14 +26,18 @@ export default async function MessagesPage({ searchParams }: PageProps) {
   }
 
   const messages = messagingRepo.listMessages(storeId, selected.id, { search: sp.q }, session.userId!);
-  const directTargets: DirectTarget[] = can(role, Permission.MessagingDirect)
+  const directTargets: DirectTarget[] = can(roles, Permission.MessagingDirect)
     ? membershipsRepo.forStore(storeId)
         .filter((membership) => membership.userId !== session.userId)
+        .filter((membership) => {
+          const u = usersRepo.byId(membership.userId);
+          return u ? (actorIsRoot || u.isRoot !== 1) : false;
+        })
         .map((membership) => usersRepo.byId(membership.userId) ? {
           id: membership.userId,
           name: usersRepo.byId(membership.userId)!.name,
           email: usersRepo.byId(membership.userId)!.email,
-          role: membership.role,
+          role: primaryRole(rolesOf(membership)),
         } : null)
         .filter((target): target is DirectTarget => !!target)
     : [];
@@ -44,11 +49,11 @@ export default async function MessagesPage({ searchParams }: PageProps) {
       authorInitial: (author?.name ?? '?').slice(0, 1).toUpperCase(),
       acknowledged: message.requiresAck ? messagingRepo.hasAcknowledged(message.id, session.userId!) : false,
       seen: messagingRepo.hasBeenSeenByOther(storeId, message.id, session.userId!),
-      acknowledgmentCount: message.requiresAck && can(role, Permission.MessagingAudit) ? messagingRepo.acknowledgmentCount(storeId, message.id) : undefined,
+      acknowledgmentCount: message.requiresAck && can(roles, Permission.MessagingAudit) ? messagingRepo.acknowledgmentCount(storeId, message.id) : undefined,
     };
   });
   const unread = messagingRepo.unreadSummary(storeId, session.userId!);
-  const audit = can(role, Permission.MessagingAudit)
+  const audit = can(roles, Permission.MessagingAudit)
     ? messagingRepo.auditForStore(storeId, 12).map((entry) => ({
         ...entry,
         actorName: usersRepo.byId(entry.actorId)?.name ?? 'Former team member',
@@ -63,7 +68,7 @@ export default async function MessagesPage({ searchParams }: PageProps) {
           <span className="flex flex-wrap items-center gap-2">
             Coordinate store operations in one place.
             <Badge variant="secondary"><MessageSquare className="mr-1 h-3 w-3" /> {unread.total} unread</Badge>
-            {can(role, Permission.MessagingAudit) && <Badge variant="outline"><ShieldCheck className="mr-1 h-3 w-3" /> Audit enabled</Badge>}
+            {can(roles, Permission.MessagingAudit) && <Badge variant="outline"><ShieldCheck className="mr-1 h-3 w-3" /> Audit enabled</Badge>}
           </span>
         }
       />
@@ -72,17 +77,17 @@ export default async function MessagesPage({ searchParams }: PageProps) {
         directConversations={directConversations}
         directTargets={directTargets}
         selectedDirect={selectedDirect}
-        canStartDirect={can(role, Permission.MessagingDirect)}
-        canDirectReply={can(role, Permission.MessagingRead)}
+        canStartDirect={can(roles, Permission.MessagingDirect)}
+        canDirectReply={can(roles, Permission.MessagingRead)}
         selectedChannelId={selected.id}
         messages={messageViews}
         query={sp.q ?? ''}
         unread={unread}
         currentUserId={session.userId!}
-        canWrite={can(role, Permission.MessagingWrite)}
-        canAnnounce={can(role, Permission.MessagingAnnouncement)}
-        canModerate={can(role, Permission.MessagingModerate)}
-        canAudit={can(role, Permission.MessagingAudit)}
+        canWrite={can(roles, Permission.MessagingWrite)}
+        canAnnounce={can(roles, Permission.MessagingAnnouncement)}
+        canModerate={can(roles, Permission.MessagingModerate)}
+        canAudit={can(roles, Permission.MessagingAudit)}
         audit={audit}
         totalMembers={membershipsRepo.forStore(storeId).length}
       />

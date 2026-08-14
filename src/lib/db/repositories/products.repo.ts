@@ -13,6 +13,8 @@ export interface CreateProductInput {
   stockQty: number;
   lowStockThreshold?: number;
   active?: boolean;
+  /** When false, this is a service: no stock tracking. Defaults to true. */
+  trackStock?: boolean;
 }
 
 export interface UpdateProductInput {
@@ -24,6 +26,7 @@ export interface UpdateProductInput {
   stockQty?: number;
   lowStockThreshold?: number;
   active?: boolean;
+  trackStock?: boolean;
 }
 
 export const productsRepo = {
@@ -61,6 +64,7 @@ export const productsRepo = {
       .prepare<[string, number], Product>(
         `SELECT * FROM products
          WHERE storeId = ? AND deletedAt IS NULL AND active = 1
+           AND trackStock = 1
            AND stockQty <= lowStockThreshold
          ORDER BY stockQty ASC LIMIT ?`,
       )
@@ -82,13 +86,14 @@ export const productsRepo = {
         stockQty: input.stockQty,
         lowStockThreshold: input.lowStockThreshold ?? 5,
         active: input.active === false ? 0 : 1,
+        trackStock: input.trackStock === false ? 0 : 1,
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
       };
       d.prepare(
-        `INSERT INTO products(id,storeId,sku,name,description,costCents,sellCents,stockQty,lowStockThreshold,active,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO products(id,storeId,sku,name,description,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         p.id,
         p.storeId,
@@ -100,6 +105,7 @@ export const productsRepo = {
         p.stockQty,
         p.lowStockThreshold,
         p.active,
+        p.trackStock,
         p.createdAt,
         p.updatedAt,
       );
@@ -128,11 +134,12 @@ export const productsRepo = {
         // Stock is intentionally excluded: inventory movements must use adjustStock().
         lowStockThreshold: patch.lowStockThreshold ?? cur.lowStockThreshold,
         active: patch.active === undefined ? cur.active : patch.active ? 1 : 0,
+        trackStock: patch.trackStock === undefined ? cur.trackStock : patch.trackStock ? 1 : 0,
         updatedAt: nowISO(),
       };
       d.prepare(
         `UPDATE products
-         SET sku=?, name=?, description=?, costCents=?, sellCents=?, stockQty=?, lowStockThreshold=?, active=?, updatedAt=?
+         SET sku=?, name=?, description=?, costCents=?, sellCents=?, stockQty=?, lowStockThreshold=?, active=?, trackStock=?, updatedAt=?
          WHERE id=?`,
       ).run(
         next.sku,
@@ -143,6 +150,7 @@ export const productsRepo = {
         next.stockQty,
         next.lowStockThreshold,
         next.active,
+        next.trackStock,
         next.updatedAt,
         id,
       );
@@ -169,6 +177,7 @@ export const productsRepo = {
         )
         .get(storeId, id);
       if (!cur) return { result: undefined, outbox: [] };
+      if (cur.trackStock === 0) throw new Error(`"${cur.name}" is a service and doesn't track stock.`);
       const cleanReason = reason.trim();
       if (!cleanReason) throw new Error('A reason is required for every stock adjustment.');
       if (!Number.isInteger(delta) || delta === 0) throw new Error('Stock adjustment must be a non-zero whole number.');

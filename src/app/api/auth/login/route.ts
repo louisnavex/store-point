@@ -4,6 +4,7 @@ import { usersRepo } from '@/lib/db/repositories/users.repo';
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
 import { verifyPassword } from '@/lib/auth/password';
+import { rolesOf } from '@/lib/rbac';
 import { getSession } from '@/lib/auth/guards';
 import { loginThrottle, clearLoginThrottle } from '@/lib/auth/throttle';
 import { auditRepo } from '@/lib/db/repositories/audit.repo';
@@ -53,7 +54,7 @@ export async function POST(req: Request) {
 
   const memberships = membershipsRepo.forUser(user.id).map((m) => {
     const s = storesRepo.byId(m.storeId);
-    return { storeId: m.storeId, storeName: s?.name ?? 'Unknown', role: m.role };
+    return { storeId: m.storeId, storeName: s?.name ?? 'Unknown', role: m.role, roles: rolesOf(m) };
   });
 
   const session = await getSession();

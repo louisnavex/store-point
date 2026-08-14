@@ -7,17 +7,18 @@ import { z } from 'zod';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { SelectInput } from '@/components/ui/select';
 import { FormLabel } from '@/components/ui/label';
 import { addStaff } from './actions';
-import { ROLE_LABEL } from '@/lib/rbac';
+import { RoleMultiSelect } from './role-multi-select';
 import type { Role } from '@/lib/types';
+
+const roleEnum = z.enum(['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER']);
 
 const schema = z.object({
   name: z.string().min(1),
   email: z.string().email(),
   password: z.string().min(6, 'Min 6 chars'),
-  role: z.enum(['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER']),
+  roles: z.array(roleEnum).min(1, 'Pick at least one role'),
 });
 type V = z.infer<typeof schema>;
 
@@ -33,7 +34,7 @@ export function AddStaffForm({
   const router = useRouter();
   const { control, register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<V>({
     resolver: zodResolver(schema),
-    defaultValues: { name: '', email: '', password: '', role: 'SALES_AGENT' },
+    defaultValues: { name: '', email: '', password: '', roles: ['SALES_AGENT'] },
   });
 
   async function onSubmit(v: V) {
@@ -63,18 +64,19 @@ export function AddStaffForm({
         {errors.password && <p className="mt-1 text-xs text-destructive">{errors.password.message}</p>}
       </div>
       <div>
-        <FormLabel required hint="Determines what this person can see and do in the store">Role</FormLabel>
+        <FormLabel required hint="Permissions are the union of every role you pick">Roles</FormLabel>
         <Controller
           control={control}
-          name="role"
+          name="roles"
           render={({ field }) => (
-            <SelectInput
+            <RoleMultiSelect
               value={field.value}
-              onValueChange={field.onChange}
-              options={availableRoles.map((r) => ({ value: r, label: ROLE_LABEL[r] }))}
+              onChange={field.onChange}
+              options={availableRoles}
             />
           )}
         />
+        {errors.roles && <p className="mt-1 text-xs text-destructive">{errors.roles.message}</p>}
       </div>
       <Button type="submit" disabled={isSubmitting} className="w-full">
         {isSubmitting ? 'Adding…' : 'Add to staff'}

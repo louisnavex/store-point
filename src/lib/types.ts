@@ -164,7 +164,10 @@ export interface Membership {
   id: string;
   userId: string;
   storeId: string;
+  /** Primary role — used for display and ordering; kept for backward-compat. */
   role: Role;
+  /** JSON array of all assigned roles; the union of their permissions applies. */
+  rolesJson: string;
   active: 0 | 1;
   createdAt: string;
   updatedAt: string;
@@ -253,6 +256,8 @@ export interface Product {
   stockQty: number;
   lowStockThreshold: number;
   active: 0 | 1;
+  /** 1 = inventoried physical item; 0 = service (no stock tracking). */
+  trackStock: 0 | 1;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;

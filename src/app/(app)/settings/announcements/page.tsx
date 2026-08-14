@@ -10,8 +10,8 @@ import { Megaphone, ShieldCheck } from 'lucide-react';
 import { GlobalAnnouncementForm } from './global-announcement-form';
 
 export default async function GlobalAnnouncementsPage() {
-  const { session, role } = await requireActiveStore();
-  if (!(await isRootUser(session)) || !can(role, Permission.GlobalAnnouncementManage)) redirect('/dashboard');
+  const { session, roles } = await requireActiveStore();
+  if (!(await isRootUser(session)) || !can(roles, Permission.GlobalAnnouncementManage)) redirect('/dashboard');
   const announcements = globalAnnouncementsRepo.list(50);
   const audit = globalAnnouncementsRepo.audit(12);
 

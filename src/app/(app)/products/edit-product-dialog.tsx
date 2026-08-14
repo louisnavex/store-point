@@ -22,6 +22,7 @@ interface ProductData {
   stockQty: number;
   lowStockThreshold: number;
   active: boolean;
+  trackStock: boolean;
 }
 
 export function EditProductDialog({
@@ -62,6 +63,7 @@ export function EditProductDialog({
             stockQty: product.stockQty,
             lowStockThreshold: product.lowStockThreshold,
             active: product.active,
+            trackStock: product.trackStock,
           }}
           onClose={() => setOpen(false)}
         />

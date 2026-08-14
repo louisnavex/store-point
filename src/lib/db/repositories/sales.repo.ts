@@ -126,6 +126,7 @@ export const salesRepo = {
         product: import('../../types').Product;
         nextQty: number;
         line: CartLine;
+        tracksStock: boolean;
       }> = [];
       for (const line of input.lines) {
         const p = d
@@ -135,9 +136,11 @@ export const salesRepo = {
           .get(input.storeId, line.productId);
         if (!p) throw new Error(`Product ${line.productId} not found`);
         if (!p.active) throw new Error(`Product ${p.name} is inactive`);
-        const nextQty = p.stockQty - line.qty;
-        if (nextQty < 0) throw new Error(`Insufficient stock for ${p.name}`);
-        validatedLines.push({ product: p, nextQty, line });
+        // Services (trackStock = 0) skip the inventory check and decrement.
+        const tracksStock = p.trackStock === 1;
+        const nextQty = tracksStock ? p.stockQty - line.qty : p.stockQty;
+        if (tracksStock && nextQty < 0) throw new Error(`Insufficient stock for ${p.name}`);
+        validatedLines.push({ product: p, nextQty, line, tracksStock });
         subtotal += p.sellCents * line.qty;
         items.push({
           id: newId(),
@@ -200,19 +203,21 @@ export const salesRepo = {
       const outbox: import('./_tx').OutboxEntry[] = [];
       outbox.push({ op: 'upsert', collection: 'Sale', docId: saleId, payload: sale });
       for (let i = 0; i < validatedLines.length; i++) {
-        const { product: p, nextQty } = validatedLines[i]!;
+        const { product: p, nextQty, tracksStock } = validatedLines[i]!;
         const it = items[i]!;
-        d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(
-          nextQty,
-          now,
-          p.id,
-        );
-        outbox.push({
-          op: 'upsert',
-          collection: 'Product',
-          docId: p.id,
-          payload: { ...p, stockQty: nextQty, updatedAt: now },
-        });
+        if (tracksStock) {
+          d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(
+            nextQty,
+            now,
+            p.id,
+          );
+          outbox.push({
+            op: 'upsert',
+            collection: 'Product',
+            docId: p.id,
+            payload: { ...p, stockQty: nextQty, updatedAt: now },
+          });
+        }
         d.prepare(
           `INSERT INTO sale_items(id,saleId,productId,productName,productSku,qty,sellCentsSnapshot,lineTotalCents)
            VALUES(?,?,?,?,?,?,?,?)`,
@@ -274,13 +279,13 @@ export const salesRepo = {
         if (line.qty <= 0 || line.qty > si.qty) throw new Error('Invalid refund qty');
         const refundCents = line.qty * si.sellCentsSnapshot;
         totalRefund += refundCents;
-        // restock
+        // restock (services never restock — they have no inventory)
         const p = d
           .prepare<[string], import('../../types').Product>(
             'SELECT * FROM products WHERE id = ?',
           )
           .get(si.productId);
-        if (p) {
+        if (p && p.trackStock === 1) {
           const nextQty = p.stockQty + line.qty;
           d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(
             nextQty,

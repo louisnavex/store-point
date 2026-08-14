@@ -4,7 +4,7 @@ import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { getIronSession, type IronSession } from 'iron-session';
 import { sessionOptions, type SessionData } from './session';
-import { can as roleCan, canAny as roleCanAny, type PermissionKey } from '../rbac';
+import { can as roleCan, canAny as roleCanAny, type PermissionKey, primaryRole, rolesOf } from '../rbac';
 import type { Role } from '../types';
 import { membershipsRepo } from '../db/repositories/memberships.repo';
 import { usersRepo } from '../db/repositories/users.repo';
@@ -42,6 +42,7 @@ export async function requireActiveStore(): Promise<{
   session: IronSession<SessionData>;
   storeId: string;
   role: Role;
+  roles: Role[];
 }> {
   const s = await requireUser();
   const userId = s.userId!;
@@ -50,9 +51,9 @@ export async function requireActiveStore(): Promise<{
 
   // Verify the membership still exists in DB — the session cookie may be stale
   // if a manager suspended or removed the user from this store.
-  const dbRole = membershipsRepo.activeRole(userId, storeId);
+  const membership = membershipsRepo.activeRole(userId, storeId);
   const root = await isRootUser(s);
-  if (!dbRole && !root) {
+  if (!membership && !root) {
     // Membership was revoked — clear stale activeStoreId and re-route.
     // No need to filter session.memberships here; the /stores page queries
     // the DB directly and will show the user's real remaining stores.
@@ -62,8 +63,26 @@ export async function requireActiveStore(): Promise<{
   }
 
   // Root is a platform-scoped superuser and may cross into any existing store;
-  // all other roles must use the active membership's database role.
-  return { session: s, storeId, role: root ? 'ROOT_ADMIN' : dbRole!.role };
+  // all other roles use the union of their active membership's assigned roles.
+  const roles = root ? ['ROOT_ADMIN' as Role] : rolesOf(membership);
+  return { session: s, storeId, role: primaryRole(roles), roles };
+}
+
+/**
+ * Resolve a user's effective roles in a store from the authoritative database.
+ * Returns undefined when the user has no active membership there and is not root.
+ * Used by server actions that need permission checks without the redirects of
+ * `requireActiveStore`.
+ */
+export async function activeRolesFor(
+  session: IronSession<SessionData>,
+  storeId: string,
+): Promise<Role[] | undefined> {
+  if (!session.userId) return undefined;
+  if (await isRootUser(session)) return ['ROOT_ADMIN'];
+  const membership = membershipsRepo.activeRole(session.userId, storeId);
+  if (!membership) return undefined;
+  return rolesOf(membership);
 }
 
 /**
@@ -82,9 +101,9 @@ export async function requireRoot(): Promise<IronSession<SessionData>> {
   return s;
 }
 
-export function can(role: Role | undefined, perm: PermissionKey): boolean {
+export function can(role: Role | Role[] | undefined, perm: PermissionKey): boolean {
   return roleCan(role, perm);
 }
-export function canAny(role: Role | undefined, perms: PermissionKey[]): boolean {
+export function canAny(role: Role | Role[] | undefined, perms: PermissionKey[]): boolean {
   return roleCanAny(role, perms);
 }

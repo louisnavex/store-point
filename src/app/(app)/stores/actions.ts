@@ -40,10 +40,10 @@ export async function createStore(_prev: unknown, fd: FormData) {
     currency: parsed.data.currency,
     brand: { currencySymbol: parsed.data.currencySymbol || undefined },
   });
-  membershipsRepo.upsert(session.userId, store.id, 'ROOT_ADMIN');
+  membershipsRepo.upsert(session.userId, store.id, ['ROOT_ADMIN']);
   session.memberships = [
     ...(session.memberships ?? []),
-    { storeId: store.id, storeName: store.name, role: 'ROOT_ADMIN' },
+    { storeId: store.id, storeName: store.name, role: 'ROOT_ADMIN', roles: ['ROOT_ADMIN'] },
   ];
   session.activeStoreId = store.id;
   await session.save();

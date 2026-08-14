@@ -9,9 +9,9 @@ import { PageHeader } from '@/components/ui/page-header';
 import { PosClient } from './pos-client';
 
 export default async function PosPage() {
-  const { storeId, role } = await requireActiveStore();
+  const { storeId, roles } = await requireActiveStore();
 
-  if (!can(role, Permission.SalesCreate)) {
+  if (!can(roles, Permission.SalesCreate)) {
     redirect('/dashboard');
   }
 
@@ -39,6 +39,7 @@ export default async function PosPage() {
           stockQty: p.stockQty,
           lowStockThreshold: p.lowStockThreshold,
           active: p.active,
+          trackStock: p.trackStock,
         }))}
         customers={customers.map((c) => ({
           id: c.id,

@@ -3,6 +3,7 @@ import { getDB } from '../sqlite';
 import { nowISO, type Membership, type Role } from '../../types';
 import { newId } from '../../ids';
 import { writeTx } from './_tx';
+import { normalizeRoles, primaryRole, rolesOf } from '../../rbac';
 
 export const membershipsRepo = {
   forUser(userId: string): Membership[] {
@@ -30,7 +31,15 @@ export const membershipsRepo = {
       .get(userId, storeId);
   },
 
-  upsert(userId: string, storeId: string, role: Role): Membership {
+  /** Effective role list for a user in a store (union of all assigned roles). */
+  activeRoles(userId: string, storeId: string): Role[] {
+    return rolesOf(this.activeRole(userId, storeId));
+  },
+
+  upsert(userId: string, storeId: string, roles: Role | Role[]): Membership {
+    const assigned = normalizeRoles(roles);
+    const role: Role = primaryRole(assigned);
+    const rolesJson = JSON.stringify(assigned);
     return writeTx((d) => {
       const existing = d
         .prepare<[string, string], Membership>(
@@ -41,11 +50,13 @@ export const membershipsRepo = {
         const next: Membership = {
           ...existing,
           role,
+          rolesJson,
           active: 1,
           updatedAt: nowISO(),
         };
-        d.prepare('UPDATE memberships SET role=?, active=1, updatedAt=? WHERE id=?').run(
+        d.prepare('UPDATE memberships SET role=?, rolesJson=?, active=1, updatedAt=? WHERE id=?').run(
           next.role,
+          next.rolesJson,
           next.updatedAt,
           existing.id,
         );
@@ -61,15 +72,16 @@ export const membershipsRepo = {
         userId,
         storeId,
         role,
+        rolesJson,
         active: 1,
         createdAt: nowISO(),
         updatedAt: nowISO(),
         deletedAt: null,
       };
       d.prepare(
-        `INSERT INTO memberships(id,userId,storeId,role,active,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?)`,
-      ).run(m.id, m.userId, m.storeId, m.role, m.active, m.createdAt, m.updatedAt);
+        `INSERT INTO memberships(id,userId,storeId,role,rolesJson,active,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?)`,
+      ).run(m.id, m.userId, m.storeId, m.role, m.rolesJson, m.active, m.createdAt, m.updatedAt);
       return {
         result: m,
         outbox: [{ op: 'upsert', collection: 'Membership', docId: m.id, payload: m }],

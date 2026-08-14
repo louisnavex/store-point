@@ -1,11 +1,10 @@
 'use server';
 import { z } from 'zod';
-import { requireUser } from '@/lib/auth/guards';
+import { activeRolesFor, requireUser } from '@/lib/auth/guards';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
 import { can } from '@/lib/rbac';
 import { Permission } from '@/lib/rbac';
 import { revalidatePath } from 'next/cache';
-import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 
 const schema = z.object({
   storeName: z.string().min(1).max(120),
@@ -22,8 +21,8 @@ export async function saveBrand(
 ) {
   const session = await requireUser();
   if (!session.userId || session.activeStoreId !== storeId) return { error: 'Unauthorized' };
-  const m = membershipsRepo.activeRole(session.userId, storeId);
-  if (!can(m?.role, Permission.StoreBrand)) return { error: 'Not allowed' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.StoreBrand)) return { error: 'Not allowed' };
   const parsed = schema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 

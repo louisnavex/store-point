@@ -243,13 +243,13 @@ function saveCollapsed(v: boolean) {
 }
 
 export function Sidebar({
-  role,
+  roles,
   storeName,
   storeLogo,
   isMultiStore,
   unreadMessages = 0,
 }: {
-  role: Role;
+  roles: Role[];
   storeName: string;
   storeLogo?: string;
   isMultiStore: boolean;
@@ -265,7 +265,7 @@ export function Sidebar({
   const [mobileOpen, setMobileOpen] = useState(false);
   const initialPathname = useRef(pathname);
   const items = NAV.filter((n) =>
-    n.roles.includes(role) && (n.href !== '/stores' || isMultiStore),
+    n.roles.some((r) => roles.includes(r)) && (n.href !== '/stores' || isMultiStore),
   ).map((item) => item.href === '/messages' ? { ...item, badge: unreadMessages } : item);
   const activeCategory = items.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.category;
 

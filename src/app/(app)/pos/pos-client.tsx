@@ -38,6 +38,7 @@ interface ProductLite {
   stockQty: number;
   lowStockThreshold: number;
   active: 0 | 1;
+  trackStock: 0 | 1;
 }
 
 interface CustomerLite {
@@ -101,14 +102,15 @@ export function PosClient({ storeId, currency, currencySymbol, products, custome
       toast.error(`${p.name} is inactive`);
       return;
     }
-    if (p.stockQty <= 0) {
+    const isService = p.trackStock === 0;
+    if (!isService && p.stockQty <= 0) {
       toast.error(`${p.name} is out of stock`);
       return;
     }
     setCart((c) => {
       const found = c.find((l) => l.productId === p.id);
       if (found) {
-        if (found.qty + 1 > p.stockQty) {
+        if (!isService && found.qty + 1 > p.stockQty) {
           toast.error(`Only ${p.stockQty} in stock for ${p.name}`);
           return c;
         }
@@ -122,7 +124,7 @@ export function PosClient({ storeId, currency, currencySymbol, products, custome
       c.map((l) => {
         if (l.productId !== productId) return l;
         const p = products.find((x) => x.id === productId)!;
-        if (l.qty + 1 > p.stockQty) {
+        if (p.trackStock === 1 && l.qty + 1 > p.stockQty) {
           toast.error(`Only ${p.stockQty} in stock`);
           return l;
         }
@@ -289,8 +291,9 @@ export function PosClient({ storeId, currency, currencySymbol, products, custome
           ) : (
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
               {filtered.map((p) => {
-                const low = p.stockQty <= p.lowStockThreshold;
-                const out = p.stockQty <= 0;
+                const isService = p.trackStock === 0;
+                const low = !isService && p.stockQty <= p.lowStockThreshold;
+                const out = !isService && p.stockQty <= 0;
                 return (
                   <button
                     key={p.id}
@@ -316,7 +319,11 @@ export function PosClient({ storeId, currency, currencySymbol, products, custome
                     )}
                     <div className="mt-1 flex w-full items-end justify-between">
                       <span className="text-base font-bold">{formatMoney(p.sellCents, currency, currencySymbol)}</span>
-                      <Badge variant="muted" className="text-[10px]">Qty: {p.stockQty}</Badge>
+                      {isService ? (
+                        <Badge variant="muted" className="text-[10px]">Service</Badge>
+                      ) : (
+                        <Badge variant="muted" className="text-[10px]">Qty: {p.stockQty}</Badge>
+                      )}
                     </div>
                   </button>
                 );

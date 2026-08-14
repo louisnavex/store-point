@@ -12,7 +12,7 @@ export interface SessionData {
   /** Active store picked via switcher. */
   activeStoreId?: string;
   /** All memberships cached at login. */
-  memberships?: Array<{ storeId: string; storeName: string; role: Role }>;
+  memberships?: Array<{ storeId: string; storeName: string; role: Role; roles: Role[] }>;
 }
 
 export const SESSION_COOKIE = 'storepoint_session';

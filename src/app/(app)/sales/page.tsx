@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { requireActiveStore, can } from '@/lib/auth/guards';
 import { Permission } from '@/lib/rbac';
 import { salesRepo } from '@/lib/db/repositories/sales.repo';
@@ -16,7 +17,8 @@ import { ShoppingCart } from 'lucide-react';
 import { formatMoney, getCurrencySymbol } from '@/lib/utils';
 
 export default async function SalesListPage() {
-  const { storeId } = await requireActiveStore();
+  const { storeId, roles } = await requireActiveStore();
+  if (!can(roles, Permission.SalesRead)) redirect('/dashboard');
   const store = storesRepo.byId(storeId)!;
   const sym = getCurrencySymbol(store.brandJson);
   const sales = salesRepo.list(storeId, 100);

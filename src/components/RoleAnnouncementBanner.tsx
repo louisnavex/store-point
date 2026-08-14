@@ -2,12 +2,12 @@
 import { useEffect, useState } from 'react';
 import { X, Lightbulb } from 'lucide-react';
 import type { Role } from '@/lib/types';
-import { ROLE_DESCRIPTION, can, Permission } from '@/lib/rbac';
+import { ROLE_DESCRIPTION, can, Permission, primaryRole, rolesLabel } from '@/lib/rbac';
 
 const STORAGE_PREFIX = 'storepoint:dismissed:role-overview:';
 
 interface Props {
-  role: Role;
+  roles: Role[];
   storeName: string;
   userName: string;
 }
@@ -17,25 +17,26 @@ interface Props {
  * and how to be effective in the store. Persists per-role so a
  * role change re-shows the banner. Hidden for ROOT_ADMIN.
  */
-export function RoleAnnouncementBanner({ role, storeName, userName }: Props) {
+export function RoleAnnouncementBanner({ roles, storeName, userName }: Props) {
   const [visible, setVisible] = useState(false);
+  const role = primaryRole(roles);
 
   useEffect(() => {
-    if (role === 'ROOT_ADMIN') return;
+    if (roles.includes('ROOT_ADMIN')) return;
     try {
-      const key = STORAGE_PREFIX + role;
+      const key = STORAGE_PREFIX + roles.join('+');
       if (window.localStorage.getItem(key) === '1') return;
     } catch {
       /* localStorage may be blocked — show the banner anyway */
     }
     setVisible(true);
-  }, [role]);
+  }, [roles]);
 
   if (!visible) return null;
 
   function dismiss() {
     try {
-      window.localStorage.setItem(STORAGE_PREFIX + role, '1');
+      window.localStorage.setItem(STORAGE_PREFIX + roles.join('+'), '1');
     } catch {
       /* ignore */
     }
@@ -45,8 +46,8 @@ export function RoleAnnouncementBanner({ role, storeName, userName }: Props) {
   // Derive UI hints from the RBAC table, not raw role names, so if the
   // permission matrix shifts the banner stays correctly aligned with the
   // rest of the app.
-  const canSell = can(role, Permission.SalesCreate);
-  const canManageStaff = can(role, Permission.UsersManage);
+  const canSell = can(roles, Permission.SalesCreate);
+  const canManageStaff = can(roles, Permission.UsersManage);
 
   return (
     <div
@@ -59,7 +60,7 @@ export function RoleAnnouncementBanner({ role, storeName, userName }: Props) {
         <div className="flex items-center gap-2">
           <span className="text-base font-semibold">Welcome, {userName}!</span>
           <span className="rounded-full bg-sky-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-            {role.replace('_', ' ')}
+            {rolesLabel(roles).replace('_', ' ')}
           </span>
           <span className="text-xs text-sky-700">on {storeName}</span>
         </div>

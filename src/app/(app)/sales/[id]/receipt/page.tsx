@@ -1,6 +1,8 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { requireActiveStore } from '@/lib/auth/guards';
+import { redirect } from 'next/navigation';
+import { requireActiveStore, can } from '@/lib/auth/guards';
+import { Permission } from '@/lib/rbac';
 import { salesRepo } from '@/lib/db/repositories/sales.repo';
 import { storesRepo, parseBrand } from '@/lib/db/repositories/stores.repo';
 import { customersRepo } from '@/lib/db/repositories/customers.repo';
@@ -15,7 +17,8 @@ interface PageProps {
 
 export default async function ReceiptPage({ params }: PageProps) {
   const { id } = await params;
-  const { storeId } = await requireActiveStore();
+  const { storeId, roles } = await requireActiveStore();
+  if (!can(roles, Permission.SalesRead)) redirect('/dashboard');
   const store = storesRepo.byId(storeId)!;
   const sale = salesRepo.byId(storeId, id);
   if (!sale) notFound();

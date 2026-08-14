@@ -15,26 +15,27 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Badge } from '@/components/ui/badge';
 import type { Role } from '@/lib/types';
-import { ROLE_LABEL } from '@/lib/rbac';
+import { rolesLabel } from '@/lib/rbac';
 
 interface Membership {
   storeId: string;
   storeName: string;
   role: Role;
+  roles: Role[];
 }
 
 export function Topbar({
   user,
   memberships,
   activeStoreId,
-  activeRole,
+  activeRoles,
   isMultiStore,
   syncStatus,
 }: {
   user: { name: string; email: string };
   memberships: Membership[];
   activeStoreId: string;
-  activeRole: Role;
+  activeRoles: Role[];
   isMultiStore: boolean;
   syncStatus: { state: 'online' | 'offline'; pending: number };
 }) {
@@ -135,7 +136,7 @@ export function Topbar({
                   <div className="flex w-full items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium">{m.storeName}</div>
-                      <div className="text-xs text-muted-foreground">{ROLE_LABEL[m.role]}</div>
+                      <div className="text-xs text-muted-foreground">{rolesLabel(m.roles)}</div>
                     </div>
                     {m.storeId === activeStoreId && <CheckCircle2 className="h-4 w-4 text-primary" />}
                   </div>
@@ -160,7 +161,7 @@ export function Topbar({
               </div>
               <div className="hidden text-left sm:block">
                 <div className="text-xs font-semibold leading-none">{user.name}</div>
-                <div className="text-[10px] leading-none text-muted-foreground">{ROLE_LABEL[activeRole]}</div>
+                <div className="text-[10px] leading-none text-muted-foreground">{rolesLabel(activeRoles)}</div>
               </div>
               <ChevronDown className="hidden h-3.5 w-3.5 opacity-70 sm:block" />
             </Button>

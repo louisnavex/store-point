@@ -31,13 +31,18 @@ import { drainOutbox } from '../src/lib/sync';
 const cfg = env();
 
 // Guard: tsx watch auto-reloads on file changes — dangerous in production.
-// PM2 handles restarts properly. If this isn't PM2, warn and exit.
-if (process.env.NODE_ENV === 'production' && process.env.SYNC_RUNNER !== 'pm2') {
+// Require a supervised runner (PM2 or a Docker restart policy) in production so
+// a crash is restarted by the platform rather than silently lost.
+const runner = process.env.SYNC_RUNNER;
+const supervised = runner === 'pm2' || runner === 'docker';
+if (process.env.NODE_ENV === 'production' && !supervised) {
   console.error(
-    '✗ sync-worker: not started via PM2 in production mode.\n' +
-    '  Do not use tsx watch or node --watch in production.\n' +
-    '  Use PM2:          npm run pm2:start    (auto-restart on crash + reboot)\n' +
-    '  Or plain tsx:    SYNC_RUNNER=pm2 npm run worker  (single process)\n' +'    Set SYNC_RUNNER=pm2 to bypass this guard if you know what you are doing.',
+    '✗ sync-worker: refusing to run unsupervised in production.\n' +
+    '  Use a supervised runner so it auto-restarts on crash or reboot:\n' +
+    '    Docker:      docker compose up -d sync-worker   (sets SYNC_RUNNER=docker)\n' +
+    '    PM2:         npm run pm2:start\n' +
+    '    Plain tsx:   SYNC_RUNNER=pm2 npm run worker      (single process, manual restarts)\n' +
+    '  Set SYNC_RUNNER=pm2 (or =docker) to bypass this guard if you know what you are doing.',
   );
   process.exit(1);
 }

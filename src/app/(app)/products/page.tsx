@@ -14,13 +14,13 @@ import { EditProductDialog } from './edit-product-dialog';
 import { StockAdjustDialog } from './stock-adjust-dialog';
 
 export default async function ProductsPage() {
-  const { storeId, role } = await requireActiveStore();
+  const { storeId, roles } = await requireActiveStore();
   const store = storesRepo.byId(storeId)!;
   const products = productsRepo.list(storeId);
   const sym = getCurrencySymbol(store.brandJson);
-  const canSeeCost = can(role, Permission.ProductsReadCost);
-  const canEdit = can(role, Permission.ProductsWrite);
-  const canAdjust = can(role, Permission.StockAdjust);
+  const canSeeCost = can(roles, Permission.ProductsReadCost);
+  const canEdit = can(roles, Permission.ProductsWrite);
+  const canAdjust = can(roles, Permission.StockAdjust);
   const recentInventoryAudit = canAdjust ? productsRepo.inventoryAudit(storeId, undefined, 8) : [];
 
   return (
@@ -73,8 +73,9 @@ export default async function ProductsPage() {
               </TableHeader>
               <TableBody>
                 {products.map((p) => {
-                  const low = p.stockQty <= p.lowStockThreshold;
-                  const out = p.stockQty <= 0;
+                  const tracksStock = p.trackStock === 1;
+                  const low = tracksStock && p.stockQty <= p.lowStockThreshold;
+                  const out = tracksStock && p.stockQty <= 0;
                   return (
                     <TableRow key={p.id}>
                       <TableCell>
@@ -93,9 +94,13 @@ export default async function ProductsPage() {
                         </TableCell>
                       )}
                       <TableCell className="text-center">
-                        <Badge variant={out ? 'destructive' : low ? 'warning' : 'secondary'}>
-                          {p.stockQty}
-                        </Badge>
+                        {!tracksStock ? (
+                          <Badge variant="muted">Service</Badge>
+                        ) : (
+                          <Badge variant={out ? 'destructive' : low ? 'warning' : 'secondary'}>
+                            {p.stockQty}
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell>
                         <Badge variant={p.active ? 'success' : 'muted'}>
@@ -105,7 +110,7 @@ export default async function ProductsPage() {
                       {(canEdit || canAdjust) && (
                         <TableCell className="text-right">
                           <div className="flex flex-wrap justify-end gap-2">
-                            {canAdjust && <StockAdjustDialog storeId={storeId} productId={p.id} productName={p.name} currentQty={p.stockQty} />}
+                            {canAdjust && tracksStock && <StockAdjustDialog storeId={storeId} productId={p.id} productName={p.name} currentQty={p.stockQty} />}
                             {canEdit && <EditProductDialog
                               product={{
                                 id: p.id,
@@ -117,6 +122,7 @@ export default async function ProductsPage() {
                                 stockQty: p.stockQty,
                                 lowStockThreshold: p.lowStockThreshold,
                                 active: p.active === 1,
+                                trackStock: p.trackStock === 1,
                               }}
                               storeId={storeId}
                               isManagerPlus={canSeeCost}

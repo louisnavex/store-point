@@ -87,7 +87,7 @@ async function main() {
   }
 
   // Ensure root membership on the store.
-  membershipsRepo.upsert(root.id, store.id, 'ROOT_ADMIN');
+  membershipsRepo.upsert(root.id, store.id, ['ROOT_ADMIN']);
 
   // Seed products (only if store has none).
   const existingProducts = productsRepo.list(store.id);

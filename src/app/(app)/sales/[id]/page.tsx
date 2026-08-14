@@ -22,7 +22,7 @@ interface PageProps {
 
 export default async function SaleDetailPage({ params }: PageProps) {
   const { id } = await params;
-  const { storeId, role } = await requireActiveStore();
+  const { storeId, roles } = await requireActiveStore();
   const store = storesRepo.byId(storeId)!;
   const sale = salesRepo.byId(storeId, id);
   if (!sale) notFound();
@@ -31,7 +31,7 @@ export default async function SaleDetailPage({ params }: PageProps) {
   const cashier = usersRepo.byId(sale.cashierId);
   const customer = sale.customerId ? customersRepo.byId(storeId, sale.customerId) : null;
 
-  const canSeeCost = can(role, Permission.ProductsReadCost);
+  const canSeeCost = can(roles, Permission.ProductsReadCost);
   const sym = getCurrencySymbol(store.brandJson);
 
   return (
@@ -157,7 +157,7 @@ export default async function SaleDetailPage({ params }: PageProps) {
             </Card>
           )}
 
-          {can(role, Permission.SalesRefund) && sale.status !== 'refunded' && (
+          {can(roles, Permission.SalesRefund) && sale.status !== 'refunded' && (
             <div className="flex justify-end">
               <RefundDialog
                 saleId={sale.id}

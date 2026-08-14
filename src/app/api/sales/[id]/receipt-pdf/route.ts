@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { requireActiveStore } from '@/lib/auth/guards';
+import { requireActiveStore, can } from '@/lib/auth/guards';
+import { Permission } from '@/lib/rbac';
 import { salesRepo } from '@/lib/db/repositories/sales.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
 import { customersRepo } from '@/lib/db/repositories/customers.repo';
@@ -11,7 +12,10 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ) {
   const { id } = await params;
-  const { storeId } = await requireActiveStore();
+  const { storeId, roles } = await requireActiveStore();
+  if (!can(roles, Permission.SalesRead)) {
+    return new NextResponse('Forbidden', { status: 403 });
+  }
   const store = storesRepo.byId(storeId);
   const sale = salesRepo.byId(storeId, id);
 

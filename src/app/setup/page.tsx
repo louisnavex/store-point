@@ -1,4 +1,4 @@
-import { hasAnyUser } from '@/lib/auth/bootstrap';
+import { rootExists } from '@/lib/auth/bootstrap';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -7,7 +7,7 @@ import { env } from '@/env';
 import { SetupForm } from './setup-form';
 
 export default async function SetupPage() {
-  if (await hasAnyUser()) redirect('/login');
+  if (await rootExists()) redirect('/login');
 
   const envRoot = env();
   const seedAvailable = !!(envRoot.ROOT_ADMIN_EMAIL && envRoot.ROOT_ADMIN_PASSWORD);

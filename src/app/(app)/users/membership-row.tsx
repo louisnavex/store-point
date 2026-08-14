@@ -2,52 +2,45 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { SelectInput } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
 import type { Role } from '@/lib/types';
-import { ROLE_LABEL } from '@/lib/rbac';
-import { changeRole, suspendMembership, reactivateMembership, removeMembership } from './actions';
+import { RoleMultiSelect } from './role-multi-select';
+import { setRoles, suspendMembership, reactivateMembership, removeMembership } from './actions';
 
 export function MembershipRow({
   membershipId,
-  initialRole,
+  initialRoles,
+  availableRoles,
   disabled,
 }: {
   membershipId: string;
-  initialRole: Role;
+  initialRoles: Role[];
+  availableRoles: Role[];
   disabled?: boolean;
 }) {
   const router = useRouter();
-  const [role, setRole] = React.useState<Role>(initialRole);
+  const [roles, setRolesState] = React.useState<Role[]>(initialRoles);
   const [busy, setBusy] = React.useState(false);
 
-  async function update(next: Role) {
+  async function update(next: Role[]) {
     setBusy(true);
-    const r = await changeRole(membershipId, next);
+    const r = await setRoles(membershipId, next);
     setBusy(false);
     if (r?.error) {
       toast.error(r.error);
-      setRole(initialRole);
       return;
     }
-    setRole(next);
-    toast.success(`Role updated to ${ROLE_LABEL[next]}`);
+    setRolesState(next);
+    toast.success('Roles updated');
     router.refresh();
   }
 
   return (
-    <SelectInput
-      value={role}
-      onValueChange={(v) => update(v as Role)}
-      options={[
-        { value: 'ROOT_ADMIN', label: ROLE_LABEL.ROOT_ADMIN },
-        { value: 'MANAGER', label: ROLE_LABEL.MANAGER },
-        { value: 'INVENTORY', label: ROLE_LABEL.INVENTORY },
-        { value: 'SALES_AGENT', label: ROLE_LABEL.SALES_AGENT },
-        { value: 'VIEWER', label: ROLE_LABEL.VIEWER },
-      ]}
+    <RoleMultiSelect
+      value={roles}
+      onChange={update}
+      options={availableRoles}
       disabled={disabled || busy}
-      className="min-w-[10rem]"
     />
   );
 }
@@ -92,4 +85,4 @@ export function MembershipRowActions({
       <Button size="sm" variant="ghost" className="text-destructive" onClick={remove}>Remove</Button>
     </div>
   );
-};
+}

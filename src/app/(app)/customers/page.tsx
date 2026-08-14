@@ -1,4 +1,6 @@
-import { requireActiveStore } from '@/lib/auth/guards';
+import { redirect } from 'next/navigation';
+import { requireActiveStore, can } from '@/lib/auth/guards';
+import { Permission } from '@/lib/rbac';
 import { customersRepo } from '@/lib/db/repositories/customers.repo';
 import { PageHeader } from '@/components/ui/page-header';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -8,15 +10,17 @@ import { Users } from 'lucide-react';
 import { AddCustomerDialog } from './add-customer-dialog';
 
 export default async function CustomersPage() {
-  const { storeId } = await requireActiveStore();
+  const { storeId, roles } = await requireActiveStore();
+  if (!can(roles, Permission.CustomersRead)) redirect('/dashboard');
   const list = customersRepo.list(storeId);
+  const canAdd = can(roles, Permission.CustomersWrite);
 
   return (
     <div>
       <PageHeader
         title="Customers"
         description="Manage your customer list."
-        actions={<AddCustomerDialog />}
+        actions={canAdd ? <AddCustomerDialog /> : undefined}
       />
 
       <Card>
@@ -30,8 +34,8 @@ export default async function CustomersPage() {
               <EmptyState
                 icon={<Users className="h-6 w-6" />}
                 title="No customers yet"
-                description="Add your first customer to get started."
-                action={<AddCustomerDialog />}
+                description={canAdd ? 'Add your first customer to get started.' : 'When customers are added by a manager they will appear here.'}
+                action={canAdd ? <AddCustomerDialog /> : undefined}
               />
             </div>
           ) : (

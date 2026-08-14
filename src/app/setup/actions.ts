@@ -4,7 +4,7 @@ import { usersRepo } from '@/lib/db/repositories/users.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
-import { hasAnyUser } from '@/lib/auth/bootstrap';
+import { rootExists } from '@/lib/auth/bootstrap';
 import { demoProducts } from '@/lib/demo-data';
 
 const schema = z.object({
@@ -36,7 +36,7 @@ export type BootstrapManualResult =
  * and does nothing destructive.
  */
 export async function bootstrapManually(raw: unknown): Promise<BootstrapManualResult> {
-  if (await hasAnyUser()) {
+  if (await rootExists()) {
     return { ok: true, status: 'exists', email: '' };
   }
   const parsed = schema.safeParse(raw);
@@ -62,7 +62,7 @@ export async function bootstrapManually(raw: unknown): Promise<BootstrapManualRe
     brand: { accent: '#0ea5e9', tagline: '', currencySymbol: currencySymbol || undefined },
   });
 
-  membershipsRepo.upsert(root.id, store.id, 'ROOT_ADMIN');
+  membershipsRepo.upsert(root.id, store.id, ['ROOT_ADMIN']);
 
   if (demoData) {
     for (const p of demoProducts(currency)) productsRepo.create(store.id, p);

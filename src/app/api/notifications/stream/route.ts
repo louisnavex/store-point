@@ -2,8 +2,8 @@ import { getOptionalUser, isRootUser } from '@/lib/auth/guards';
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { notificationsRepo } from '@/lib/db/repositories/notifications.repo';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
-import { can, Permission } from '@/lib/rbac';
-import type { AppNotification } from '@/lib/types';
+import { can, Permission, rolesOf } from '@/lib/rbac';
+import type { AppNotification, Role } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   if (!membership && !root) {
     return new Response('Unauthorized', { status: 401 });
   }
-  const role = membership?.role ?? 'ROOT_ADMIN';
+  const roles: Role[] = root ? ['ROOT_ADMIN'] : rolesOf(membership);
   const storeId = session.activeStoreId;
   const userId = session.userId;
 
@@ -48,7 +48,7 @@ export async function GET(request: Request) {
             ...notificationsRepo.messagesSince(storeId, userId, since, until),
             ...notificationsRepo.globalSince(since, until),
           ];
-          if (can(role, Permission.StockAdjust)) {
+          if (can(roles, Permission.StockAdjust)) {
             for (const product of productsRepo.lowStock(storeId, 12)) {
               notifications.push({
                 id: `low-stock:${product.id}:${product.stockQty}:${product.lowStockThreshold}`,

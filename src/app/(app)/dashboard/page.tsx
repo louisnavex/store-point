@@ -5,7 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
-import { can, Permission, canSeeProfit, ROLE_LABEL } from '@/lib/rbac';
+import { can, Permission, canSeeProfit, rolesLabel } from '@/lib/rbac';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
 import { salesRepo } from '@/lib/db/repositories/sales.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 
 export default async function DashboardPage() {
-  const { storeId, role, session } = await requireActiveStore();
+  const { storeId, roles, session } = await requireActiveStore();
 
   const products = productsRepo.list(storeId);
   const activeProductCount = products.filter((product) => product.active === 1).length;
@@ -42,7 +42,7 @@ export default async function DashboardPage() {
   return (
     <div>
       <RoleAnnouncementBanner
-        role={role}
+        roles={roles}
         storeName={activeStoreName}
         userName={fullName === 'there' ? 'team member' : fullName}
       />
@@ -50,12 +50,12 @@ export default async function DashboardPage() {
         title={`Hello, ${fullName}`}
         description={
           <span>
-            You're signed in as <Badge variant="secondary">{ROLE_LABEL[role]}</Badge> in{' '}
+            You're signed in as <Badge variant="secondary">{rolesLabel(roles)}</Badge> in{' '}
             <strong>{activeStoreName}</strong>.
           </span>
         }
         actions={
-          can(role, Permission.SalesCreate) ? (
+          can(roles, Permission.SalesCreate) ? (
             <Button asChild={false}>
               <Link href="/pos" className="flex items-center gap-2">
                 <ScanLine className="h-4 w-4" /> Open Cash Register
@@ -79,7 +79,7 @@ export default async function DashboardPage() {
           subtitle={`${summary.refundsCount} refund${summary.refundsCount === 1 ? '' : 's'}`}
           icon={<Boxes className="h-5 w-5" />}
         />
-        {canSeeProfit(role) ? (
+        {canSeeProfit(roles) ? (
           <Metric
             title="Today's profit"
             value={formatMoney(profit.profitCents, storeObj?.currency, sym)}
@@ -95,7 +95,7 @@ export default async function DashboardPage() {
             icon={<Boxes className="h-5 w-5" />}
           />
         )}
-        {canSeeProfit(role) ? (
+        {canSeeProfit(roles) ? (
           <Metric
             title="Today's margin"
             value={
@@ -130,9 +130,9 @@ export default async function DashboardPage() {
               <EmptyState
                 icon={<ShoppingCart className="h-6 w-6" />}
                 title="No sales yet today"
-                description={can(role, Permission.SalesCreate) ? 'Head to the cash register to record your first sale.' : 'Once sales agents process transactions, they appear here.'}
+                description={can(roles, Permission.SalesCreate) ? 'Head to the cash register to record your first sale.' : 'Once sales agents process transactions, they appear here.'}
                 action={
-                  can(role, Permission.SalesCreate) ? (
+                  can(roles, Permission.SalesCreate) ? (
                     <Button asChild>
                       <Link href="/pos">Open Cash Register</Link>
                     </Button>
@@ -170,17 +170,17 @@ export default async function DashboardPage() {
             <CardDescription>Common tasks</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-2">
-            <Shortcut href="/pos" icon={<ScanLine className="h-4 w-4" />} label="Cash Register" allowed={can(role, Permission.SalesCreate)} />
-            <Shortcut href="/products" icon={<Boxes className="h-4 w-4" />} label="Manage products" allowed />
-            <Shortcut href="/customers" icon={<ShoppingCart className="h-4 w-4" />} label="Customers" allowed />
-            <Shortcut href="/sales" icon={<ShoppingCart className="h-4 w-4" />} label="Sales history" allowed />
-            {can(role, Permission.ReportsCashup) && (
+            <Shortcut href="/pos" icon={<ScanLine className="h-4 w-4" />} label="Cash Register" allowed={can(roles, Permission.SalesCreate)} />
+            <Shortcut href="/products" icon={<Boxes className="h-4 w-4" />} label="Manage products" allowed={can(roles, Permission.ProductsWrite)} />
+            <Shortcut href="/customers" icon={<ShoppingCart className="h-4 w-4" />} label="Customers" allowed={can(roles, Permission.CustomersRead)} />
+            <Shortcut href="/sales" icon={<ShoppingCart className="h-4 w-4" />} label="Sales history" allowed={can(roles, Permission.SalesRead)} />
+            {can(roles, Permission.ReportsCashup) && (
               <Shortcut href="/reports/cashup" icon={<Calculator className="h-4 w-4" />} label="Daily cash-up" allowed />
             )}
-            {can(role, Permission.UsersManage) && (
+            {can(roles, Permission.UsersManage) && (
               <Shortcut href="/users" icon={<ShoppingCart className="h-4 w-4" />} label="Staff & roles" allowed />
             )}
-            {can(role, Permission.StoreBrand) && (
+            {can(roles, Permission.StoreBrand) && (
               <Shortcut href="/settings/brand" icon={<Wallet className="h-4 w-4" />} label="Brand & theme" allowed />
             )}
           </CardContent>

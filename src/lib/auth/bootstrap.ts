@@ -14,3 +14,12 @@ export async function rootExists(): Promise<boolean> {
   const u = usersRepo.list();
   return u.some((x) => x.isRoot === 1);
 }
+
+/**
+ * One-time setup is complete once a root admin exists. Using root (rather than
+ * "any user") prevents a stray non-root user from permanently locking the
+ * /setup screen while there is still no root to manage the platform.
+ */
+export async function needsSetup(): Promise<boolean> {
+  return !(await rootExists());
+}

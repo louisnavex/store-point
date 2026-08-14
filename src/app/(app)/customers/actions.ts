@@ -1,8 +1,7 @@
 'use server';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { requireUser } from '@/lib/auth/guards';
-import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
+import { activeRolesFor, requireUser } from '@/lib/auth/guards';
 import { customersRepo } from '@/lib/db/repositories/customers.repo';
 import { can } from '@/lib/rbac';
 import { Permission } from '@/lib/rbac';
@@ -21,9 +20,9 @@ export async function createCustomer(raw: z.infer<typeof inputSchema>): Promise<
   if (!session.userId) return { ok: false, error: 'Unauthorized' };
   if (!session.activeStoreId) return { ok: false, error: 'No active store' };
 
-  const membership = membershipsRepo.activeRole(session.userId, session.activeStoreId);
-  if (!membership) return { ok: false, error: 'Not a member of this store' };
-  if (!can(membership.role, Permission.CustomersWrite)) {
+  const roles = await activeRolesFor(session, session.activeStoreId);
+  if (!roles) return { ok: false, error: 'Not a member of this store' };
+  if (!can(roles, Permission.CustomersWrite)) {
     return { ok: false, error: 'You do not have permission to add customers' };
   }
 

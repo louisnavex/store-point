@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { isRootUser, requireActiveStore, can } from '@/lib/auth/guards';
-import { Permission, ROLES, ROLE_LABEL, ROLE_DESCRIPTION } from '@/lib/rbac';
+import { Permission, ROLES, ROLE_LABEL, ROLE_DESCRIPTION, rolesOf } from '@/lib/rbac';
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { usersRepo } from '@/lib/db/repositories/users.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
@@ -25,11 +25,16 @@ export default async function UsersPage({ searchParams }: PageProps) {
   const sp = await searchParams;
   const page = Math.max(1, parseInt(sp.page || '1', 10) || 1);
 
-  const { storeId, role, session } = await requireActiveStore();
-  if (!can(role, Permission.UsersManage)) redirect('/dashboard');
+  const { storeId, roles, session } = await requireActiveStore();
+  if (!can(roles, Permission.UsersManage)) redirect('/dashboard');
 
   const store = storesRepo.byId(storeId)!;
-  const memberships = membershipsRepo.forStore(storeId);
+  const actorIsRoot = await isRootUser(session);
+  // Managers manage staff, not the root admin: hide the root account (and its
+  // ROOT_ADMIN role option) from anyone who isn't root themselves.
+  const memberships = membershipsRepo
+    .forStore(storeId)
+    .filter((m) => actorIsRoot || usersRepo.byId(m.userId)?.isRoot !== 1);
   const userIds = memberships.map((m) => m.userId);
   const allUsers = userIds
     .map((id) => usersRepo.byId(id))
@@ -39,7 +44,6 @@ export default async function UsersPage({ searchParams }: PageProps) {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
   const paged = allUsers.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
-  const actorIsRoot = await isRootUser(session);
   const availableRoles = ROLES.filter((r) => !(r === 'ROOT_ADMIN' && !actorIsRoot));
 
   return (
@@ -91,7 +95,12 @@ export default async function UsersPage({ searchParams }: PageProps) {
                       </TableCell>
                       <TableCell className="hidden text-muted-foreground sm:table-cell">{u.email}</TableCell>
                       <TableCell>
-                        <MembershipRow membershipId={m.id} initialRole={m.role} disabled={isSelf && m.role === 'ROOT_ADMIN'} />
+                        <MembershipRow
+                          membershipId={m.id}
+                          initialRoles={rolesOf(m)}
+                          availableRoles={availableRoles}
+                          disabled={isSelf && rolesOf(m).includes('ROOT_ADMIN')}
+                        />
                       </TableCell>
                       <TableCell>
                         {m.active ? <Badge variant="success">Active</Badge> : <Badge variant="muted">Suspended</Badge>}

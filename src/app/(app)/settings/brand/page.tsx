@@ -7,8 +7,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { BrandForm } from './brand-form';
 
 export default async function BrandPage() {
-  const { storeId, role } = await requireActiveStore();
-  if (!can(role, Permission.StoreBrand)) redirect('/dashboard');
+  const { storeId, roles } = await requireActiveStore();
+  if (!can(roles, Permission.StoreBrand)) redirect('/dashboard');
   const store = storesRepo.byId(storeId)!;
   const brand = parseBrand(store.brandJson);
 

@@ -560,6 +560,27 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_rate_limit_hits_key_created ON rate_limit_hits(key, createdAt);
     `,
   },
+  {
+    id: '0010_multi_role',
+    // Memberships can now hold several roles (e.g. SALES_AGENT + INVENTORY).
+    // The legacy `role` column remains as the primary/display role; `rolesJson`
+    // holds the authoritative list. Existing rows are backfilled from `role`.
+    check: (d) => hasColumn(d, 'memberships', 'rolesJson'),
+    sql: `
+      ALTER TABLE memberships ADD COLUMN rolesJson TEXT;
+      UPDATE memberships SET rolesJson = json_array(role) WHERE rolesJson IS NULL;
+    `,
+  },
+  {
+    id: '0011_service_products',
+    // Products can be services (device charging, repairs, etc.) that have no
+    // stock. `trackStock = 0` means checkout/refund never mutate inventory and
+    // low-stock alerts ignore them. Existing products default to tracked (1).
+    check: (d) => hasColumn(d, 'products', 'trackStock'),
+    sql: `
+      ALTER TABLE products ADD COLUMN trackStock INTEGER NOT NULL DEFAULT 1;
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

@@ -52,6 +52,9 @@ services:
     command: ["npm", "run", "worker"]
     environment:
       <<: *shared-env
+      # The sync worker's production guard accepts "docker" as a supervised
+      # runner: `restart: unless-stopped` below auto-restarts it on crash.
+      SYNC_RUNNER: docker
     volumes:
       - storepoint-data:/app/data
     depends_on:

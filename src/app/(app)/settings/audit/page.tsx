@@ -20,8 +20,8 @@ function actionVariant(action: string): 'success' | 'warning' | 'destructive' | 
 }
 
 export default async function AuditPage() {
-  const { storeId, role, session } = await requireActiveStore();
-  if (!can(role, Permission.AuditRead)) redirect('/dashboard');
+  const { storeId, roles, session } = await requireActiveStore();
+  if (!can(roles, Permission.AuditRead)) redirect('/dashboard');
 
   const isRoot = await isRootUser(session);
   // Root sees the platform-wide feed; managers see their active store only.

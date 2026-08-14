@@ -10,8 +10,8 @@ import { Badge } from '@/components/ui/badge';
 import { formatMoney, marginPct, getCurrencySymbol } from '@/lib/utils';
 
 export default async function ProfitPage() {
-  const { storeId, role } = await requireActiveStore();
-  if (!can(role, Permission.ReportsProfit)) {
+  const { storeId, roles } = await requireActiveStore();
+  if (!can(roles, Permission.ReportsProfit)) {
     return (
       <div>
         <PageHeader title="Profit report" />

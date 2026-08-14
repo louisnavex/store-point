@@ -20,6 +20,7 @@ const schema = z.object({
   stockQty: z.coerce.number().int().nonnegative(),
   lowStockThreshold: z.coerce.number().int().nonnegative().default(5),
   active: z.boolean().default(true),
+  trackStock: z.boolean().default(true),
 });
 type Values = z.infer<typeof schema>;
 
@@ -33,6 +34,7 @@ interface Initial {
   stockQty: number;
   lowStockThreshold: number;
   active: boolean;
+  trackStock: boolean;
 }
 
 export function ProductForm({
@@ -66,15 +68,19 @@ export function ProductForm({
       stockQty: 0,
       lowStockThreshold: 5,
       active: true,
+      trackStock: true,
     },
   });
   const cost = Number(watch('costCents') || 0);
   const sell = Number(watch('sellCents') || 0);
   const margin = cost > 0 ? Math.round(((sell - cost) / cost) * 1000) / 10 : 0;
+  const trackStock = watch('trackStock');
 
   async function onSubmit(v: Values) {
     const fd = new FormData();
-    Object.entries(v).forEach(([k, val]) => fd.append(k, String(val)));
+    // Services carry no inventory: zero the stock fields before saving.
+    const payload = { ...v, stockQty: v.trackStock ? v.stockQty : 0, lowStockThreshold: v.trackStock ? v.lowStockThreshold : 0 };
+    Object.entries(payload).forEach(([k, val]) => fd.append(k, String(val)));
     if (mode === 'edit' && initial?.id) fd.append('id', initial.id);
     const result = mode === 'edit' ? await updateProduct(storeId, fd) : await createProduct(storeId, fd);
     if ((result as { error?: string })?.error) {
@@ -150,12 +156,22 @@ export function ProductForm({
         </div>
       )}
 
-      <div>
+      <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2">
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" className="h-4 w-4 rounded" {...register('trackStock')} />
+          <span>Tracks stock</span>
+        </label>
+        <span className="text-xs text-muted-foreground">
+          Untick for services (e.g. device charging) that never run out of stock.
+        </span>
+      </div>
+
+      <div className={trackStock ? '' : 'hidden'}>
         <FormLabel required hint={mode === 'edit' ? 'Use Stock adjustment so the movement has a reason and audit record' : 'Units currently on the shelf'}>Stock quantity</FormLabel>
         <Input type="number" step="1" min="0" readOnly={mode === 'edit'} className={mode === 'edit' ? 'bg-muted/50' : undefined} {...register('stockQty')} />
         {mode === 'edit' && <p className="mt-1 text-[11px] text-muted-foreground">Stock changes are recorded separately with a reason.</p>}
       </div>
-      <div>
+      <div className={trackStock ? '' : 'hidden'}>
         <FormLabel hint="Get alerted on the dashboard when stock drops to or below this">Low-stock alert</FormLabel>
         <Input type="number" step="1" min="0" {...register('lowStockThreshold')} />
       </div>

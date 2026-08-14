@@ -1,21 +1,11 @@
 'use server';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import { redirect } from 'next/navigation';
-import { usersRepo } from '@/lib/db/repositories/users.repo';
-import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
 import { auditRepo } from '@/lib/db/repositories/audit.repo';
-import { requireUser } from '@/lib/auth/guards';
+import { activeRolesFor, requireUser } from '@/lib/auth/guards';
 import { can } from '@/lib/rbac';
 import { Permission } from '@/lib/rbac';
-import { getDB } from '@/lib/db/sqlite';
-import type { Role } from '@/lib/types';
-
-async function userRoleIn(userId: string, storeId: string): Promise<Role | undefined> {
-  const m = membershipsRepo.activeRole(userId, storeId);
-  return m?.role;
-}
 
 const baseSchema = {
   sku: z.string().min(1).max(40),
@@ -29,14 +19,18 @@ const baseSchema = {
     .union([z.literal('true'), z.literal('false'), z.literal('on'), z.literal('off')])
     .default('true')
     .transform((v) => v === 'true' || v === 'on'),
+  trackStock: z
+    .union([z.literal('true'), z.literal('false'), z.literal('on'), z.literal('off')])
+    .default('true')
+    .transform((v) => v === 'true' || v === 'on'),
 };
 
 export async function createProduct(storeId: string, fd: FormData) {
   const session = await requireUser();
   if (!session.userId || !session.activeStoreId) return { error: 'Unauthorized' };
   if (session.activeStoreId !== storeId) return { error: 'Not allowed' };
-  const role = await userRoleIn(session.userId, storeId);
-  if (!can(role, Permission.ProductsWrite)) return { error: 'Not allowed' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.ProductsWrite)) return { error: 'Not allowed' };
 
   const schema = z.object(baseSchema);
   const parsed = schema.safeParse({
@@ -48,6 +42,7 @@ export async function createProduct(storeId: string, fd: FormData) {
     stockQty: fd.get('stockQty'),
     lowStockThreshold: fd.get('lowStockThreshold') ?? '5',
     active: fd.get('active') ?? 'true',
+    trackStock: fd.get('trackStock') ?? 'true',
   });
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   try {
@@ -55,11 +50,12 @@ export async function createProduct(storeId: string, fd: FormData) {
       sku: parsed.data.sku,
       name: parsed.data.name,
       description: parsed.data.description,
-      costCents: can(role, Permission.ProductsReadCost) ? parsed.data.costCents : 0,
+      costCents: can(roles, Permission.ProductsReadCost) ? parsed.data.costCents : 0,
       sellCents: parsed.data.sellCents,
-      stockQty: parsed.data.stockQty,
-      lowStockThreshold: parsed.data.lowStockThreshold,
+      stockQty: parsed.data.trackStock ? parsed.data.stockQty : 0,
+      lowStockThreshold: parsed.data.trackStock ? parsed.data.lowStockThreshold : 0,
       active: parsed.data.active,
+      trackStock: parsed.data.trackStock,
     });
     auditRepo.record({
       storeId,
@@ -81,8 +77,8 @@ export async function updateProduct(storeId: string, fd: FormData) {
   const session = await requireUser();
   if (!session.userId) return { error: 'Unauthorized' };
   if (session.activeStoreId !== storeId) return { error: 'Not allowed' };
-  const role = await userRoleIn(session.userId, storeId);
-  if (!can(role, Permission.ProductsWrite)) return { error: 'Not allowed' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.ProductsWrite)) return { error: 'Not allowed' };
 
   const schema = z.object({ id: z.string().min(1), ...baseSchema });
   const parsed = schema.safeParse({
@@ -95,12 +91,13 @@ export async function updateProduct(storeId: string, fd: FormData) {
     stockQty: fd.get('stockQty'),
     lowStockThreshold: fd.get('lowStockThreshold') ?? '5',
     active: fd.get('active') ?? 'true',
+    trackStock: fd.get('trackStock') ?? 'true',
   });
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
   try {
     const before = productsRepo.byId(storeId, parsed.data.id);
-    const nextCostCents = can(role, Permission.ProductsReadCost) ? parsed.data.costCents : before?.costCents;
+    const nextCostCents = can(roles, Permission.ProductsReadCost) ? parsed.data.costCents : before?.costCents;
     const p = productsRepo.update(storeId, parsed.data.id, {
       sku: parsed.data.sku,
       name: parsed.data.name,
@@ -108,8 +105,9 @@ export async function updateProduct(storeId: string, fd: FormData) {
       costCents: nextCostCents,
       sellCents: parsed.data.sellCents,
       // Stock is changed only through adjustStock so every movement has a reason and audit record.
-      lowStockThreshold: parsed.data.lowStockThreshold,
+      lowStockThreshold: parsed.data.trackStock ? parsed.data.lowStockThreshold : 0,
       active: parsed.data.active,
+      trackStock: parsed.data.trackStock,
     });
     auditRepo.record({
       storeId,
@@ -140,8 +138,8 @@ export async function deleteProduct(storeId: string, fd: FormData) {
   const session = await requireUser();
   if (!session.userId) return { error: 'Unauthorized' };
   if (session.activeStoreId !== storeId) return { error: 'Not allowed' };
-  const role = await userRoleIn(session.userId, storeId);
-  if (!can(role, Permission.ProductsWrite)) return { error: 'Not allowed' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.ProductsWrite)) return { error: 'Not allowed' };
   const id = String(fd.get('id') || '');
   if (!id) return { error: 'Missing id' };
   const before = productsRepo.byId(storeId, id);
@@ -162,8 +160,8 @@ export async function deleteProduct(storeId: string, fd: FormData) {
 export async function adjustStock(storeId: string, id: string, delta: number, reason: string) {
   const session = await requireUser();
   if (!session.userId || session.activeStoreId !== storeId) return { error: 'Unauthorized' };
-  const role = await userRoleIn(session.userId, storeId);
-  if (!can(role, Permission.StockAdjust)) return { error: 'Not allowed' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.StockAdjust)) return { error: 'Not allowed' };
   const parsed = z.object({
     id: z.string().min(1),
     delta: z.number().int().refine((value) => value !== 0, 'Adjustment cannot be zero.'),

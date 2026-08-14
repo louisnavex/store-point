@@ -87,12 +87,13 @@ export const ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
   ],
 };
 
-export function can(role: Role | undefined, perm: PermissionKey): boolean {
+export function can(role: Role | Role[] | undefined, perm: PermissionKey): boolean {
   if (!role) return false;
-  return ROLE_PERMISSIONS[role].includes(perm);
+  const roles = Array.isArray(role) ? role : [role];
+  return roles.some((r) => ROLE_PERMISSIONS[r]?.includes(perm));
 }
 
-export function canAny(role: Role | undefined, perms: PermissionKey[]): boolean {
+export function canAny(role: Role | Role[] | undefined, perms: PermissionKey[]): boolean {
   return perms.some((p) => can(role, p));
 }
 
@@ -101,7 +102,7 @@ export function canAny(role: Role | undefined, perms: PermissionKey[]): boolean 
  */
 export function stripProduct(
   p: Product,
-  role: Role | undefined,
+  role: Role | Role[] | undefined,
 ): Partial<Product> & {
   id: string;
   name: string;
@@ -130,11 +131,11 @@ export function stripProductList(products: Product[], role: Role | undefined) {
   return products.map((p) => stripProduct(p, role));
 }
 
-export function canSeeCost(role: Role | undefined): boolean {
+export function canSeeCost(role: Role | Role[] | undefined): boolean {
   return can(role, Permission.ProductsReadCost);
 }
 
-export function canSeeProfit(role: Role | undefined): boolean {
+export function canSeeProfit(role: Role | Role[] | undefined): boolean {
   return can(role, Permission.ReportsProfit);
 }
 
@@ -145,7 +146,6 @@ export const ROLE_LABEL: Record<Role, string> = {
   SALES_AGENT: 'Sales Agent',
   VIEWER: 'Viewer',
 };
-
 export const ROLE_DESCRIPTION: Record<Role, string> = {
   ROOT_ADMIN: 'Full access to all stores and platform settings.',
   MANAGER: 'Manages products, pricing, staff, brand, and reports for their store.',
@@ -153,3 +153,61 @@ export const ROLE_DESCRIPTION: Record<Role, string> = {
   SALES_AGENT: 'Processes sales at the till — search products, build carts, complete checkouts.',
   VIEWER: 'Read-only access to products, customers, and sales.',
 };
+
+/** Higher value = more privileged. Used to pick a display role for multi-role users. */
+export const ROLE_PRECEDENCE: Record<Role, number> = {
+  ROOT_ADMIN: 5,
+  MANAGER: 4,
+  INVENTORY: 3,
+  SALES_AGENT: 2,
+  VIEWER: 1,
+};
+
+/** Normalize a single role or a list of roles into a de-duplicated, validated array. */
+export function normalizeRoles(roles: Role[] | Role | undefined): Role[] {
+  if (!roles) return [];
+  const arr = Array.isArray(roles) ? roles : [roles];
+  const seen = new Set<Role>();
+  const out: Role[] = [];
+  for (const r of arr) {
+    if (ROLES.includes(r) && !seen.has(r)) {
+      seen.add(r);
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+/** Pick the highest-precedence role for display purposes. */
+export function primaryRole(roles: Role[] | Role | undefined): Role {
+  const arr = normalizeRoles(roles);
+  if (arr.length === 0) return 'VIEWER';
+  return [...arr].sort((a, b) => ROLE_PRECEDENCE[b] - ROLE_PRECEDENCE[a])[0];
+}
+
+/** Human label for one or more roles, e.g. "Sales Agent + Inventory". */
+export function rolesLabel(roles: Role[] | Role | undefined): string {
+  const arr = normalizeRoles(roles);
+  if (arr.length === 0) return ROLE_LABEL.VIEWER;
+  const sorted = [...arr].sort((a, b) => ROLE_PRECEDENCE[b] - ROLE_PRECEDENCE[a]);
+  return sorted.map((r) => ROLE_LABEL[r]).join(' + ');
+}
+
+/**
+ * Resolve the effective role list for a membership row. Prefers the persisted
+ * `rolesJson` and falls back to the legacy single `role` column for rows that
+ * predate multi-role support.
+ */
+export function rolesOf(m: { role: Role; rolesJson?: string | null } | undefined): Role[] {
+  if (!m) return [];
+  if (m.rolesJson) {
+    try {
+      const parsed = JSON.parse(m.rolesJson);
+      const arr = normalizeRoles(parsed);
+      if (arr.length > 0) return arr;
+    } catch {
+      // fall through to legacy role
+    }
+  }
+  return normalizeRoles(m.role);
+}
