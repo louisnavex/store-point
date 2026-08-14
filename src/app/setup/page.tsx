@@ -6,6 +6,9 @@ import { SeedButton } from './seed-button';
 import { env } from '@/env';
 import { SetupForm } from './setup-form';
 
+// One-time gate depends on the live DB — never render this statically at build.
+export const dynamic = 'force-dynamic';
+
 export default async function SetupPage() {
   if (await rootExists()) redirect('/login');
 

@@ -3,12 +3,9 @@ import { revalidatePath } from 'next/cache';
 import { getDB } from '@/lib/db/sqlite';
 import { usersRepo } from '@/lib/db/repositories/users.repo';
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
-import { storesRepo } from '@/lib/db/repositories/stores.repo';
-import { productsRepo } from '@/lib/db/repositories/products.repo';
 import { auditRepo } from '@/lib/db/repositories/audit.repo';
-import { demoProducts } from '@/lib/demo-data';
 import { activeRolesFor, isRootUser, requireUser } from '@/lib/auth/guards';
-import { rootExists } from '@/lib/auth/bootstrap';
+import { seedRootFromEnv } from '@/lib/auth/bootstrap';
 import { can, normalizeRoles, rolesOf } from '@/lib/rbac';
 import { Permission } from '@/lib/rbac';
 import { ROLES, type Role } from '@/lib/types';
@@ -168,27 +165,8 @@ export async function removeMembership(membershipId: string) {
 export async function bootstrapRootFromEnv() {
   // This runs on the public /setup screen before any account exists, so there
   // is no session to require — guard on the user table instead.
-  if (await rootExists()) return { error: 'Already initialized.' };
-  const email = process.env.ROOT_ADMIN_EMAIL ?? '';
-  const password = process.env.ROOT_ADMIN_PASSWORD ?? '';
-  const name = process.env.ROOT_ADMIN_NAME ?? 'Root';
-  if (!email || !password) return { error: 'ROOT_ADMIN_EMAIL / ROOT_ADMIN_PASSWORD missing in .env.' };
-
-  const root = await usersRepo.create({ email, password, name, isRoot: true });
-
-  // Mirror the manual + seed flows so every bootstrap path leaves the operator
-  // in the same state: a root account, a sample store, and demo products.
-  const currency = (process.env.SEED_STORE_CURRENCY ?? 'USD').trim().toUpperCase() || 'USD';
-  const symbol = process.env.SEED_STORE_CURRENCY_SYMBOL?.trim() ?? '';
-  const slug = `store-${Math.random().toString(36).slice(2, 6)}-${Date.now().toString(36).slice(-4)}`;
-  const store = storesRepo.create({
-    slug,
-    name: 'Greenmarket Demo',
-    currency,
-    brand: { accent: '#10b981', tagline: 'Fresh. Local. Daily.', currencySymbol: symbol || undefined },
-  });
-  membershipsRepo.upsert(root.id, store.id, ['ROOT_ADMIN']);
-  for (const p of demoProducts(currency)) productsRepo.create(store.id, p);
-
+  const result = await seedRootFromEnv();
+  if (result.status === 'exists') return { error: 'Already initialized.' };
+  if (result.status === 'no-env') return { error: 'ROOT_ADMIN_EMAIL / ROOT_ADMIN_PASSWORD missing in .env.' };
   return { ok: true };
 }

@@ -1,6 +1,9 @@
 # Use a custom extension to define shared environment variables once
 x-shared-env: &shared-env
   NODE_ENV: production
+  # Bootstrap the root admin from ROOT_ADMIN_* on first boot (idempotent —
+  # skips when a root already exists). Mirrors `npm run seed` for Docker.
+  AUTO_SEED: "1"
   SESSION_PASSWORD: ${SESSION_PASSWORD:?Set SESSION_PASSWORD in .env (32+ characters)}
   ROOT_ADMIN_EMAIL: ${ROOT_ADMIN_EMAIL:?Set ROOT_ADMIN_EMAIL in .env}
   ROOT_ADMIN_PASSWORD: ${ROOT_ADMIN_PASSWORD:?Set ROOT_ADMIN_PASSWORD in .env}

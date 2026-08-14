@@ -196,8 +196,9 @@ Docker packages the Next.js web server and the offline sync worker from the same
 
 ```bash
 cp .env.example .env
-# Edit .env and set SESSION_PASSWORD (required). ROOT_ADMIN_* are optional —
-# if omitted, create the first account from the /setup screen in your browser.
+# Edit .env and set SESSION_PASSWORD (required) and ROOT_ADMIN_EMAIL /
+# ROOT_ADMIN_PASSWORD. On first boot the web container auto-seeds the root
+# admin + a sample store from these values (idempotent — same as `npm run seed`).
 # Set MONGODB_URI if cloud synchronization is desired; leave it empty for offline mode.
 
 docker compose up --build -d
