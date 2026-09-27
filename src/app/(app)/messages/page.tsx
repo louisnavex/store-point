@@ -26,6 +26,7 @@ export default async function MessagesPage({ searchParams }: PageProps) {
   }
 
   const messages = messagingRepo.listMessages(storeId, selected.id, { search: sp.q }, session.userId!);
+  const attachmentMap = messagingRepo.attachmentsForMessages(storeId, messages.map((message) => message.id));
   const directTargets: DirectTarget[] = can(roles, Permission.MessagingDirect)
     ? membershipsRepo.forStore(storeId)
         .filter((membership) => membership.userId !== session.userId)
@@ -50,6 +51,19 @@ export default async function MessagesPage({ searchParams }: PageProps) {
       acknowledged: message.requiresAck ? messagingRepo.hasAcknowledged(message.id, session.userId!) : false,
       seen: messagingRepo.hasBeenSeenByOther(storeId, message.id, session.userId!),
       acknowledgmentCount: message.requiresAck && can(roles, Permission.MessagingAudit) ? messagingRepo.acknowledgmentCount(storeId, message.id) : undefined,
+      // storageKey stays server-side; clients address files by attachment id.
+      attachments: (attachmentMap.get(message.id) ?? []).map((attachment) => ({
+        id: attachment.id,
+        kind: attachment.kind,
+        mimeType: attachment.mimeType,
+        fileName: attachment.fileName,
+        byteSize: attachment.byteSize,
+        durationMs: attachment.durationMs,
+        width: attachment.width,
+        height: attachment.height,
+        url: `/api/messages/attachments/${attachment.id}`,
+        downloadUrl: `/api/messages/attachments/${attachment.id}?download=1`,
+      })),
     };
   });
   const unread = messagingRepo.unreadSummary(storeId, session.userId!);

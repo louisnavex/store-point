@@ -22,6 +22,9 @@ const schema = z.object({
   MONGODB_URI: z.string().optional().default(''),
   MONGODB_DB: z.string().default('storepoint'),
   SQLITE_PATH: z.string().default('./data/storepoint.db'),
+  // Local directory for message attachments (images, video, voice notes,
+  // documents). Must be on a writable, persistent volume in production.
+  UPLOAD_DIR: z.string().default('./data/uploads'),
   // Optional, used only by `scripts/sync-test.ts` so the round-trip test
   // never overwrites the dev/prod SQLite file.
   TEST_SQLITE_PATH: z.string().default('./data/test.db'),

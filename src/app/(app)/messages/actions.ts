@@ -1,19 +1,43 @@
 'use server';
 
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { revalidatePath } from 'next/cache';
 import { isRootUser, requireUser } from '@/lib/auth/guards';
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
-import { messagingRepo } from '@/lib/db/repositories/messaging.repo';
+import { messagingRepo, type AttachmentDraft } from '@/lib/db/repositories/messaging.repo';
 import { can, rolesOf } from '@/lib/rbac';
 import { Permission } from '@/lib/rbac';
 import { messagingThrottle } from '@/lib/auth/throttle';
-import type { MessageRevision, Role } from '@/lib/types';
+import { newId } from '@/lib/ids';
+import {
+  ATTACHMENT_TOTAL_LIMIT,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_AUDIO_DURATION_MS,
+  deleteAttachmentBytes,
+  validateAttachment,
+  writeAttachmentBytes,
+} from '@/lib/messaging/attachments';
+import type { Channel, MessageRevision, Role } from '@/lib/types';
 
-const bodySchema = z.string().trim().min(1, 'Message cannot be empty.').max(4000, 'Messages must be 4,000 characters or less.');
+const bodySchema = z.string().trim().max(4000, 'Messages must be 4,000 characters or less.');
 const emojiSchema = z.string().trim().min(1).max(12);
 
+/** Which post permission a channel demands for a top-level or threaded post. */
+function requiredPermission(channel: Channel, parentId: string | null): (typeof Permission)[keyof typeof Permission] {
+  if (channel.kind === 'direct') return Permission.MessagingRead;
+  if (channel.kind === 'announcement' && !parentId) return Permission.MessagingAnnouncement;
+  return Permission.MessagingWrite;
+}
+
 type ActionResult = { ok: true } | { ok: false; error: string };
+
+/** Browsers send these as strings; ignore anything not a positive integer. */
+function parseDimension(value: FormDataEntryValue | undefined): number | null {
+  const raw = Number(value ?? '');
+  if (!Number.isFinite(raw) || raw <= 0) return null;
+  return Math.min(Math.round(raw), 20000);
+}
 
 async function context() {
   const session = await requireUser();
@@ -62,14 +86,11 @@ export async function sendMessage(input: {
     if (!parent || parent.channelId !== channel.id) return { ok: false, error: 'Thread not found.' };
   }
 
+  if (!parsed.data) return { ok: false, error: 'Message cannot be empty.' };
+
   // Announcements are manager-controlled top-level posts. Replies remain open
   // to the store team so staff can ask clarifying operational questions.
-  const requiredPermission = channel.kind === 'direct'
-    ? Permission.MessagingRead
-    : channel.kind === 'announcement' && !parentId
-      ? Permission.MessagingAnnouncement
-      : Permission.MessagingWrite;
-  if (!can(ctx.roles, requiredPermission)) return { ok: false, error: 'You do not have permission to post here.' };
+  if (!can(ctx.roles, requiredPermission(channel, parentId))) return { ok: false, error: 'You do not have permission to post here.' };
   if (!messagingThrottle(`${ctx.storeId}:${ctx.userId}`).allowed) return { ok: false, error: 'You are sending messages too quickly. Please try again in a moment.' };
 
   try {
@@ -86,6 +107,120 @@ export async function sendMessage(input: {
   } catch (error) {
     return { ok: false, error: (error as Error).message };
   }
+}
+
+/**
+ * Post a message that may carry files. Files arrive via FormData because server
+ * actions can only stream `File` objects through multipart payloads. Text-only
+ * posts may still use `sendMessage`; this path is used whenever media is present.
+ */
+export async function sendMessageWithAttachments(formData: FormData): Promise<ActionResult> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+
+  const channelId = String(formData.get('channelId') ?? '');
+  const parentIdRaw = formData.get('parentId');
+  const parentId = parentIdRaw ? String(parentIdRaw) : null;
+  const files = formData.getAll('files').filter((entry): entry is File => entry instanceof File && entry.size > 0);
+  const durationValues = formData.getAll('durationMs');
+  const widthValues = formData.getAll('width');
+  const heightValues = formData.getAll('height');
+
+  const parsed = bodySchema.safeParse(String(formData.get('body') ?? ''));
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
+  const body = parsed.data;
+  if (!body && files.length === 0) return { ok: false, error: 'Add a message or an attachment.' };
+  if (files.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return { ok: false, error: `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.` };
+  }
+
+  const channel = messagingRepo.byId(ctx.storeId, channelId);
+  if (!channel) return { ok: false, error: 'Channel not found.' };
+  if (channel.kind === 'direct' && !messagingRepo.isParticipant(ctx.storeId, channel.id, ctx.userId)) {
+    return { ok: false, error: 'You are not a participant in this conversation.' };
+  }
+  if (parentId) {
+    const parent = messagingRepo.byIdMessage(ctx.storeId, parentId, ctx.userId);
+    if (!parent || parent.channelId !== channel.id) return { ok: false, error: 'Thread not found.' };
+  }
+  if (!can(ctx.roles, requiredPermission(channel, parentId))) return { ok: false, error: 'You do not have permission to post here.' };
+  if (!messagingThrottle(`${ctx.storeId}:${ctx.userId}`).allowed) return { ok: false, error: 'You are sending messages too quickly. Please try again in a moment.' };
+
+  // Persist bytes first, then record metadata. Any early failure rewinds the
+  // files already written so a rejected upload never leaves debris on disk.
+  const drafts: AttachmentDraft[] = [];
+  const cleanup = () => {
+    for (const draft of drafts) deleteAttachmentBytes(draft.storageKey);
+  };
+  let totalBytes = 0;
+  for (let index = 0; index < files.length; index++) {
+    const file = files[index];
+    const validation = validateAttachment({ mimeType: file.type, fileName: file.name, byteSize: file.size });
+    if (!validation.ok) {
+      cleanup();
+      return { ok: false, error: validation.error };
+    }
+    totalBytes += file.size;
+    if (totalBytes > ATTACHMENT_TOTAL_LIMIT) {
+      cleanup();
+      return { ok: false, error: `Attachments exceed the ${Math.round(ATTACHMENT_TOTAL_LIMIT / (1024 * 1024))} MB per-message limit.` };
+    }
+    const bytes = Buffer.from(await file.arrayBuffer());
+    const id = newId();
+    const storageKey = writeAttachmentBytes(ctx.storeId, id, bytes);
+    const rawDuration = Number(durationValues[index] ?? '');
+    const durationMs = Number.isFinite(rawDuration) && rawDuration > 0
+      ? Math.min(Math.round(rawDuration), MAX_AUDIO_DURATION_MS)
+      : null;
+    drafts.push({
+      id,
+      kind: validation.kind,
+      mimeType: file.type || 'application/octet-stream',
+      fileName: file.name || 'attachment',
+      byteSize: file.size,
+      durationMs,
+      // Dimensions are captured in the browser for images so the server can
+      // reserve layout space; they are absent for every other kind.
+      width: parseDimension(widthValues[index]),
+      height: parseDimension(heightValues[index]),
+      storageKey,
+      checksum: createHash('sha256').update(bytes).digest('hex'),
+    });
+  }
+
+  try {
+    messagingRepo.createMessageWithAttachments({
+      storeId: ctx.storeId,
+      channelId: channel.id,
+      authorId: ctx.userId,
+      body,
+      parentId,
+      requiresAck: channel.kind === 'announcement' && !parentId,
+      attachments: drafts,
+    });
+    revalidatePath('/messages');
+    return { ok: true };
+  } catch (error) {
+    cleanup();
+    return { ok: false, error: (error as Error).message };
+  }
+}
+
+/** Remove one attachment from a message the actor owns or moderates. */
+export async function deleteAttachment(attachmentId: string): Promise<ActionResult> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  const attachment = messagingRepo.attachmentById(ctx.storeId, attachmentId);
+  if (!attachment) return { ok: false, error: 'Attachment not found.' };
+  const message = messagingRepo.byIdMessage(ctx.storeId, attachment.messageId, ctx.userId);
+  if (!message) return { ok: false, error: 'Attachment not found.' };
+  if (message.authorId !== ctx.userId && !can(ctx.roles, Permission.MessagingModerate)) {
+    return { ok: false, error: 'You can only remove attachments from your own messages.' };
+  }
+  const removed = messagingRepo.deleteAttachment(ctx.storeId, attachmentId, ctx.userId);
+  if (removed) deleteAttachmentBytes(removed.storageKey);
+  revalidatePath('/messages');
+  return { ok: true };
 }
 
 export async function editMessage(messageId: string, body: string): Promise<ActionResult> {

@@ -11,6 +11,10 @@ const nextConfig = {
         .split(',')
         .map((o) => o.trim())
         .filter(Boolean),
+      // Attachment uploads (images, voice notes, video, documents) flow through
+      // server actions. Keep this a little above the per-message total cap so
+      // multi-file posts are not rejected by the transport before validation.
+      bodySizeLimit: '56mb',
     },
   },
 };

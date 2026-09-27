@@ -12,8 +12,10 @@ export const notificationsRepo = {
       body: string;
       createdAt: string;
       authorName: string;
+      attachmentCount: number;
     }>(
       `SELECT m.id, c.kind, c.id AS channelId, c.name AS channelName, m.body, m.createdAt,
+              (SELECT COUNT(*) FROM message_attachments a WHERE a.messageId=m.id AND a.deletedAt IS NULL) AS attachmentCount,
               COALESCE(u.name, 'A team member') AS authorName
        FROM messages m
        JOIN channels c ON c.id=m.channelId AND c.storeId=m.storeId AND c.deletedAt IS NULL
@@ -30,12 +32,21 @@ export const notificationsRepo = {
     return rows.map((row) => {
       const isAnnouncement = row.kind === 'announcement';
       const isDirect = row.kind === 'direct';
+      const trimmed = row.body.trim();
+      const attachmentNote = row.attachmentCount === 0
+        ? ''
+        : row.attachmentCount === 1
+          ? '📎 Attachment'
+          : `📎 ${row.attachmentCount} attachments`;
+      const summary = trimmed
+        ? `${trimmed.length > 160 ? `${trimmed.slice(0, 157)}…` : trimmed}${attachmentNote ? ` · ${attachmentNote}` : ''}`
+        : attachmentNote || 'New message';
       return {
         id: `message:${row.id}`,
         kind: isAnnouncement ? 'announcement' : 'message',
         priority: isAnnouncement ? 'high' : 'normal',
         title: isAnnouncement ? 'New announcement' : isDirect ? `Message from ${row.authorName}` : `New message in ${row.channelName}`,
-        body: row.body.length > 160 ? `${row.body.slice(0, 157)}…` : row.body,
+        body: summary,
         href: isDirect ? `/messages?dm=${encodeURIComponent(row.channelId)}` : `/messages?channel=${encodeURIComponent(row.channelId)}`,
         createdAt: row.createdAt,
       } satisfies AppNotification;

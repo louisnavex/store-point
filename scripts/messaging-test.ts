@@ -3,11 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const dbPath = path.resolve(process.cwd(), './data/messaging-test.db');
+const uploadDir = path.resolve(process.cwd(), './data/messaging-test-uploads');
 process.env.SQLITE_PATH = dbPath;
+process.env.UPLOAD_DIR = uploadDir;
 process.env.SESSION_PASSWORD = process.env.SESSION_PASSWORD ?? '12345678901234567890123456789012';
 for (const suffix of ['', '-wal', '-shm']) {
   try { fs.unlinkSync(dbPath + suffix); } catch { /* already absent */ }
 }
+try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* already absent */ }
 
 import { closeDB, getDB } from '../src/lib/db/sqlite';
 import { usersRepo } from '../src/lib/db/repositories/users.repo';
@@ -17,6 +20,7 @@ import { messagingRepo } from '../src/lib/db/repositories/messaging.repo';
 import { outboxRepo } from '../src/lib/db/repositories/outbox.repo';
 import { notificationsRepo } from '../src/lib/db/repositories/notifications.repo';
 import { globalAnnouncementsRepo } from '../src/lib/db/repositories/global-announcements.repo';
+import { readAttachmentBytes, writeAttachmentBytes } from '../src/lib/messaging/attachments';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -92,6 +96,34 @@ async function main() {
     const directReply = messagingRepo.createMessage({ storeId: store.id, channelId: direct.id, authorId: teammate.id, body: 'Yes, let\'s review it.', parentId: directMessage.id });
     assert(directReply.parentId === directMessage.id, 'direct participants should be able to reply in a thread');
 
+    // Attachments: bytes round-trip, metadata is store-scoped, and every change
+    // is audited / queued for Mongo sync.
+    const attachmentId = '00000000-0000-7000-8000-000000000001';
+    const bytes = Buffer.from('attachment-bytes');
+    const storageKey = writeAttachmentBytes(store.id, attachmentId, bytes);
+    const withAttachment = messagingRepo.createMessageWithAttachments({
+      storeId: store.id,
+      channelId: general.id,
+      authorId: owner.id,
+      body: '',
+      attachments: [{ id: attachmentId, kind: 'image', mimeType: 'image/png', fileName: 'shelf.png', byteSize: bytes.byteLength, width: 800, height: 600, storageKey }],
+    });
+    assert(withAttachment.message.body === '', 'attachment-only messages may have an empty caption');
+    assert(withAttachment.attachments.length === 1, 'message should persist its attachment metadata');
+    assert(withAttachment.attachments[0].kind === 'image' && withAttachment.attachments[0].width === 800, 'attachment metadata should be preserved');
+    const attachedMap = messagingRepo.attachmentsForMessages(store.id, [withAttachment.message.id]);
+    assert((attachedMap.get(withAttachment.message.id) ?? []).length === 1, 'bulk attachment lookup should return the file');
+    assert(readAttachmentBytes(storageKey)?.toString() === 'attachment-bytes', 'attachment bytes should round-trip from storage');
+    assert(messagingRepo.attachmentById(otherStore.id, attachmentId) === undefined, 'attachments must not cross store boundaries');
+    assert(messagingRepo.referencedAttachmentStorageKeys().has(storageKey), 'live attachments are referenced by the sweep source');
+    const removedAttachment = messagingRepo.deleteAttachment(store.id, attachmentId, owner.id);
+    assert(!!removedAttachment?.deletedAt, 'attachment should be soft-deleted');
+    assert(!messagingRepo.referencedAttachmentStorageKeys().has(storageKey), 'soft-deleted attachments release their bytes to the sweep');
+    assert(messagingRepo.attachmentsForMessage(store.id, withAttachment.message.id).length === 0, 'deleted attachments should disappear from listings');
+    assert(messagingRepo.auditForStore(store.id).some((entry) => entry.action === 'attachment_added'), 'attachment upload should be audited');
+    assert(messagingRepo.auditForStore(store.id).some((entry) => entry.action === 'attachment_removed'), 'attachment removal should be audited');
+    assert(outboxRepo.pending(1000).some((row) => row.collection === 'MessageAttachment'), 'attachment metadata should enter the outbox');
+
     let rejected = false;
     try {
       messagingRepo.createMessage({ storeId: store.id, channelId: otherGeneral.id, authorId: owner.id, body: 'cross-store write' });
@@ -107,6 +139,7 @@ async function main() {
     for (const suffix of ['', '-wal', '-shm']) {
       try { fs.unlinkSync(dbPath + suffix); } catch { /* already absent */ }
     }
+    try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* already absent */ }
   }
 }
 

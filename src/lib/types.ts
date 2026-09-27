@@ -19,7 +19,32 @@ export const ROLES: Role[] = [
 export type PaymentMethod = 'cash' | 'mobile' | 'card' | 'other';
 export type SaleStatus = 'completed' | 'refunded' | 'partial_refund';
 export type ChannelKind = 'general' | 'announcement' | 'direct';
-export type MessageAuditAction = 'created' | 'edited' | 'deleted' | 'reaction_added' | 'reaction_removed' | 'pinned' | 'unpinned' | 'read' | 'acknowledged';
+export type MessageAuditAction = 'created' | 'edited' | 'deleted' | 'reaction_added' | 'reaction_removed' | 'pinned' | 'unpinned' | 'read' | 'acknowledged' | 'attachment_added' | 'attachment_removed';
+export type AttachmentKind = 'image' | 'video' | 'audio' | 'document';
+
+/**
+ * Metadata for a file attached to a message. Binary bytes are stored on the
+ * local filesystem (storageKey) and streamed back through an authenticated
+ * route; only this row is synced to Mongo so the DB stays small.
+ */
+export interface MessageAttachment {
+  id: string;
+  storeId: string;
+  channelId: string;
+  messageId: string;
+  uploadedById: string;
+  kind: AttachmentKind;
+  mimeType: string;
+  fileName: string;
+  byteSize: number;
+  durationMs: number | null;
+  width: number | null;
+  height: number | null;
+  storageKey: string;
+  checksum: string | null;
+  createdAt: string;
+  deletedAt: string | null;
+}
 export type NotificationKind = 'message' | 'announcement' | 'global_announcement' | 'low_stock';
 
 /** Unified, append-only activity log across the platform. */
@@ -72,6 +97,7 @@ export interface Message {
   channelId: string;
   authorId: string;
   parentId: string | null;
+  /** Plain-text caption. May be empty for a media-only message. */
   body: string;
   reactions: Record<string, string[]>;
   pinned: 0 | 1;

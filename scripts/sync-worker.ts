@@ -26,6 +26,8 @@ import { env } from '../src/env';
 import { closeDB, getDB } from '../src/lib/db/sqlite';
 import { closeMongo } from '../src/lib/db/mongo';
 import { outboxRepo } from '../src/lib/db/repositories/outbox.repo';
+import { messagingRepo } from '../src/lib/db/repositories/messaging.repo';
+import { formatBytes, sweepOrphanedAttachments } from '../src/lib/messaging/attachments';
 import { drainOutbox } from '../src/lib/sync';
 
 const cfg = env();
@@ -50,6 +52,24 @@ if (process.env.NODE_ENV === 'production' && !supervised) {
 let failureStreak = 0;
 let warned = false;
 
+// Attachment files can be orphaned by a crashed upload or a deleted message.
+// Sweep periodically rather than every tick so the volume isn't hammered.
+const SWEEP_EVERY_TICKS = 12;
+let ticksSinceSweep = 0;
+
+function sweepAttachmentFiles() {
+  try {
+    const report = sweepOrphanedAttachments(messagingRepo.referencedAttachmentStorageKeys());
+    if (report.deleted > 0 || report.tmpDeleted > 0) {
+      console.log(
+        `[gc] reclaimed ${report.deleted} orphaned + ${report.tmpDeleted} temp attachment file(s) (${formatBytes(report.bytesFreed)})`,
+      );
+    }
+  } catch (e) {
+    console.warn('[gc] attachment sweep failed:', (e as Error).message);
+  }
+}
+
 function nextDelayMs(): number {
   if (failureStreak === 0) return cfg.SYNC_INTERVAL_MS;
   // Exponential: 2s, 4s, 8s, 16s, ... capped at SYNC_BACKOFF_MAX_MS.
@@ -64,6 +84,11 @@ async function tick(): Promise<boolean> {
     const n = await drainOutbox();
     if (n > 0 && cfg.MONGODB_URI) {
       console.log(`[sync] flushed ${n} op(s); total pending: ${outboxRepo.pendingCount()}`);
+    }
+    ticksSinceSweep += 1;
+    if (ticksSinceSweep >= SWEEP_EVERY_TICKS) {
+      ticksSinceSweep = 0;
+      sweepAttachmentFiles();
     }
     return true;
   } catch (e) {

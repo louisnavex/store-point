@@ -14,6 +14,8 @@ import {
   Hash,
   History,
   Megaphone,
+  Mic,
+  Paperclip,
   Pin,
   PinOff,
   Reply,
@@ -34,15 +36,29 @@ import { cn } from '@/lib/utils';
 import type { Channel, DirectConversation, DirectTarget, Message, MessageAudit, MessageRevision, UnreadSummary } from '@/lib/types';
 import {
   acknowledgeAnnouncement,
+  deleteAttachment,
   deleteMessage,
   editMessage,
   getMessageRevisions,
   markChannelRead,
-  sendMessage,
+  sendMessageWithAttachments,
   startDirectConversation,
   togglePin,
   toggleReaction,
 } from './actions';
+import {
+  MessageAttachments,
+  PendingAttachmentList,
+  RecordingIndicator,
+  UploadProgress,
+  createPendingAttachment,
+  readImageDimensions,
+  revokePendingAttachment,
+  useVoiceRecorder,
+  type AttachmentView,
+  type PendingAttachment,
+} from './message-attachments';
+import { ATTACHMENT_TOTAL_LIMIT, MAX_ATTACHMENTS_PER_MESSAGE, validateAttachment } from '@/lib/messaging/media-kind';
 
 export interface MessageView {
   message: Message;
@@ -52,6 +68,7 @@ export interface MessageView {
   /** True once another participant has seen the message; edits are then locked. */
   seen: boolean;
   acknowledgmentCount?: number;
+  attachments: AttachmentView[];
 }
 
 type AuditView = MessageAudit & { actorName: string };
@@ -305,23 +322,130 @@ export function MessagingWorkspace({
 
 function Composer({ channel, replyTo, canWrite, canAnnounce, onCancelReply, onSent }: { channel: Channel; replyTo: MessageView | null; canWrite: boolean; canAnnounce: boolean; onCancelReply: () => void; onSent: () => void }) {
   const [body, setBody] = useState('');
+  const [items, setItems] = useState<PendingAttachment[]>([]);
   const [submitting, setSubmitting] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const recorder = useVoiceRecorder();
   const canPost = channel.kind === 'general' || channel.kind === 'direct' ? canWrite : replyTo ? canWrite : canAnnounce;
+
+  // Revoke any object URLs still alive when the composer unmounts.
+  const itemsRef = useRef<PendingAttachment[]>([]);
+  itemsRef.current = items;
+  useEffect(() => () => { itemsRef.current.forEach(revokePendingAttachment); }, []);
+
+  const totalBytes = items.reduce((sum, item) => sum + item.file.size, 0);
+  const canSend = canPost && !submitting && !recorder.recording && (body.trim().length > 0 || items.length > 0);
+
+  function addFiles(fileList: FileList | File[]) {
+    const accepted: PendingAttachment[] = [];
+    let runningTotal = totalBytes;
+    for (const file of Array.from(fileList)) {
+      if (items.length + accepted.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+        toast.error(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
+        break;
+      }
+      const validation = validateAttachment({ mimeType: file.type, fileName: file.name, byteSize: file.size });
+      if (!validation.ok) {
+        toast.error(validation.error);
+        continue;
+      }
+      if (runningTotal + file.size > ATTACHMENT_TOTAL_LIMIT) {
+        toast.error('Attachments exceed the per-message size limit.');
+        break;
+      }
+      runningTotal += file.size;
+      accepted.push(createPendingAttachment(file, null));
+    }
+    if (accepted.length) {
+      setItems((prev) => [...prev, ...accepted]);
+      void hydrateImageDimensions(accepted);
+    }
+  }
+
+  // Dimensions are read after the chips render so the composer stays responsive
+  // on large photos; each image updates its own chip when decoding finishes.
+  async function hydrateImageDimensions(candidates: PendingAttachment[]) {
+    await Promise.all(candidates.filter((item) => item.kind === 'image').map(async (item) => {
+      const size = await readImageDimensions(item.file);
+      if (!size) return;
+      setItems((prev) => prev.map((existing) => (existing.key === item.key
+        ? { ...existing, width: size.width, height: size.height }
+        : existing)));
+    }));
+  }
+
+  function removeItem(key: string) {
+    setItems((prev) => {
+      const target = prev.find((item) => item.key === key);
+      if (target) revokePendingAttachment(target);
+      return prev.filter((item) => item.key !== key);
+    });
+  }
+
+  async function finishRecording() {
+    const item = await recorder.stop();
+    if (!item) return;
+    if (items.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+      revokePendingAttachment(item);
+      toast.error(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
+      return;
+    }
+    setItems((prev) => [...prev, item]);
+  }
+
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (!canPost || !body.trim() || submitting) return;
+    if (!canSend) return;
     setSubmitting(true);
-    const result = await sendMessage({ channelId: channel.id, body, parentId: replyTo?.message.id });
+    const formData = new FormData();
+    formData.set('channelId', channel.id);
+    formData.set('body', body);
+    if (replyTo) formData.set('parentId', replyTo.message.id);
+    for (const item of items) {
+      formData.append('files', item.file, item.file.name);
+      formData.append('durationMs', item.durationMs ? String(Math.round(item.durationMs)) : '');
+      formData.append('width', item.width ? String(Math.round(item.width)) : '');
+      formData.append('height', item.height ? String(Math.round(item.height)) : '');
+    }
+    const result = await sendMessageWithAttachments(formData);
     setSubmitting(false);
     if (!result.ok) return toast.error(result.error);
+    items.forEach(revokePendingAttachment);
+    setItems([]);
     setBody('');
     onSent();
   }
+
   return (
     <form onSubmit={submit} className="border-t bg-muted/20 p-3 sm:p-4">
       {replyTo && <div className="mb-2 flex items-center justify-between rounded-md bg-primary/5 px-3 py-2 text-xs text-muted-foreground"><span className="flex min-w-0 items-center gap-1.5"><Reply className="h-3.5 w-3.5 shrink-0 text-primary" /> Replying to <strong className="truncate text-foreground">{replyTo.authorName}</strong></span><button type="button" onClick={onCancelReply} className="rounded p-1 hover:bg-muted" aria-label="Cancel reply"><X className="h-3.5 w-3.5" /></button></div>}
-      <div className="flex items-end gap-2"><Textarea value={body} onChange={(event) => setBody(event.target.value)} disabled={!canPost || submitting} placeholder={canPost ? (channel.kind === 'announcement' && !replyTo ? 'Write a clear update for the team…' : 'Write a message…') : 'Only managers can start announcements'} className="min-h-[5rem] resize-none bg-background" maxLength={4000} /><Button type="submit" disabled={!canPost || !body.trim() || submitting} size="icon" aria-label="Send message"><Send className="h-4 w-4" /></Button></div>
-      <div className="mt-1 flex justify-between text-[11px] text-muted-foreground"><span>{channel.kind === 'announcement' && !replyTo ? 'Managers only · requires acknowledgment' : channel.kind === 'direct' ? 'Private to this conversation' : 'Plain text · 4,000 character limit'}</span><span>{body.length}/4000</span></div>
+      <PendingAttachmentList items={items} onRemove={removeItem} />
+      {submitting && items.length > 0 && <UploadProgress count={items.length} totalBytes={totalBytes} />}
+      {recorder.recording ? (
+        <RecordingIndicator elapsedMs={recorder.elapsedMs} onStop={() => void finishRecording()} onCancel={recorder.cancel} />
+      ) : (
+        <div className="flex items-end gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            hidden
+            accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip,.rar,.7z"
+            onChange={(event) => { if (event.target.files) addFiles(event.target.files); event.target.value = ''; }}
+          />
+          <div className="flex flex-col gap-1.5">
+            <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={!canPost || submitting} onClick={() => fileInputRef.current?.click()} aria-label="Attach files"><Paperclip className="h-4 w-4" /></Button>
+            <Button type="button" variant="ghost" size="icon" className="h-9 w-9" disabled={!canPost || submitting} onClick={() => void recorder.start()} aria-label="Record voice note"><Mic className="h-4 w-4" /></Button>
+          </div>
+          <Textarea value={body} onChange={(event) => setBody(event.target.value)} disabled={!canPost || submitting} placeholder={canPost ? (channel.kind === 'announcement' && !replyTo ? 'Write a clear update for the team…' : 'Write a message…') : 'Only managers can start announcements'} className="min-h-[5rem] resize-none bg-background" maxLength={4000} onPaste={(event) => { const pasted = Array.from(event.clipboardData?.files ?? []); if (pasted.length) { event.preventDefault(); addFiles(pasted); } }} />
+          <Button type="submit" disabled={!canSend} size="icon" aria-label="Send message"><Send className="h-4 w-4" /></Button>
+        </div>
+      )}
+      {recorder.error && <p className="mt-1 text-[11px] text-destructive">{recorder.error}</p>}
+      <div className="mt-1 flex justify-between text-[11px] text-muted-foreground">
+        <span>{channel.kind === 'announcement' && !replyTo ? 'Managers only · requires acknowledgment' : channel.kind === 'direct' ? 'Private to this conversation' : 'Photos, voice notes, video, and files · up to 48 MB'}{items.length > 0 ? ` · ${items.length}/${MAX_ATTACHMENTS_PER_MESSAGE} attached` : ''}</span>
+        <span>{body.length}/4000</span>
+      </div>
     </form>
   );
 }
@@ -381,12 +505,20 @@ function MessageItem({ item, replies, currentUserId, canWrite, canModerate, canA
     };
   }, [item.acknowledged, message.id, message.requiresAck, onRefresh]);
 
+  async function removeAttachment(attachmentId: string) {
+    if (!window.confirm('Remove this attachment? The message and its audit trail stay intact.')) return;
+    const result = await deleteAttachment(attachmentId);
+    if (!result.ok) toast.error(result.error);
+    else onRefresh();
+  }
+
   return (
     <article ref={articleRef} className={cn('group flex gap-3', message.pinned && 'rounded-lg bg-amber-50/50 p-2.5 dark:bg-amber-950/10')}>
       <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-sm font-semibold text-primary">{item.authorInitial}</div>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"><span className="text-sm font-semibold">{item.authorName}</span><time className="text-[11px] text-muted-foreground" dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>{message.editedAt && <span className="text-[11px] text-muted-foreground">(edited)</span>}{message.pinned ? <Badge variant="warning" className="px-1.5 py-0"><Pin className="mr-1 h-3 w-3" /> pinned</Badge> : null}</div>
-        {editing ? <EditBox messageId={message.id} initial={message.body} onCancel={clearEditing} onSaved={() => { clearEditing(); onRefresh(); }} /> : <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">{message.body}</p>}
+        {editing ? <EditBox messageId={message.id} initial={message.body} onCancel={clearEditing} onSaved={() => { clearEditing(); onRefresh(); }} /> : message.body ? <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">{message.body}</p> : null}
+        {!editing && item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           {['👍', '✅', '👀', '❤️'].map((emoji) => { const count = message.reactions[emoji]?.length ?? 0; const reacted = message.reactions[emoji]?.includes(currentUserId); return <button key={emoji} type="button" disabled={!canWrite} onClick={() => void toggleReaction(message.id, emoji).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className={cn('rounded-full border px-2 py-0.5 text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}>{emoji}{count > 0 && <span className="ml-1 text-muted-foreground">{count}</span>}</button>; })}
           <button type="button" onClick={onReply} disabled={!canWrite} className="ml-1 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"><Reply className="h-3.5 w-3.5" /> Reply{replies.length > 0 ? ` · ${replies.length}` : ''}</button>
@@ -411,7 +543,13 @@ function ReplyItem({ item, currentUserId, canWrite, canModerate, onRefresh }: { 
   const canEdit = own && !item.seen;
   const canDelete = own || canModerate;
   const [editing, setEditing] = useState(false);
-  return <div className="flex gap-2.5"><div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold">{item.authorInitial}</div><div className="min-w-0"><div className="flex flex-wrap items-baseline gap-2"><span className="text-xs font-semibold">{item.authorName}</span><time className="text-[10px] text-muted-foreground">{new Date(item.message.createdAt).toLocaleString()}</time>{item.message.editedAt && <span className="text-[10px] text-muted-foreground">(edited)</span>}</div>{editing ? <EditBox messageId={item.message.id} initial={item.message.body} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRefresh(); }} /> : <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">{item.message.body}</p>}<div className="mt-1 flex items-center gap-1">{['👍', '✅'].map((emoji) => { const count = item.message.reactions[emoji]?.length ?? 0; return <button key={emoji} type="button" disabled={!canWrite} onClick={() => void toggleReaction(item.message.id, emoji).then(onRefresh)} className="rounded-full px-1.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50">{emoji}{count ? ` ${count}` : ''}</button>; })}{canEdit && <button type="button" onClick={() => setEditing(true)} className="rounded p-1 text-muted-foreground hover:text-foreground"><Edit3 className="h-3 w-3" /></button>}{item.seen && own && <span className="text-[10px] text-muted-foreground">seen · locked</span>}{canDelete && <button type="button" onClick={() => void deleteMessage(item.message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-3 w-3" /></button>}</div></div></div>;
+  async function removeAttachment(attachmentId: string) {
+    if (!window.confirm('Remove this attachment?')) return;
+    const result = await deleteAttachment(attachmentId);
+    if (!result.ok) toast.error(result.error);
+    else onRefresh();
+  }
+  return <div className="flex gap-2.5"><div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold">{item.authorInitial}</div><div className="min-w-0"><div className="flex flex-wrap items-baseline gap-2"><span className="text-xs font-semibold">{item.authorName}</span><time className="text-[10px] text-muted-foreground">{new Date(item.message.createdAt).toLocaleString()}</time>{item.message.editedAt && <span className="text-[10px] text-muted-foreground">(edited)</span>}</div>{editing ? <EditBox messageId={item.message.id} initial={item.message.body} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRefresh(); }} /> : item.message.body ? <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">{item.message.body}</p> : null}{item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}<div className="mt-1 flex items-center gap-1">{['👍', '✅'].map((emoji) => { const count = item.message.reactions[emoji]?.length ?? 0; return <button key={emoji} type="button" disabled={!canWrite} onClick={() => void toggleReaction(item.message.id, emoji).then(onRefresh)} className="rounded-full px-1.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50">{emoji}{count ? ` ${count}` : ''}</button>; })}{canEdit && <button type="button" onClick={() => setEditing(true)} className="rounded p-1 text-muted-foreground hover:text-foreground"><Edit3 className="h-3 w-3" /></button>}{item.seen && own && <span className="text-[10px] text-muted-foreground">seen · locked</span>}{canDelete && <button type="button" onClick={() => void deleteMessage(item.message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-3 w-3" /></button>}</div></div></div>;
 }
 
 function EditBox({ messageId, initial, onCancel, onSaved }: { messageId: string; initial: string; onCancel: () => void; onSaved: () => void }) {

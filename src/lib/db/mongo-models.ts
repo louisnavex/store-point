@@ -131,6 +131,29 @@ const MessageAuditSchema = new Schema(
   { _id: false, versionKey: false, strict: false },
 );
 
+const MessageAttachmentSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    channelId: { type: String, required: true, index: true },
+    messageId: { type: String, required: true, index: true },
+    uploadedById: { type: String, required: true },
+    kind: { type: String, required: true },
+    mimeType: { type: String, required: true },
+    fileName: { type: String, required: true },
+    byteSize: { type: Number, required: true },
+    durationMs: Number,
+    width: Number,
+    height: Number,
+    // Bytes are not replicated to Mongo; the key points at the local volume.
+    storageKey: { type: String, required: true },
+    checksum: String,
+    createdAt: ts,
+    deletedAt: String,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
 const GlobalAnnouncementSchema = new Schema(
   {
     _id: { type: String, required: true },
@@ -307,6 +330,7 @@ export const M = {
   MessageRevision: mongoose.models.MessageRevision || mongoose.model('MessageRevision', MessageRevisionSchema),
   MessageAcknowledgment: mongoose.models.MessageAcknowledgment || mongoose.model('MessageAcknowledgment', MessageAcknowledgmentSchema),
   MessageAudit: mongoose.models.MessageAudit || mongoose.model('MessageAudit', MessageAuditSchema),
+  MessageAttachment: mongoose.models.MessageAttachment || mongoose.model('MessageAttachment', MessageAttachmentSchema),
   InventoryAudit: mongoose.models.InventoryAudit || mongoose.model('InventoryAudit', InventoryAuditSchema),
   AuditEvent: mongoose.models.AuditEvent || mongoose.model('AuditEvent', AuditEventSchema),
   GlobalAnnouncement: mongoose.models.GlobalAnnouncement || mongoose.model('GlobalAnnouncement', GlobalAnnouncementSchema),

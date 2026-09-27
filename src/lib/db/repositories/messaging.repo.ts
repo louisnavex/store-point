@@ -2,9 +2,9 @@
 // Every method takes storeId so callers cannot accidentally cross a tenant boundary.
 
 import { getDB } from '../sqlite';
-import { nowISO, type Channel, type ChannelKind, type ChannelRead, type DirectConversation, type Message, type MessageAcknowledgment, type MessageAudit, type MessageAuditAction, type MessageRevision, type UnreadSummary } from '../../types';
+import { nowISO, type AttachmentKind, type Channel, type ChannelKind, type ChannelRead, type DirectConversation, type Message, type MessageAcknowledgment, type MessageAudit, type MessageAuditAction, type MessageAttachment, type MessageRevision, type UnreadSummary } from '../../types';
 import { newId } from '../../ids';
-import { writeTx } from './_tx';
+import { writeTx, type OutboxEntry } from './_tx';
 
 interface RawMessage extends Omit<Message, 'reactions'> {
   reactionsJson: string;
@@ -109,6 +109,82 @@ function acknowledgmentOutbox(ack: MessageAcknowledgment) {
 }
 function participantOutbox(participant: { channelId: string; storeId: string; userId: string; createdAt: string }) {
   return { op: 'upsert' as const, collection: 'ChannelParticipant', docId: `${participant.channelId}:${participant.userId}`, payload: participant };
+}
+function attachmentOutbox(attachment: MessageAttachment) {
+  return { op: 'upsert' as const, collection: 'MessageAttachment', docId: attachment.id, payload: attachment };
+}
+
+/** Bytes already written to disk; only metadata is persisted here. */
+export interface AttachmentDraft {
+  id: string;
+  kind: AttachmentKind;
+  mimeType: string;
+  fileName: string;
+  byteSize: number;
+  durationMs?: number | null;
+  width?: number | null;
+  height?: number | null;
+  storageKey: string;
+  checksum?: string | null;
+}
+
+interface MessageInput {
+  storeId: string;
+  channelId: string;
+  authorId: string;
+  body: string;
+  parentId?: string | null;
+  requiresAck?: boolean;
+}
+
+/**
+ * Shared message insert used by both the plain and attachment-aware create
+ * paths. Runs inside the caller's transaction and returns the row plus the
+ * revision/audit records so the caller can enqueue them to the outbox.
+ */
+function insertMessageRow(
+  d: import('better-sqlite3').Database,
+  input: MessageInput,
+): { message: Message; revision: MessageRevision; audit: MessageAudit } {
+  const channel = d.prepare<[string, string], Channel>('SELECT * FROM channels WHERE storeId=? AND id=? AND deletedAt IS NULL').get(input.storeId, input.channelId);
+  if (!channel) throw new Error('Channel does not belong to this store.');
+  assertActiveMember(d, input.storeId, input.authorId);
+  if (channel.kind === 'direct' && !isDirectParticipant(d, input.storeId, input.channelId, input.authorId)) {
+    throw new Error('Author is not a participant in this conversation.');
+  }
+  if (input.parentId) {
+    const parent = d.prepare<[string, string, string], { id: string }>(
+      'SELECT id FROM messages WHERE id=? AND storeId=? AND channelId=? AND deletedAt IS NULL',
+    ).get(input.parentId, input.storeId, input.channelId);
+    if (!parent) throw new Error('Thread parent does not belong to this channel.');
+  }
+  const now = nowISO();
+  const message: Message = {
+    id: newId(),
+    storeId: input.storeId,
+    channelId: input.channelId,
+    authorId: input.authorId,
+    parentId: input.parentId ?? null,
+    body: input.body,
+    reactions: {},
+    pinned: 0,
+    requiresAck: input.requiresAck ? 1 : 0,
+    editedAt: null,
+    createdAt: now,
+    updatedAt: now,
+    deletedAt: null,
+  };
+  d.prepare(
+    `INSERT INTO messages(id,storeId,channelId,authorId,parentId,body,reactionsJson,pinned,requiresAck,editedAt,createdAt,updatedAt)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+  ).run(message.id, message.storeId, message.channelId, message.authorId, message.parentId, message.body, '{}', message.pinned, message.requiresAck, message.editedAt, message.createdAt, message.updatedAt);
+  const revision: MessageRevision = { id: `${message.id}:v1`, storeId: message.storeId, messageId: message.id, version: 1, body: message.body, revisedById: message.authorId, createdAt: now };
+  d.prepare(
+    `INSERT INTO message_revisions(id,storeId,messageId,version,body,revisedById,createdAt)
+     VALUES(?,?,?,?,?,?,?)`,
+  ).run(revision.id, revision.storeId, revision.messageId, revision.version, revision.body, revision.revisedById, revision.createdAt);
+  const audit = addAudit(d, { storeId: message.storeId, messageId: message.id, channelId: message.channelId, actorId: message.authorId, action: 'created', metadata: { parentId: message.parentId } });
+  return { message, revision, audit };
 }
 
 export const messagingRepo = {
@@ -250,11 +326,15 @@ export const messagingRepo = {
     const limit = Math.min(Math.max(options?.limit ?? 120, 1), 200);
     const search = options?.search?.trim();
     const rows = search
-      ? getDB().prepare<[string, string, string, number], RawMessage>(
+      ? getDB().prepare<[string, string, string, string, number], RawMessage>(
           `SELECT * FROM messages
-           WHERE storeId=? AND channelId=? AND deletedAt IS NULL AND body LIKE ?
+           WHERE storeId=? AND channelId=? AND deletedAt IS NULL
+             AND (body LIKE ? OR EXISTS (
+               SELECT 1 FROM message_attachments a
+               WHERE a.messageId=messages.id AND a.deletedAt IS NULL AND a.fileName LIKE ?
+             ))
            ORDER BY createdAt DESC LIMIT ?`,
-        ).all(storeId, channelId, `%${search}%`, limit)
+        ).all(storeId, channelId, `%${search}%`, `%${search}%`, limit)
       : getDB().prepare<[string, string, number], RawMessage>(
           `SELECT * FROM messages WHERE storeId=? AND channelId=? AND deletedAt IS NULL
            ORDER BY createdAt DESC LIMIT ?`,
@@ -274,54 +354,127 @@ export const messagingRepo = {
     return message;
   },
 
-  createMessage(input: {
-    storeId: string;
-    channelId: string;
-    authorId: string;
-    body: string;
-    parentId?: string | null;
-    requiresAck?: boolean;
-  }): Message {
+  createMessage(input: MessageInput): Message {
     return writeTx((d) => {
-      const channel = d.prepare<[string, string], Channel>('SELECT * FROM channels WHERE storeId=? AND id=? AND deletedAt IS NULL').get(input.storeId, input.channelId);
-      if (!channel) throw new Error('Channel does not belong to this store.');
-      assertActiveMember(d, input.storeId, input.authorId);
-      if (channel.kind === 'direct' && !isDirectParticipant(d, input.storeId, input.channelId, input.authorId)) {
-        throw new Error('Author is not a participant in this conversation.');
-      }
-      if (input.parentId) {
-        const parent = d.prepare<[string, string, string], { id: string }>(
-          'SELECT id FROM messages WHERE id=? AND storeId=? AND channelId=? AND deletedAt IS NULL',
-        ).get(input.parentId, input.storeId, input.channelId);
-        if (!parent) throw new Error('Thread parent does not belong to this channel.');
-      }
-      const now = nowISO();
-      const message: Message = {
-        id: newId(),
-        storeId: input.storeId,
-        channelId: input.channelId,
-        authorId: input.authorId,
-        parentId: input.parentId ?? null,
-        body: input.body,
-        reactions: {},
-        pinned: 0,
-        requiresAck: input.requiresAck ? 1 : 0,
-        editedAt: null,
-        createdAt: now,
-        updatedAt: now,
-        deletedAt: null,
-      };
-      d.prepare(
-        `INSERT INTO messages(id,storeId,channelId,authorId,parentId,body,reactionsJson,pinned,requiresAck,editedAt,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-      ).run(message.id, message.storeId, message.channelId, message.authorId, message.parentId, message.body, '{}', message.pinned, message.requiresAck, message.editedAt, message.createdAt, message.updatedAt);
-      const revision: MessageRevision = { id: `${message.id}:v1`, storeId: message.storeId, messageId: message.id, version: 1, body: message.body, revisedById: message.authorId, createdAt: now };
-      d.prepare(
-        `INSERT INTO message_revisions(id,storeId,messageId,version,body,revisedById,createdAt)
-         VALUES(?,?,?,?,?,?,?)`,
-      ).run(revision.id, revision.storeId, revision.messageId, revision.version, revision.body, revision.revisedById, revision.createdAt);
-      const audit = addAudit(d, { storeId: message.storeId, messageId: message.id, channelId: message.channelId, actorId: message.authorId, action: 'created', metadata: { parentId: message.parentId } });
+      const { message, revision, audit } = insertMessageRow(d, input);
       return { result: message, outbox: [messageOutbox(message), revisionOutbox(revision), auditOutbox(audit)] };
+    });
+  },
+
+  /**
+   * Create a message together with any uploaded attachments in a single
+   * transaction, so a failed insert can never leave orphaned metadata.
+   */
+  createMessageWithAttachments(input: MessageInput & { attachments: AttachmentDraft[] }): { message: Message; attachments: MessageAttachment[] } {
+    return writeTx((d) => {
+      const { message, revision, audit } = insertMessageRow(d, input);
+      const outbox: OutboxEntry[] = [messageOutbox(message), revisionOutbox(revision), auditOutbox(audit)];
+      const attachments: MessageAttachment[] = [];
+      for (const draft of input.attachments) {
+        const attachment: MessageAttachment = {
+          id: draft.id,
+          storeId: message.storeId,
+          channelId: message.channelId,
+          messageId: message.id,
+          uploadedById: message.authorId,
+          kind: draft.kind,
+          mimeType: draft.mimeType,
+          fileName: draft.fileName,
+          byteSize: draft.byteSize,
+          durationMs: draft.durationMs ?? null,
+          width: draft.width ?? null,
+          height: draft.height ?? null,
+          storageKey: draft.storageKey,
+          checksum: draft.checksum ?? null,
+          createdAt: nowISO(),
+          deletedAt: null,
+        };
+        d.prepare(
+          `INSERT INTO message_attachments(id,storeId,channelId,messageId,uploadedById,kind,mimeType,fileName,byteSize,durationMs,width,height,storageKey,checksum,createdAt)
+           VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        ).run(
+          attachment.id, attachment.storeId, attachment.channelId, attachment.messageId, attachment.uploadedById,
+          attachment.kind, attachment.mimeType, attachment.fileName, attachment.byteSize, attachment.durationMs,
+          attachment.width, attachment.height, attachment.storageKey, attachment.checksum, attachment.createdAt,
+        );
+        const attAudit = addAudit(d, {
+          storeId: message.storeId,
+          messageId: message.id,
+          channelId: message.channelId,
+          actorId: message.authorId,
+          action: 'attachment_added',
+          metadata: { attachmentId: attachment.id, kind: attachment.kind, fileName: attachment.fileName, byteSize: attachment.byteSize },
+        });
+        attachments.push(attachment);
+        outbox.push(attachmentOutbox(attachment), auditOutbox(attAudit));
+      }
+      return { result: { message, attachments }, outbox };
+    });
+  },
+
+  /** Attachments for one message, oldest first. */
+  attachmentsForMessage(storeId: string, messageId: string): MessageAttachment[] {
+    return getDB().prepare<[string, string], MessageAttachment>(
+      'SELECT * FROM message_attachments WHERE storeId=? AND messageId=? AND deletedAt IS NULL ORDER BY createdAt ASC',
+    ).all(storeId, messageId);
+  },
+
+  /** Bulk lookup so list rendering does not issue one query per message. */
+  attachmentsForMessages(storeId: string, messageIds: string[]): Map<string, MessageAttachment[]> {
+    const map = new Map<string, MessageAttachment[]>();
+    if (messageIds.length === 0) return map;
+    const placeholders = messageIds.map(() => '?').join(',');
+    const rows = getDB().prepare<[string, ...string[]], MessageAttachment>(
+      `SELECT * FROM message_attachments
+       WHERE storeId=? AND deletedAt IS NULL AND messageId IN (${placeholders})
+       ORDER BY createdAt ASC`,
+    ).all(storeId, ...messageIds);
+    for (const row of rows) {
+      const list = map.get(row.messageId) ?? [];
+      list.push(row);
+      map.set(row.messageId, list);
+    }
+    return map;
+  },
+
+  attachmentById(storeId: string, attachmentId: string): MessageAttachment | undefined {
+    return getDB().prepare<[string, string], MessageAttachment>(
+      'SELECT * FROM message_attachments WHERE storeId=? AND id=? AND deletedAt IS NULL',
+    ).get(storeId, attachmentId);
+  },
+
+  /**
+   * Storage keys that are still reachable: a live attachment on a live message.
+   * The orphan sweep deletes every file on disk outside this set, so a row that
+   * is soft-deleted — or whose parent message was deleted — releases its bytes.
+   */
+  referencedAttachmentStorageKeys(): Set<string> {
+    const rows = getDB().prepare<[], { storageKey: string }>(
+      `SELECT a.storageKey AS storageKey
+       FROM message_attachments a
+       JOIN messages m ON m.id=a.messageId AND m.storeId=a.storeId
+       WHERE a.deletedAt IS NULL AND m.deletedAt IS NULL`,
+    ).all();
+    return new Set(rows.map((row) => row.storageKey));
+  },
+
+  /** Soft-delete an attachment row. Returns it so bytes can be reclaimed. */
+  deleteAttachment(storeId: string, attachmentId: string, actorId: string): MessageAttachment | undefined {
+    return writeTx((d) => {
+      const current = d.prepare<[string, string], MessageAttachment>(
+        'SELECT * FROM message_attachments WHERE storeId=? AND id=? AND deletedAt IS NULL',
+      ).get(storeId, attachmentId);
+      if (!current) return { result: undefined, outbox: [] };
+      assertActiveMember(d, storeId, actorId);
+      const deletedAt = nowISO();
+      const next: MessageAttachment = { ...current, deletedAt };
+      d.prepare('UPDATE message_attachments SET deletedAt=? WHERE storeId=? AND id=?').run(deletedAt, storeId, attachmentId);
+      const audit = addAudit(d, { storeId, messageId: current.messageId, channelId: current.channelId, actorId, action: 'attachment_removed', metadata: { attachmentId: current.id, kind: current.kind, fileName: current.fileName } });
+      const outbox: OutboxEntry[] = [
+        { op: 'soft_delete', collection: 'MessageAttachment', docId: attachmentId, payload: next },
+        auditOutbox(audit),
+      ];
+      return { result: next, outbox };
     });
   },
 

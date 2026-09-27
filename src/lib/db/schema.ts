@@ -581,6 +581,44 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE products ADD COLUMN trackStock INTEGER NOT NULL DEFAULT 1;
     `,
   },
+  {
+    id: '0012_message_attachments',
+    // WhatsApp-style rich messages: images, video, voice notes, and documents.
+    // Binary bytes live on the local filesystem (see lib/messaging/attachments);
+    // only metadata is stored here so the DB stays small and stays in the
+    // outbox/Mongo sync path. A message may be attachment-only (empty body).
+    check: (d) => hasTable(d, 'message_attachments')
+      && ['storeId', 'channelId', 'messageId', 'uploadedById', 'kind', 'mimeType', 'fileName', 'byteSize', 'durationMs', 'width', 'height', 'storageKey', 'checksum', 'createdAt', 'deletedAt']
+        .every((column) => hasColumn(d, 'message_attachments', column))
+      && hasIndex(d, 'idx_message_attachments_message')
+      && hasIndex(d, 'idx_message_attachments_store_created'),
+    sql: `
+      CREATE TABLE IF NOT EXISTS message_attachments (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        channelId TEXT NOT NULL,
+        messageId TEXT NOT NULL,
+        uploadedById TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        mimeType TEXT NOT NULL,
+        fileName TEXT NOT NULL,
+        byteSize INTEGER NOT NULL,
+        durationMs INTEGER,
+        width INTEGER,
+        height INTEGER,
+        storageKey TEXT NOT NULL,
+        checksum TEXT,
+        createdAt TEXT NOT NULL,
+        deletedAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(channelId) REFERENCES channels(id) ON DELETE CASCADE,
+        FOREIGN KEY(messageId) REFERENCES messages(id) ON DELETE CASCADE,
+        FOREIGN KEY(uploadedById) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_message_attachments_message ON message_attachments(messageId, createdAt);
+      CREATE INDEX IF NOT EXISTS idx_message_attachments_store_created ON message_attachments(storeId, createdAt);
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };
