@@ -9,7 +9,8 @@ import { customersRepo } from '@/lib/db/repositories/customers.repo';
 import { usersRepo } from '@/lib/db/repositories/users.repo';
 import { Button } from '@/components/ui/button';
 import { formatMoney, formatDate, getCurrencySymbol } from '@/lib/utils';
-import { ArrowLeft, Printer, Download } from 'lucide-react';
+import { ArrowLeft, Download } from 'lucide-react';
+import { PrintButton } from './print-button';
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -38,7 +39,7 @@ export default async function ReceiptPage({ params }: PageProps) {
         </Button>
         <div className="flex gap-2">
           <PdfDownloadBtn saleId={sale.id} />
-          <PrintBtn />
+          <PrintButton />
         </div>
       </div>
       <div className="rounded-md border bg-white p-6 font-mono text-sm text-black shadow-sm">
@@ -98,20 +99,6 @@ export default async function ReceiptPage({ params }: PageProps) {
         <p className="text-center text-[10px]">Thank you for your purchase!</p>
       </div>
     </div>
-  );
-}
-
-function PrintBtn() {
-  return (
-    <Button
-      variant="outline"
-      size="sm"
-      onClick={() => {
-        if (typeof window !== 'undefined') window.print();
-      }}
-    >
-      <Printer className="h-4 w-4" /> Print
-    </Button>
   );
 }
 

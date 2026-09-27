@@ -273,47 +273,27 @@ export const salesRepo = {
       const refundItems: RefundItem[] = [];
       const outbox: import('./_tx').OutboxEntry[] = [];
 
+      // Pass 1: validate each line and compute the refund total. Nothing is
+      // written yet — refund_items.refundId has a FK on refunds(id), so the
+      // parent `refunds` row must exist BEFORE its children are inserted
+      // (same reason checkout inserts `sales` before `sale_items`).
       for (const line of input.lines) {
         const si = saleItems.find((i) => i.id === line.saleItemId);
         if (!si) throw new Error(`Sale item ${line.saleItemId} not on this sale`);
         if (line.qty <= 0 || line.qty > si.qty) throw new Error('Invalid refund qty');
         const refundCents = line.qty * si.sellCentsSnapshot;
         totalRefund += refundCents;
-        // restock (services never restock — they have no inventory)
-        const p = d
-          .prepare<[string], import('../../types').Product>(
-            'SELECT * FROM products WHERE id = ?',
-          )
-          .get(si.productId);
-        if (p && p.trackStock === 1) {
-          const nextQty = p.stockQty + line.qty;
-          d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(
-            nextQty,
-            now,
-            p.id,
-          );
-          outbox.push({
-            op: 'upsert',
-            collection: 'Product',
-            docId: p.id,
-            payload: { ...p, stockQty: nextQty, updatedAt: now },
-          });
-        }
-        const ri: RefundItem = {
+        refundItems.push({
           id: newId(),
           refundId,
           saleItemId: si.id,
           qty: line.qty,
           refundCents,
-        };
-        refundItems.push(ri);
-        d.prepare(
-          `INSERT INTO refund_items(id,refundId,saleItemId,qty,refundCents)
-           VALUES(?,?,?,?,?)`,
-        ).run(ri.id, ri.refundId, ri.saleItemId, ri.qty, ri.refundCents);
-        outbox.push({ op: 'upsert', collection: 'RefundItem', docId: ri.id, payload: ri });
+        });
       }
 
+      // Pass 2: insert the parent refund row first (satisfies the FK for the
+      // refund_items rows below).
       const refund: Refund = {
         id: refundId,
         storeId: input.storeId,
@@ -338,6 +318,38 @@ export const salesRepo = {
         refund.createdAt,
       );
       outbox.push({ op: 'upsert', collection: 'Refund', docId: refundId, payload: refund });
+
+      // Pass 3: restock products and insert the child refund_items rows.
+      for (let i = 0; i < input.lines.length; i++) {
+        const line = input.lines[i]!;
+        const ri = refundItems[i]!;
+        const si = saleItems.find((x) => x.id === line.saleItemId)!;
+        // restock (services never restock — they have no inventory)
+        const p = d
+          .prepare<[string], import('../../types').Product>(
+            'SELECT * FROM products WHERE id = ?',
+          )
+          .get(si.productId);
+        if (p && p.trackStock === 1) {
+          const nextQty = p.stockQty + line.qty;
+          d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(
+            nextQty,
+            now,
+            p.id,
+          );
+          outbox.push({
+            op: 'upsert',
+            collection: 'Product',
+            docId: p.id,
+            payload: { ...p, stockQty: nextQty, updatedAt: now },
+          });
+        }
+        d.prepare(
+          `INSERT INTO refund_items(id,refundId,saleItemId,qty,refundCents)
+           VALUES(?,?,?,?,?)`,
+        ).run(ri.id, ri.refundId, ri.saleItemId, ri.qty, ri.refundCents);
+        outbox.push({ op: 'upsert', collection: 'RefundItem', docId: ri.id, payload: ri });
+      }
 
       // Update sale status: mark refunded/partial_refund based on cumulative
       // refunded qty vs original sold qty per sale_item.
