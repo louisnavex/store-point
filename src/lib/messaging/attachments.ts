@@ -186,7 +186,11 @@ export function sweepOrphanedAttachments(
     if (isTempFile(file.storageKey)) {
       let ageMs = Number.POSITIVE_INFINITY;
       try {
-        ageMs = now - fs.statSync(resolveStoragePath(file.storageKey)).mtimeMs;
+        // `Date.now()` is whole milliseconds while mtimeMs keeps a fractional
+        // part, so a file written in the same millisecond can compute a
+        // slightly "negative" age. Clamp to 0 so tmpMaxAgeMs: 0 still reclaims
+        // it (production's 1h guard against in-flight uploads is unaffected).
+        ageMs = Math.max(0, now - fs.statSync(resolveStoragePath(file.storageKey)).mtimeMs);
       } catch {
         // Missing already — nothing to reclaim.
       }
