@@ -59,6 +59,7 @@ import {
   type PendingAttachment,
 } from './message-attachments';
 import { ATTACHMENT_TOTAL_LIMIT, MAX_ATTACHMENTS_PER_MESSAGE, validateAttachment } from '@/lib/messaging/media-kind';
+import { ReactionRain, useReactionRain } from './reaction-rain';
 
 export interface MessageView {
   message: Message;
@@ -460,6 +461,19 @@ function MessageItem({ item, replies, currentUserId, canWrite, canModerate, canA
   const [ackPending, setAckPending] = useState(false);
   const [history, setHistory] = useState<MessageRevision[] | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
+  // Falling-emoji celebration: baseline existing reactions on mount, then rain
+  // for every reaction that appears afterwards (own click or a teammate's).
+  const { drops, observe, celebrate, markSeen } = useReactionRain(() => articleRef.current?.offsetHeight ?? 160);
+  const [popEmoji, setPopEmoji] = useState<string | null>(null);
+  const popTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => { observe(message.reactions); }, [message.reactions, observe]);
+  useEffect(() => () => { if (popTimerRef.current) clearTimeout(popTimerRef.current); }, []);
+
+  function pop(emoji: string) {
+    setPopEmoji(emoji);
+    if (popTimerRef.current) clearTimeout(popTimerRef.current);
+    popTimerRef.current = setTimeout(() => setPopEmoji(null), 450);
+  }
 
   async function toggleHistory() {
     if (history) {
@@ -515,12 +529,12 @@ function MessageItem({ item, replies, currentUserId, canWrite, canModerate, canA
   return (
     <article ref={articleRef} className={cn('group flex', own ? 'justify-end' : 'gap-3', message.pinned && 'rounded-lg bg-amber-50/50 p-2.5 dark:bg-amber-950/10')}>
       {!own && <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-sm font-semibold text-primary">{item.authorInitial}</div>}
-      <div className={cn('min-w-0', own ? 'flex max-w-[85%] flex-col rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 sm:max-w-[70%]' : 'flex-1')}>
+      <div className={cn('relative min-w-0', own ? 'flex max-w-[85%] flex-col rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 sm:max-w-[70%]' : 'flex-1')}>
         <div className={cn('flex flex-wrap items-baseline gap-x-2 gap-y-0.5', own && 'justify-end')}><span className="text-sm font-semibold">{item.authorName}</span><time className="text-[11px] text-muted-foreground" dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>{message.editedAt && <span className="text-[11px] text-muted-foreground">(edited)</span>}{message.pinned ? <Badge variant="warning" className="px-1.5 py-0"><Pin className="mr-1 h-3 w-3" /> pinned</Badge> : null}</div>
         {editing ? <EditBox messageId={message.id} initial={message.body} onCancel={clearEditing} onSaved={() => { clearEditing(); onRefresh(); }} /> : message.body ? <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">{message.body}</p> : null}
         {!editing && item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {['👍', '✅', '👀', '❤️'].map((emoji) => { const count = message.reactions[emoji]?.length ?? 0; const reacted = message.reactions[emoji]?.includes(currentUserId); return <button key={emoji} type="button" disabled={!canWrite} onClick={() => void toggleReaction(message.id, emoji).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className={cn('rounded-full border px-2 py-0.5 text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}>{emoji}{count > 0 && <span className="ml-1 text-muted-foreground">{count}</span>}</button>; })}
+          {['👍', '✅', '👀', '❤️'].map((emoji) => { const count = message.reactions[emoji]?.length ?? 0; const reacted = message.reactions[emoji]?.includes(currentUserId); return <button key={emoji} type="button" disabled={!canWrite} onClick={() => { if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(message.id, emoji).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); }); }} className={cn('rounded-full border px-2 py-0.5 text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}><span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span>{count > 0 && <span className="ml-1 text-muted-foreground">{count}</span>}</button>; })}
           <button type="button" onClick={onReply} disabled={!canWrite} className="ml-1 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"><Reply className="h-3.5 w-3.5" /> Reply{replies.length > 0 ? ` · ${replies.length}` : ''}</button>
           {canModerate && <button type="button" onClick={() => void togglePin(message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{message.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}{message.pinned ? 'Unpin' : 'Pin'}</button>}
           {canEdit && <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"><Edit3 className="h-3.5 w-3.5" /> Edit</button>}
@@ -533,6 +547,7 @@ function MessageItem({ item, replies, currentUserId, canWrite, canModerate, canA
         </div>
         {history && <div className="mt-3 rounded-md border bg-muted/20 p-3 text-xs"><div className="mb-2 font-semibold text-foreground">Immutable edit history</div><div className="space-y-2">{history.map((revision) => <div key={revision.id} className="border-l-2 border-primary/20 pl-2"><div className="text-[10px] text-muted-foreground">Version {revision.version} · {new Date(revision.createdAt).toLocaleString()}</div><p className="mt-0.5 whitespace-pre-wrap break-words">{revision.body}</p></div>)}</div></div>}
         {replies.length > 0 && <div className={cn('mt-3 space-y-3 border-l-2 border-primary/15 pl-3', own && 'border-l-0 border-r-2 pr-3 pl-0')}>{replies.map((reply) => <ReplyItem key={reply.message.id} item={reply} currentUserId={currentUserId} canWrite={canWrite} canModerate={canModerate} onRefresh={onRefresh} />)}</div>}
+        {drops.length > 0 && <ReactionRain drops={drops} />}
       </div>
     </article>
   );
@@ -543,13 +558,25 @@ function ReplyItem({ item, currentUserId, canWrite, canModerate, onRefresh }: { 
   const canEdit = own && !item.seen;
   const canDelete = own || canModerate;
   const [editing, setEditing] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const { drops, observe, celebrate, markSeen } = useReactionRain(() => rootRef.current?.offsetHeight ?? 90);
+  const [popEmoji, setPopEmoji] = useState<string | null>(null);
+  const popTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => { observe(item.message.reactions); }, [item.message.reactions, observe]);
+  useEffect(() => () => { if (popTimerRef.current) clearTimeout(popTimerRef.current); }, []);
+
+  function pop(emoji: string) {
+    setPopEmoji(emoji);
+    if (popTimerRef.current) clearTimeout(popTimerRef.current);
+    popTimerRef.current = setTimeout(() => setPopEmoji(null), 450);
+  }
   async function removeAttachment(attachmentId: string) {
     if (!window.confirm('Remove this attachment?')) return;
     const result = await deleteAttachment(attachmentId);
     if (!result.ok) toast.error(result.error);
     else onRefresh();
   }
-  return <div className={cn('flex gap-2.5', own && 'justify-end')}>{!own && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold">{item.authorInitial}</div>}<div className={cn('min-w-0', own && 'max-w-[85%] rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3 py-1.5')}><div className={cn('flex flex-wrap items-baseline gap-2', own && 'justify-end')}><span className="text-xs font-semibold">{item.authorName}</span><time className="text-[10px] text-muted-foreground">{new Date(item.message.createdAt).toLocaleString()}</time>{item.message.editedAt && <span className="text-[10px] text-muted-foreground">(edited)</span>}</div>{editing ? <EditBox messageId={item.message.id} initial={item.message.body} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRefresh(); }} /> : item.message.body ? <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">{item.message.body}</p> : null}{item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}<div className="mt-1 flex items-center gap-1">{['👍', '✅'].map((emoji) => { const count = item.message.reactions[emoji]?.length ?? 0; return <button key={emoji} type="button" disabled={!canWrite} onClick={() => void toggleReaction(item.message.id, emoji).then(onRefresh)} className="rounded-full px-1.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50">{emoji}{count ? ` ${count}` : ''}</button>; })}{canEdit && <button type="button" onClick={() => setEditing(true)} className="rounded p-1 text-muted-foreground hover:text-foreground"><Edit3 className="h-3 w-3" /></button>}{item.seen && own && <span className="text-[10px] text-muted-foreground">seen · locked</span>}{canDelete && <button type="button" onClick={() => void deleteMessage(item.message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-3 w-3" /></button>}</div></div></div>;
+  return <div ref={rootRef} className={cn('flex gap-2.5', own && 'justify-end')}>{!own && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold">{item.authorInitial}</div>}<div className={cn('relative min-w-0', own && 'max-w-[85%] rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3 py-1.5')}><div className={cn('flex flex-wrap items-baseline gap-2', own && 'justify-end')}><span className="text-xs font-semibold">{item.authorName}</span><time className="text-[10px] text-muted-foreground">{new Date(item.message.createdAt).toLocaleString()}</time>{item.message.editedAt && <span className="text-[10px] text-muted-foreground">(edited)</span>}</div>{editing ? <EditBox messageId={item.message.id} initial={item.message.body} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRefresh(); }} /> : item.message.body ? <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">{item.message.body}</p> : null}{item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}<div className="mt-1 flex items-center gap-1">{['👍', '✅'].map((emoji) => { const count = item.message.reactions[emoji]?.length ?? 0; const reacted = item.message.reactions[emoji]?.includes(currentUserId) ?? false; return <button key={emoji} type="button" disabled={!canWrite} onClick={() => { if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(item.message.id, emoji).then(onRefresh); }} className={cn('rounded-full border px-1.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}><span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span>{count ? ` ${count}` : ''}</button>; })}{canEdit && <button type="button" onClick={() => setEditing(true)} className="rounded p-1 text-muted-foreground hover:text-foreground"><Edit3 className="h-3 w-3" /></button>}{item.seen && own && <span className="text-[10px] text-muted-foreground">seen · locked</span>}{canDelete && <button type="button" onClick={() => void deleteMessage(item.message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-3 w-3" /></button>}</div>{drops.length > 0 && <ReactionRain drops={drops} />}</div></div>;
 }
 
 function EditBox({ messageId, initial, onCancel, onSaved }: { messageId: string; initial: string; onCancel: () => void; onSaved: () => void }) {
