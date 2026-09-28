@@ -67,7 +67,9 @@ export default async function MessagesPage({ searchParams }: PageProps) {
     };
   });
   const unread = messagingRepo.unreadSummary(storeId, session.userId!);
-  const audit = can(roles, Permission.MessagingAudit)
+  // The messaging audit trail is root-admin only — store managers do not
+  // see it. (The component itself is collapsed by default and expands on click.)
+  const audit = actorIsRoot
     ? messagingRepo.auditForStore(storeId, 12).map((entry) => ({
         ...entry,
         actorName: usersRepo.byId(entry.actorId)?.name ?? 'Former team member',
