@@ -360,7 +360,13 @@ export function PosClient({ storeId, currency, currencySymbol, products, custome
               Cart ({cart.length}){cart.length > 0 && <> · {formatMoney(total, currency, currencySymbol)}</>}
             </Button>
           </DialogTrigger>
-          <DialogContent className="bottom-0 left-0 right-0 top-auto max-h-[88vh] max-w-full translate-x-0 translate-y-0 gap-0 overflow-y-auto rounded-b-none rounded-t-xl p-4">
+          {/* The shared DialogContent is already a mobile bottom sheet; this
+              keeps it a sheet on desktop too and drops the built-in close X
+              (the header's Clear button doubles as the dismiss affordance). */}
+          <DialogContent
+            showClose={false}
+            className="gap-0 sm:inset-x-0 sm:bottom-0 sm:top-auto sm:max-h-[88dvh] sm:max-w-full sm:translate-x-0 sm:translate-y-0 sm:rounded-b-none sm:rounded-t-xl sm:p-4"
+          >
             <DialogHeader className="mb-3">
               <DialogTitle className="flex items-center justify-between">
                 <span className="flex items-center gap-2">

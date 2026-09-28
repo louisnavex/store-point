@@ -26,6 +26,7 @@ import {
   Megaphone,
 } from 'lucide-react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { Role } from '@/lib/types';
 
@@ -161,29 +162,36 @@ function NavItems({
                 {group.items.map((it) => {
                   const active = pathname === it.href || pathname.startsWith(it.href + '/');
                   const Icon = it.icon;
+                  // Collapsed rail: the old CSS tooltip sat outside the nav's
+                  // overflow container and got clipped to nothing — a portaled
+                  // Radix tooltip renders above everything instead.
+                  const link = (
+                    <Link
+                      href={it.href}
+                      onClick={onNavigate}
+                      aria-label={collapsed ? it.label : undefined}
+                      className={cn(
+                        'group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                        collapsed && 'justify-center px-2',
+                        active
+                          ? 'bg-primary/10 text-primary'
+                          : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                      )}
+                    >
+                      <Icon className={cn('h-4 w-4 shrink-0', active && 'text-primary')} />
+                      {!collapsed && <span className="min-w-0 flex-1 truncate">{it.label}</span>}
+                      {!collapsed && it.badge ? <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">{it.badge > 99 ? '99+' : it.badge}</span> : null}
+                      {collapsed && it.badge ? <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-primary" aria-hidden="true" /> : null}
+                    </Link>
+                  );
                   return (
                     <li key={it.href}>
-                      <Link
-                        href={it.href}
-                        onClick={onNavigate}
-                        aria-label={collapsed ? it.label : undefined}
-                        className={cn(
-                          'group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                          collapsed && 'justify-center px-2',
-                          active
-                            ? 'bg-primary/10 text-primary'
-                            : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                        )}
-                      >
-                        <Icon className={cn('h-4 w-4 shrink-0', active && 'text-primary')} />
-                        {!collapsed && <span className="min-w-0 flex-1 truncate">{it.label}</span>}
-                        {!collapsed && it.badge ? <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">{it.badge > 99 ? '99+' : it.badge}</span> : null}
-                        {collapsed && (
-                          <span className="pointer-events-none absolute left-full top-1/2 z-50 ml-3 -translate-y-1/2 whitespace-nowrap rounded-md bg-foreground px-2.5 py-1.5 text-xs font-medium text-background opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100">
-                            {it.label}
-                          </span>
-                        )}
-                      </Link>
+                      {collapsed ? (
+                        <Tooltip>
+                          <TooltipTrigger asChild>{link}</TooltipTrigger>
+                          <TooltipContent side="right">{it.label}</TooltipContent>
+                        </Tooltip>
+                      ) : link}
                     </li>
                   );
                 })}
@@ -219,6 +227,14 @@ function LogoBlock({
         <div className="min-w-0">
           <div className="truncate text-sm font-semibold">{storeName}</div>
         </div>
+      )}
+      {collapsed && (
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <span tabIndex={-1} className="absolute inset-0" />
+          </TooltipTrigger>
+          <TooltipContent side="right">{storeName}</TooltipContent>
+        </Tooltip>
       )}
     </div>
   );
@@ -289,7 +305,7 @@ export function Sidebar({
   }, [activeCategory, pathname]);
 
   return (
-    <>
+    <TooltipProvider delayDuration={250}>
       {/* Desktop sidebar — sticky to viewport, scrolls internally */}
       <aside
         className={cn(
@@ -298,14 +314,27 @@ export function Sidebar({
         )}
       >
         {/* Header with logo + collapse toggle */}
-        <div className={cn('flex shrink-0 items-center justify-between border-b px-5 py-3', collapsed && 'justify-center px-3')}>
+        <div className={cn('relative flex shrink-0 items-center justify-between border-b px-5 py-3', collapsed && 'justify-center px-3')}>
           <LogoBlock storeName={storeName} storeLogo={storeLogo} collapsed={collapsed} />
-          {!collapsed && (
+          {collapsed ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => setCollapsed(false)}
+                  className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  aria-label="Expand sidebar"
+                >
+                  <PanelLeft className="h-4 w-4" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="right">Expand sidebar</TooltipContent>
+            </Tooltip>
+          ) : (
             <button
               type="button"
               onClick={() => setCollapsed(true)}
               className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              title="Collapse sidebar"
               aria-label="Collapse sidebar"
             >
               <PanelLeftClose className="h-4 w-4" />
@@ -325,20 +354,8 @@ export function Sidebar({
           />
         </nav>
 
-        {/* Expand button — always at bottom */}
-        {collapsed && (
-          <div className="shrink-0 border-t p-2">
-            <button
-              type="button"
-              onClick={() => setCollapsed(false)}
-              className="flex w-full items-center justify-center rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-              title="Expand sidebar"
-              aria-label="Expand sidebar"
-            >
-              <PanelLeft className="h-4 w-4" />
-            </button>
-          </div>
-        )}
+        {/* Expand button merged into the header (above) when collapsed; the
+            bottom slot is no longer needed. */}
       </aside>
 
       {/* Mobile hamburger — fixed at top-left, above the topbar */}
@@ -393,6 +410,6 @@ export function Sidebar({
           </DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       </DialogPrimitive.Root>
-    </>
+    </TooltipProvider>
   );
 }
