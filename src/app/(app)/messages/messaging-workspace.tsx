@@ -522,9 +522,20 @@ function MessageItem({ item, replies, grouped, currentUserId, canWrite, canModer
   const [ackPending, setAckPending] = useState(false);
   const [history, setHistory] = useState<MessageRevision[] | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
-  // Falling-emoji celebration: baseline existing reactions on mount, then rain
-  // for every reaction that appears afterwards (own click or a teammate's).
-  const { drops, observe, celebrate, markSeen } = useReactionRain(() => articleRef.current?.offsetHeight ?? 160);
+  // Falling-emoji celebration. Reactions queued here play when the message is
+  // in the viewport — instantly for live updates, on scroll-in for ones that
+  // landed while offscreen — once per browser session. On your own message,
+  // historical reactions stay silent; reactions from OTHERS sent to the
+  // author play to them on rerender/scroll-in ("play to user it's sent on").
+  const { drops, observe, celebrate, markSeen } = useReactionRain({
+    getElement: () => articleRef.current,
+    getHeight: () => articleRef.current?.offsetHeight ?? 160,
+    storageKey: message.id,
+    // Play-on-arrival is for the recipient: on your own message, reactions
+    // from teammates queue and rain on rerender/scroll-in. Historical
+    // reactions on other people's messages stay silent.
+    baselineFilter: (_emoji, userId) => own && userId !== currentUserId,
+  });
   const [popEmoji, setPopEmoji] = useState<string | null>(null);
   const popTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -657,7 +668,14 @@ function ReplyItem({ item, currentUserId, canWrite, canModerate, onRefresh }: { 
   const canDelete = own || canModerate;
   const [editing, setEditing] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
-  const { drops, observe, celebrate, markSeen } = useReactionRain(() => rootRef.current?.offsetHeight ?? 90);
+  // Same viewport-gated playback as top-level messages: reactions from others
+  // play when the reply scrolls into view, once per session.
+  const { drops, observe, celebrate, markSeen } = useReactionRain({
+    getElement: () => rootRef.current,
+    getHeight: () => rootRef.current?.offsetHeight ?? 90,
+    storageKey: item.message.id,
+    baselineFilter: (_emoji, userId) => own && userId !== currentUserId,
+  });
   const [popEmoji, setPopEmoji] = useState<string | null>(null);
   const popTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
