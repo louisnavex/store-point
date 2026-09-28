@@ -619,6 +619,21 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_message_attachments_store_created ON message_attachments(storeId, createdAt);
     `,
   },
+  {
+    id: '0013_sales_purge',
+    // Enterprise-style purge of a mistaken sale: the row is soft-deleted
+    // (deletedAt) and excluded from every sales/report query for all roles,
+    // while the purge metadata stays on the record so higher-ups (and the
+    // append-only audit log) can always see who removed it and why.
+    check: (d) => hasColumn(d, 'sales', 'purgedAt')
+      && hasColumn(d, 'sales', 'purgedBy')
+      && hasColumn(d, 'sales', 'purgeReason'),
+    sql: `
+      ALTER TABLE sales ADD COLUMN purgedAt TEXT;
+      ALTER TABLE sales ADD COLUMN purgedBy TEXT;
+      ALTER TABLE sales ADD COLUMN purgeReason TEXT;
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

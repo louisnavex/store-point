@@ -60,7 +60,8 @@ export type AuditAction =
   | 'product.update'
   | 'product.delete'
   | 'store.switch'
-  | 'announcement.create';
+  | 'announcement.create'
+  | 'sale.purged';
 
 export interface AuditEvent {
   id: string;
@@ -317,6 +318,11 @@ export interface Sale {
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
+  /** Purge (enterprise-style void): soft-deleted, restocked, retained for audit.
+   *  Visible only to roles with SalesPurgedRead (higher-ups). */
+  purgedAt: string | null;
+  purgedBy: string | null;
+  purgeReason: string | null;
 }
 
 export interface SaleItem {

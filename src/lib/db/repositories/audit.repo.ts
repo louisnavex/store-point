@@ -27,37 +27,48 @@ function auditOutbox(event: AuditEvent) {
   return { op: 'upsert' as const, collection: 'AuditEvent', docId: event.id, payload: event };
 }
 
+/**
+ * Insert an audit event into an ALREADY-OPEN transaction so the audited
+ * action and its trail commit (or roll back) atomically. Used by e.g.
+ * salesRepo.purge, which must never leave an un-purged row without its trail
+ * or a purged row without one.
+ */
+export function recordInTx(d: import('better-sqlite3').Database, input: RecordAuditInput): { event: AuditEvent; outbox: ReturnType<typeof auditOutbox> } {
+  const event: AuditEvent = {
+    id: newId(),
+    storeId: input.storeId ?? null,
+    actorId: input.actorId ?? null,
+    actorEmail: input.actorEmail ?? null,
+    action: input.action,
+    entityType: input.entityType ?? null,
+    entityId: input.entityId ?? null,
+    metadataJson: JSON.stringify(input.metadata ?? {}),
+    ip: input.ip ?? null,
+    createdAt: nowISO(),
+  };
+  d.prepare(
+    `INSERT INTO audit_events(id,storeId,actorId,actorEmail,action,entityType,entityId,metadataJson,ip,createdAt)
+     VALUES(?,?,?,?,?,?,?,?,?,?)`,
+  ).run(
+    event.id,
+    event.storeId,
+    event.actorId,
+    event.actorEmail,
+    event.action,
+    event.entityType,
+    event.entityId,
+    event.metadataJson,
+    event.ip,
+    event.createdAt,
+  );
+  return { event, outbox: auditOutbox(event) };
+}
+
 export const auditRepo = {
   record(input: RecordAuditInput): AuditEvent {
     return writeTx((d) => {
-      const event: AuditEvent = {
-        id: newId(),
-        storeId: input.storeId ?? null,
-        actorId: input.actorId ?? null,
-        actorEmail: input.actorEmail ?? null,
-        action: input.action,
-        entityType: input.entityType ?? null,
-        entityId: input.entityId ?? null,
-        metadataJson: JSON.stringify(input.metadata ?? {}),
-        ip: input.ip ?? null,
-        createdAt: nowISO(),
-      };
-      d.prepare(
-        `INSERT INTO audit_events(id,storeId,actorId,actorEmail,action,entityType,entityId,metadataJson,ip,createdAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?)`,
-      ).run(
-        event.id,
-        event.storeId,
-        event.actorId,
-        event.actorEmail,
-        event.action,
-        event.entityType,
-        event.entityId,
-        event.metadataJson,
-        event.ip,
-        event.createdAt,
-      );
-      return { result: event, outbox: [auditOutbox(event)] };
+      const { event, outbox } = recordInTx(d, input);
+      return { result: event, outbox: [outbox] };
     });
   },
 

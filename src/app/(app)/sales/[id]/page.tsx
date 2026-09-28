@@ -13,8 +13,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { formatMoney, formatDate, marginPct, getCurrencySymbol } from '@/lib/utils';
-import { Printer, Receipt } from 'lucide-react';
+import { Printer, Receipt, ShieldAlert } from 'lucide-react';
 import { RefundDialog } from './refund-dialog';
+import { PurgeDialog } from './purge-dialog';
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -24,8 +25,14 @@ export default async function SaleDetailPage({ params }: PageProps) {
   const { id } = await params;
   const { storeId, roles } = await requireActiveStore();
   const store = storesRepo.byId(storeId)!;
-  const sale = salesRepo.byId(storeId, id);
+  // Live sale for everyone with access; purged records only resolve for
+  // higher-up roles (SalesPurgedRead) — staff deep-links 404.
+  const sale =
+    salesRepo.byId(storeId, id) ??
+    (can(roles, Permission.SalesPurgedRead) ? salesRepo.purgedById(storeId, id) : undefined);
   if (!sale) notFound();
+  const isPurged = !!sale.purgedAt;
+  const purgedBy = isPurged && sale.purgedBy ? usersRepo.byId(sale.purgedBy) : null;
   const items = salesRepo.items(sale.id);
   const refunds = salesRepo.refundsForSale(sale.id);
   const cashier = usersRepo.byId(sale.cashierId);
@@ -45,15 +52,33 @@ export default async function SaleDetailPage({ params }: PageProps) {
         }
         description={`${formatDate(sale.createdAt)} · ${sale.paymentMethod}`}
         actions={
-          <>
+          !isPurged ? (
             <Button asChild variant="outline" size="sm">
               <Link href={`/sales/${sale.id}/receipt`}>
                 <Printer className="h-4 w-4" /> Receipt
               </Link>
             </Button>
-          </>
+          ) : null
         }
       />
+
+      {isPurged && (
+        <Card className="mb-6 border-amber-400/60 bg-amber-50/60 dark:bg-amber-950/20">
+          <CardContent className="flex items-start gap-3 p-4 text-sm">
+            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-semibold text-amber-900 dark:text-amber-200">
+                Purged record — hidden from sales history, reports, and staff roles
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-amber-800/90 dark:text-amber-200/80">
+                Purged {sale.purgedAt ? new Date(sale.purgedAt).toLocaleString() : '—'} by{' '}
+                {purgedBy?.name ?? 'platform administrator'} · Reason:{' '}
+                {sale.purgeReason || 'No reason recorded'}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Items */}
@@ -157,7 +182,7 @@ export default async function SaleDetailPage({ params }: PageProps) {
             </Card>
           )}
 
-          {can(roles, Permission.SalesRefund) && sale.status !== 'refunded' && (
+          {can(roles, Permission.SalesRefund) && !isPurged && sale.status !== 'refunded' && (
             <div className="flex justify-end">
               <RefundDialog
                 saleId={sale.id}
@@ -170,6 +195,12 @@ export default async function SaleDetailPage({ params }: PageProps) {
                   refundCentsPerUnit: it.sellCentsSnapshot,
                 }))}
               />
+            </div>
+          )}
+
+          {!isPurged && can(roles, Permission.SalesPurge) && (
+            <div className="flex justify-end">
+              <PurgeDialog saleId={sale.id} receiptNumber={sale.receiptNumber} />
             </div>
           )}
         </div>

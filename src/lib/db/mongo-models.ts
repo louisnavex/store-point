@@ -277,6 +277,11 @@ const SaleSchema = new Schema(
     createdAt: ts,
     updatedAt: ts,
     deletedAt: String,
+    // Purge metadata (enterprise-style void): retained so higher-ups can see
+    // who removed a transaction and why, even after it left the live views.
+    purgedAt: String,
+    purgedBy: String,
+    purgeReason: String,
   },
   { _id: false, versionKey: false, strict: false },
 );

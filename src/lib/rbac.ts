@@ -19,6 +19,11 @@ export const Permission = {
   SalesCreate: 'sales:create',
   SalesRefund: 'sales:refund',
   SalesRead: 'sales:read',
+  /** Purge a mistaken sale record — ROOT_ADMIN only. Guards against a
+   *  fraudulent store manager wiping transactions to hide money movement. */
+  SalesPurge: 'sales:purge',
+  /** See purged sale records (hidden from everyday sales RBAC). */
+  SalesPurgedRead: 'sales:purged-read',
   ReportsCashup: 'reports:cashup',
   ReportsProfit: 'reports:profit',
   SyncStatus: 'sync:status',
@@ -50,6 +55,7 @@ export const ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     Permission.SalesCreate,
     Permission.SalesRefund,
     Permission.SalesRead,
+    Permission.SalesPurgedRead,
     Permission.ReportsCashup,
     Permission.ReportsProfit,
     Permission.MessagingRead,

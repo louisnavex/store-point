@@ -9,11 +9,11 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { ShieldCheck } from 'lucide-react';
 
 function actionLabel(action: string): string {
-  return action.replace(/_/g, ' ');
+  return action.replace(/[._]/g, ' ');
 }
 
 function actionVariant(action: string): 'success' | 'warning' | 'destructive' | 'muted' | 'secondary' {
-  if (action.includes('failure') || action.includes('remove') || action.includes('suspend') || action.includes('delete')) return 'destructive';
+  if (action.includes('failure') || action.includes('remove') || action.includes('suspend') || action.includes('delete') || action.includes('purge')) return 'destructive';
   if (action.includes('success') || action.includes('reactivate') || action.includes('create')) return 'success';
   if (action.includes('role_change') || action.includes('update')) return 'warning';
   return 'secondary';

@@ -18,6 +18,15 @@ const inputSchema = z.object({
   idempotencyKey: z.string().min(1).max(80).optional(),
 });
 
+const purgeSchema = z.object({
+  saleId: z.string().min(1),
+  reason: z
+    .string()
+    .trim()
+    .min(4, 'A purge reason is required (at least 4 characters).')
+    .max(500, 'Keep the purge reason under 500 characters.'),
+});
+
 export type RefundActionResult = { ok: true } | { ok: false; error: string };
 
 export async function refundSale(_prev: unknown, fd: FormData): Promise<RefundActionResult> {
@@ -60,6 +69,51 @@ export async function refundSale(_prev: unknown, fd: FormData): Promise<RefundAc
     revalidatePath('/sales');
     revalidatePath('/dashboard');
     revalidatePath('/reports/cashup');
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e as Error).message };
+  }
+}
+
+/**
+ * Purge (enterprise-style void) a mistaken sale. ROOT_ADMIN only — a store
+ * manager must never be able to wipe transactions to hide money movement.
+ * The record is soft-deleted, unsold stock is restocked, and an immutable
+ * audit entry is committed in the same transaction. Purged records disappear
+ * from every sales/report view for all roles and remain visible only to
+ * higher-ups (SalesPurgedRead).
+ */
+export async function purgeSale(_prev: unknown, fd: FormData): Promise<RefundActionResult> {
+  const session = await requireUser();
+  if (!session.userId) return { ok: false, error: 'Unauthorized' };
+  if (!session.activeStoreId) return { ok: false, error: 'No active store' };
+
+  const roles = await activeRolesFor(session, session.activeStoreId);
+  if (!roles) return { ok: false, error: 'Not a member of this store' };
+  if (!can(roles, Permission.SalesPurge)) {
+    return { ok: false, error: 'Only the platform administrator can purge sales records.' };
+  }
+
+  const parsed = purgeSchema.safeParse({
+    saleId: fd.get('saleId'),
+    reason: fd.get('reason') ?? '',
+  });
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
+
+  try {
+    salesRepo.purge({
+      storeId: session.activeStoreId,
+      saleId: parsed.data.saleId,
+      actorId: session.userId,
+      actorEmail: session.email ?? null,
+      reason: parsed.data.reason,
+    });
+    revalidatePath(`/sales/${parsed.data.saleId}`);
+    revalidatePath('/sales');
+    revalidatePath('/dashboard');
+    revalidatePath('/reports/cashup');
+    revalidatePath('/reports/profit');
+    revalidatePath('/settings/audit');
     return { ok: true };
   } catch (e) {
     return { ok: false, error: (e as Error).message };

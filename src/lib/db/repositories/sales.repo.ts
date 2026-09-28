@@ -3,6 +3,7 @@ import { getDB } from '../sqlite';
 import { nowISO, type Sale, type SaleItem, type PaymentMethod, type Refund, type RefundItem } from '../../types';
 import { newId } from '../../ids';
 import { writeTx } from './_tx';
+import { recordInTx } from './audit.repo';
 
 export interface CartLine {
   productId: string;
@@ -60,6 +61,24 @@ export const salesRepo = {
     return getDB()
       .prepare<[string, string], Sale>(
         'SELECT * FROM sales WHERE storeId = ? AND id = ? AND deletedAt IS NULL',
+      )
+      .get(storeId, id);
+  },
+
+  /** Purged records only — never mixed into list(). Higher-up oversight. */
+  purgedList(storeId: string, limit = 50): Sale[] {
+    return getDB()
+      .prepare<[string, number], Sale>(
+        `SELECT * FROM sales WHERE storeId = ? AND deletedAt IS NOT NULL
+         ORDER BY purgedAt DESC LIMIT ?`,
+      )
+      .all(storeId, limit);
+  },
+
+  purgedById(storeId: string, id: string): Sale | undefined {
+    return getDB()
+      .prepare<[string, string], Sale>(
+        'SELECT * FROM sales WHERE storeId = ? AND id = ? AND deletedAt IS NOT NULL',
       )
       .get(storeId, id);
   },
@@ -177,6 +196,9 @@ export const salesRepo = {
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
+        purgedAt: null,
+        purgedBy: null,
+        purgeReason: null,
       };
       d.prepare(
         `INSERT INTO sales(id,storeId,customerId,cashierId,subtotalCents,discountCents,totalCents,paymentMethod,receiptNumber,status,note,idempotencyKey,createdAt,updatedAt)
@@ -398,6 +420,109 @@ export const salesRepo = {
   },
 
   /**
+   * Enterprise-style purge of a mistaken sale record.
+   *
+   * Soft-deletes the row (deletedAt + purge metadata), restocks anything
+   * refunds have not already returned, syncs through the outbox, and writes
+   * an immutable audit entry — all in ONE transaction, so the record can
+   * never vanish without its trail or keep its trail without vanishing.
+   * The row stays queryable via purgedList/purgedById for higher-ups only.
+   */
+  purge(input: {
+    storeId: string;
+    saleId: string;
+    actorId: string;
+    actorEmail?: string | null;
+    reason: string;
+  }): Sale {
+    return writeTx((d) => {
+      const sale = d
+        .prepare<[string, string], Sale>(
+          'SELECT * FROM sales WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(input.storeId, input.saleId);
+      if (!sale) throw new Error('Sale not found');
+
+      const saleItems = d
+        .prepare<[string], SaleItem>('SELECT * FROM sale_items WHERE saleId = ?')
+        .all(sale.id);
+
+      // Quantities already returned via refunds must not restock a second time.
+      const refundedByItem = new Map<string, number>();
+      const refundRows = d
+        .prepare<[string], { id: string }>('SELECT id FROM refunds WHERE saleId = ?')
+        .all(sale.id);
+      for (const r of refundRows) {
+        const ritems = d
+          .prepare<[string], { saleItemId: string; qty: number }>(
+            'SELECT saleItemId, qty FROM refund_items WHERE refundId = ?',
+          )
+          .all(r.id);
+        for (const ri of ritems) {
+          refundedByItem.set(ri.saleItemId, (refundedByItem.get(ri.saleItemId) ?? 0) + ri.qty);
+        }
+      }
+
+      const now = nowISO();
+      const outbox: import('./_tx').OutboxEntry[] = [];
+      let restockedLines = 0;
+
+      // Wipe the slate clean: unsold stock goes back on the shelf.
+      for (const si of saleItems) {
+        const restockQty = si.qty - (refundedByItem.get(si.id) ?? 0);
+        if (restockQty <= 0) continue;
+        const p = d
+          .prepare<[string], import('../../types').Product>('SELECT * FROM products WHERE id = ?')
+          .get(si.productId);
+        if (!p || p.trackStock !== 1) continue;
+        const nextQty = p.stockQty + restockQty;
+        d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(nextQty, now, p.id);
+        outbox.push({
+          op: 'upsert',
+          collection: 'Product',
+          docId: p.id,
+          payload: { ...p, stockQty: nextQty, updatedAt: now },
+        });
+        restockedLines += 1;
+      }
+
+      const purged: Sale = {
+        ...sale,
+        deletedAt: now,
+        updatedAt: now,
+        purgedAt: now,
+        purgedBy: input.actorId,
+        purgeReason: input.reason,
+      };
+      d.prepare(
+        `UPDATE sales SET deletedAt=?, purgedAt=?, purgedBy=?, purgeReason=?, updatedAt=?
+         WHERE storeId=? AND id=?`,
+      ).run(now, now, input.actorId, input.reason, now, input.storeId, sale.id);
+      outbox.push({ op: 'soft_delete', collection: 'Sale', docId: sale.id, payload: purged });
+
+      // Immutable audit entry, committed atomically with the purge itself.
+      const audit = recordInTx(d, {
+        storeId: input.storeId,
+        actorId: input.actorId,
+        actorEmail: input.actorEmail ?? null,
+        action: 'sale.purged',
+        entityType: 'Sale',
+        entityId: sale.id,
+        metadata: {
+          receiptNumber: sale.receiptNumber,
+          totalCents: sale.totalCents,
+          paymentMethod: sale.paymentMethod,
+          reason: input.reason,
+          restockedLines,
+        },
+      });
+      outbox.push(audit.outbox);
+
+      return { result: purged, outbox };
+    });
+  },
+
+  /**
    * Aggregate for the daily cash-up report. Inclusive of dateStart.
    */
   dailySummary(storeId: string, date: Date): {
@@ -432,10 +557,14 @@ export const salesRepo = {
       )
       .get(storeId, start.toISOString(), end.toISOString());
 
+    // Refunds of purged sales follow their sale out of the report — purging
+    // must wipe the transaction from money reporting for every role.
     const refunds = getDB()
       .prepare<[string, string, string], Refund>(
-        `SELECT * FROM refunds
-         WHERE storeId = ? AND createdAt >= ? AND createdAt < ?`,
+        `SELECT r.* FROM refunds r
+         JOIN sales s ON s.id = r.saleId
+         WHERE r.storeId = ? AND s.deletedAt IS NULL
+           AND r.createdAt >= ? AND r.createdAt < ?`,
       )
       .all(storeId, start.toISOString(), end.toISOString());
 

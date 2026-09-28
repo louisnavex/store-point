@@ -13,7 +13,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
-import { ShoppingCart } from 'lucide-react';
+import { ShoppingCart, ShieldAlert } from 'lucide-react';
 import { formatMoney, getCurrencySymbol } from '@/lib/utils';
 
 export default async function SalesListPage() {
@@ -22,6 +22,11 @@ export default async function SalesListPage() {
   const store = storesRepo.byId(storeId)!;
   const sym = getCurrencySymbol(store.brandJson);
   const sales = salesRepo.list(storeId, 100);
+
+  // Purged records: invisible to everyday sales RBAC; surfaced separately to
+  // higher-ups (MANAGER / ROOT_ADMIN) for oversight.
+  const canSeePurged = can(roles, Permission.SalesPurgedRead);
+  const purged = canSeePurged ? salesRepo.purgedList(storeId, 50) : [];
 
   // Pre-build lookup tables.
   const products = productsRepo.list(storeId);
@@ -94,6 +99,56 @@ export default async function SalesListPage() {
           )}
         </CardContent>
       </Card>
+
+      {purged.length > 0 && (
+        <Card className="mt-6 border-dashed">
+          <CardContent className="p-0">
+            <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-4 py-3 text-sm font-semibold text-muted-foreground">
+              <ShieldAlert className="h-4 w-4" /> Purged records · {purged.length}
+              <span className="ml-auto text-xs font-normal">
+                Hidden from staff sales views · administrator oversight
+              </span>
+            </div>
+            <Table className="min-w-[640px]">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Receipt</TableHead>
+                  <TableHead>Purged</TableHead>
+                  <TableHead className="hidden sm:table-cell">By</TableHead>
+                  <TableHead className="hidden sm:table-cell">Reason</TableHead>
+                  <TableHead className="text-right">Total</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {purged.map((s) => (
+                  <TableRow key={s.id}>
+                    <TableCell>
+                      <span className="flex flex-wrap items-center gap-2">
+                        <Link className="font-medium hover:underline" href={`/sales/${s.id}`}>
+                          {s.receiptNumber}
+                        </Link>
+                        <Badge variant="destructive">purged</Badge>
+                      </span>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                      {s.purgedAt ? new Date(s.purgedAt).toLocaleString() : '—'}
+                    </TableCell>
+                    <TableCell className="hidden text-xs sm:table-cell">
+                      {users.find((u) => u.id === s.purgedBy)?.name ?? 'platform administrator'}
+                    </TableCell>
+                    <TableCell className="hidden max-w-[22rem] truncate text-xs text-muted-foreground sm:table-cell">
+                      {s.purgeReason || '—'}
+                    </TableCell>
+                    <TableCell className="text-right font-semibold">
+                      {formatMoney(s.totalCents, store.currency, sym)}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
     </div>
   );
 }
