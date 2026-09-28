@@ -52,17 +52,23 @@ ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
 
-COPY --from=prod-deps /app/node_modules ./node_modules
-COPY --from=builder /app/.next ./.next
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/src ./src
-COPY --from=builder /app/scripts ./scripts
-COPY --from=builder /app/package.json ./package.json
-COPY --from=builder /app/next.config.mjs ./next.config.mjs
-COPY --from=builder /app/tsconfig.json ./tsconfig.json
-COPY --from=builder /app/tsconfig.scripts.json ./tsconfig.scripts.json
+# --chown at COPY time: files are born as node:node, so no post-copy
+# `chown -R` pass is needed. That pass touched ~100k files and was written
+# into the layer diff as a metadata change for every one of them — a huge,
+# slow layer (and it was the step that ran out of disk on a tight host).
+COPY --chown=node:node --from=prod-deps /app/node_modules ./node_modules
+COPY --chown=node:node --from=builder /app/.next ./.next
+COPY --chown=node:node --from=builder /app/public ./public
+COPY --chown=node:node --from=builder /app/src ./src
+COPY --chown=node:node --from=builder /app/scripts ./scripts
+COPY --chown=node:node --from=builder /app/package.json ./package.json
+COPY --chown=node:node --from=builder /app/next.config.mjs ./next.config.mjs
+COPY --chown=node:node --from=builder /app/tsconfig.json ./tsconfig.json
+COPY --chown=node:node --from=builder /app/tsconfig.scripts.json ./tsconfig.scripts.json
 
-RUN mkdir -p /app/data && chown -R node:node /app
+# Only the (empty) data volume mountpoint needs ownership; a single chown
+# on one directory instead of the whole tree.
+RUN mkdir -p /app/data && chown node:node /app/data
 
 USER node
 EXPOSE 3000
