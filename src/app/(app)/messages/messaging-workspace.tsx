@@ -9,6 +9,7 @@ import {
   Bell,
   Check,
   CheckCheck,
+  ChevronDown,
   ChevronRight,
   Edit3,
   Hash,
@@ -22,6 +23,7 @@ import {
   Search,
   Send,
   ShieldCheck,
+  SmilePlus,
   UserRound,
   UserPlus,
   Trash2,
@@ -73,6 +75,27 @@ export interface MessageView {
 }
 
 type AuditView = MessageAudit & { actorName: string };
+
+/** Quick-reaction palette shown by the hover picker (Slack/Discord style). */
+const QUICK_EMOJI = ['👍', '✅', '👀', '❤️', '🎉', '😂', '🔥', '🙏'] as const;
+
+/** Day separator between message runs — Today / Yesterday / full date. */
+function DateDivider({ iso }: { iso: string }) {
+  const date = new Date(iso);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  let label = date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  if (date.toDateString() === today.toDateString()) label = 'Today';
+  else if (date.toDateString() === yesterday.toDateString()) label = 'Yesterday';
+  return (
+    <div className="flex items-center gap-3 py-1" role="separator" aria-label={label}>
+      <div className="h-px flex-1 bg-border" />
+      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{label}</span>
+      <div className="h-px flex-1 bg-border" />
+    </div>
+  );
+}
 
 export function MessagingWorkspace({
   channels,
@@ -183,6 +206,29 @@ export function MessagingWorkspace({
   const selectedUnread = unread.channels.find((item) => item.channelId === selectedChannelId)?.unread ?? 0;
   const canInteract = canWrite || (!!selectedDirect && canDirectReply);
 
+  // Modern chat grouping: consecutive messages from the same author within
+  // five minutes collapse into a single run under one header, and each new
+  // day starts with a divider.
+  const messageGroups = useMemo(() => {
+    const groups: Array<{ date: string; items: MessageView[] }> = [];
+    for (const item of topLevel) {
+      const day = new Date(item.message.createdAt).toDateString();
+      const prevGroup = groups[groups.length - 1];
+      const prevItem = prevGroup?.items[prevGroup.items.length - 1];
+      const continuesRun =
+        prevGroup !== undefined &&
+        prevItem !== undefined &&
+        prevGroup.date === day &&
+        prevItem.message.authorId === item.message.authorId &&
+        !prevItem.message.pinned &&
+        !item.message.pinned &&
+        new Date(item.message.createdAt).getTime() - new Date(prevItem.message.createdAt).getTime() <= 5 * 60_000;
+      if (continuesRun) prevGroup!.items.push(item);
+      else groups.push({ date: day, items: [item] });
+    }
+    return groups;
+  }, [topLevel]);
+
   return (
     <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
       <Card className="h-fit overflow-hidden lg:sticky lg:top-20">
@@ -273,24 +319,36 @@ export function MessagingWorkspace({
                 <h3 className="mt-4 font-semibold">{query ? 'No messages found' : `Welcome to ${selectedChannel.name}`}</h3>
                 <p className="mt-1 max-w-sm text-sm text-muted-foreground">{query ? 'Try a different search term.' : selectedChannel.kind === 'announcement' ? 'Leadership updates will appear here.' : 'Start the conversation with your store team.'}</p>
               </div>
-            ) : topLevel.map((item) => (
-              <MessageItem
-                key={item.message.id}
-                item={item}
-                replies={replies.get(item.message.id) ?? []}
-                currentUserId={currentUserId}
-                canWrite={canInteract}
-                canModerate={canModerate}
-                canAudit={canAudit}
-                onReply={() => setReplyTo(item)}
-                onEdit={() => setEditing(item)}
-                onDelete={() => void onDelete(item)}
-                onRefresh={refreshSoon}
-                totalMembers={totalMembers}
-                editing={editing?.message.id === item.message.id ? editing : null}
-                clearEditing={() => setEditing(null)}
-              />
-            ))}
+            ) : messageGroups.map((group, groupIndex) => {
+              const first = group.items[0]!;
+              const showDivider = groupIndex === 0 || messageGroups[groupIndex - 1]!.date !== group.date;
+              return (
+                <React.Fragment key={first.message.id}>
+                  {showDivider && <DateDivider iso={first.message.createdAt} />}
+                  <div className="space-y-0.5">
+                    {group.items.map((item, itemIndex) => (
+                      <MessageItem
+                        key={item.message.id}
+                        item={item}
+                        grouped={itemIndex > 0}
+                        replies={replies.get(item.message.id) ?? []}
+                        currentUserId={currentUserId}
+                        canWrite={canInteract}
+                        canModerate={canModerate}
+                        canAudit={canAudit}
+                        onReply={() => setReplyTo(item)}
+                        onEdit={() => setEditing(item)}
+                        onDelete={() => void onDelete(item)}
+                        onRefresh={refreshSoon}
+                        totalMembers={totalMembers}
+                        editing={editing?.message.id === item.message.id ? editing : null}
+                        clearEditing={() => setEditing(null)}
+                      />
+                    ))}
+                  </div>
+                </React.Fragment>
+              );
+            })}
           </div>
 
           {(canInteract || (selectedChannel.kind === 'announcement' && canAnnounce)) ? (
@@ -451,7 +509,7 @@ function Composer({ channel, replyTo, canWrite, canAnnounce, onCancelReply, onSe
   );
 }
 
-function MessageItem({ item, replies, currentUserId, canWrite, canModerate, canAudit, onReply, onEdit, onDelete, onRefresh, totalMembers, editing, clearEditing }: { item: MessageView; replies: MessageView[]; currentUserId: string; canWrite: boolean; canModerate: boolean; canAudit: boolean; onReply: () => void; onEdit: () => void; onDelete: () => void; onRefresh: () => void; totalMembers: number; editing: MessageView | null; clearEditing: () => void }) {
+function MessageItem({ item, replies, grouped, currentUserId, canWrite, canModerate, canAudit, onReply, onEdit, onDelete, onRefresh, totalMembers, editing, clearEditing }: { item: MessageView; replies: MessageView[]; grouped: boolean; currentUserId: string; canWrite: boolean; canModerate: boolean; canAudit: boolean; onReply: () => void; onEdit: () => void; onDelete: () => void; onRefresh: () => void; totalMembers: number; editing: MessageView | null; clearEditing: () => void }) {
   const { message } = item;
   const own = message.authorId === currentUserId;
   const canEdit = own && !item.seen;
@@ -466,6 +524,7 @@ function MessageItem({ item, replies, currentUserId, canWrite, canModerate, canA
   const { drops, observe, celebrate, markSeen } = useReactionRain(() => articleRef.current?.offsetHeight ?? 160);
   const [popEmoji, setPopEmoji] = useState<string | null>(null);
   const popTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   useEffect(() => { observe(message.reactions); }, [message.reactions, observe]);
   useEffect(() => () => { if (popTimerRef.current) clearTimeout(popTimerRef.current); }, []);
 
@@ -527,14 +586,50 @@ function MessageItem({ item, replies, currentUserId, canWrite, canModerate, canA
   }
 
   return (
-    <article ref={articleRef} className={cn('group flex', own ? 'justify-end' : 'gap-3', message.pinned && 'rounded-lg bg-amber-50/50 p-2.5 dark:bg-amber-950/10')}>
-      {!own && <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-sm font-semibold text-primary">{item.authorInitial}</div>}
-      <div className={cn('relative min-w-0', own ? 'flex max-w-[85%] flex-col rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 sm:max-w-[70%]' : 'flex-1')}>
-        <div className={cn('flex flex-wrap items-baseline gap-x-2 gap-y-0.5', own && 'justify-end')}><span className="text-sm font-semibold">{item.authorName}</span><time className="text-[11px] text-muted-foreground" dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>{message.editedAt && <span className="text-[11px] text-muted-foreground">(edited)</span>}{message.pinned ? <Badge variant="warning" className="px-1.5 py-0"><Pin className="mr-1 h-3 w-3" /> pinned</Badge> : null}</div>
+    <article ref={articleRef} className={cn('group relative flex transition-colors', own ? 'justify-end' : cn('gap-3 rounded-lg px-1.5 -mx-1.5', !message.pinned && 'hover:bg-muted/40'), message.pinned && 'rounded-lg bg-amber-50/50 p-2.5 dark:bg-amber-950/10')}>
+      {!own && (grouped ? (
+        // Continuation of a message run: keep the avatar column for alignment
+        // and surface the timestamp only on hover (Slack/Discord style).
+        <div className="flex h-9 w-9 shrink-0 items-start justify-center pt-2">
+          <time className="hidden text-[10px] leading-tight text-muted-foreground group-hover:block" dateTime={message.createdAt}>
+            {new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          </time>
+        </div>
+      ) : (
+        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-sm font-semibold text-primary">{item.authorInitial}</div>
+      ))}
+      <div className={cn('relative min-w-0', own ? 'flex max-w-[85%] flex-col rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 transition-colors hover:bg-primary/[0.16] sm:max-w-[70%]' : cn('flex-1', grouped && 'lg:pr-14'))}>
+        {!grouped && <div className={cn('flex flex-wrap items-baseline gap-x-2 gap-y-0.5', own && 'justify-end')}><span className="text-sm font-semibold">{item.authorName}</span><time className="text-[11px] text-muted-foreground" dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>{message.editedAt && <span className="text-[11px] text-muted-foreground">(edited)</span>}{message.pinned ? <Badge variant="warning" className="px-1.5 py-0"><Pin className="mr-1 h-3 w-3" /> pinned</Badge> : null}</div>}
         {editing ? <EditBox messageId={message.id} initial={message.body} onCancel={clearEditing} onSaved={() => { clearEditing(); onRefresh(); }} /> : message.body ? <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">{message.body}</p> : null}
         {!editing && item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          {['👍', '✅', '👀', '❤️'].map((emoji) => { const count = message.reactions[emoji]?.length ?? 0; const reacted = message.reactions[emoji]?.includes(currentUserId); return <button key={emoji} type="button" disabled={!canWrite} onClick={() => { if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(message.id, emoji).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); }); }} className={cn('rounded-full border px-2 py-0.5 text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}><span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span>{count > 0 && <span className="ml-1 text-muted-foreground">{count}</span>}</button>; })}
+          {Object.entries(message.reactions)
+            .sort(([, a], [, b]) => b.length - a.length)
+            .map(([emoji, users]) => {
+              const reacted = users.includes(currentUserId);
+              return <button key={emoji} type="button" disabled={!canWrite} title={`${users.length} reaction${users.length === 1 ? '' : 's'}`} onClick={() => { if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(message.id, emoji).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); }); }} className={cn('rounded-full border px-2 py-0.5 text-xs transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}><span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span><span className="ml-1 text-muted-foreground">{users.length}</span></button>;
+            })}
+          {canWrite && !pickerOpen && (
+            <button type="button" onClick={() => setPickerOpen(true)} aria-label="Add reaction"
+              className="rounded-full border border-dashed px-2 py-0.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100">
+              <SmilePlus className="h-3.5 w-3.5" />
+            </button>
+          )}
+          {pickerOpen && (
+            <span className="inline-flex items-center gap-0.5 rounded-full border bg-background px-1 py-0.5 shadow-sm">
+              {QUICK_EMOJI.map((emoji) => (
+                <button key={emoji} type="button" disabled={!canWrite}
+                  onClick={() => {
+                    setPickerOpen(false);
+                    const reacted = (message.reactions[emoji] ?? []).includes(currentUserId);
+                    if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); }
+                    void toggleReaction(message.id, emoji).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); });
+                  }}
+                  className="rounded-full px-1.5 py-0.5 text-base transition-transform hover:scale-125 disabled:opacity-50">{emoji}</button>
+              ))}
+              <button type="button" onClick={() => setPickerOpen(false)} aria-label="Close reaction picker" className="ml-0.5 rounded-full p-1 text-muted-foreground hover:bg-muted"><X className="h-3 w-3" /></button>
+            </span>
+          )}
           <button type="button" onClick={onReply} disabled={!canWrite} className="ml-1 inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50"><Reply className="h-3.5 w-3.5" /> Reply{replies.length > 0 ? ` · ${replies.length}` : ''}</button>
           {canModerate && <button type="button" onClick={() => void togglePin(message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">{message.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}{message.pinned ? 'Unpin' : 'Pin'}</button>}
           {canEdit && <button type="button" onClick={onEdit} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"><Edit3 className="h-3.5 w-3.5" /> Edit</button>}
@@ -562,6 +657,7 @@ function ReplyItem({ item, currentUserId, canWrite, canModerate, onRefresh }: { 
   const { drops, observe, celebrate, markSeen } = useReactionRain(() => rootRef.current?.offsetHeight ?? 90);
   const [popEmoji, setPopEmoji] = useState<string | null>(null);
   const popTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   useEffect(() => { observe(item.message.reactions); }, [item.message.reactions, observe]);
   useEffect(() => () => { if (popTimerRef.current) clearTimeout(popTimerRef.current); }, []);
 
@@ -576,7 +672,7 @@ function ReplyItem({ item, currentUserId, canWrite, canModerate, onRefresh }: { 
     if (!result.ok) toast.error(result.error);
     else onRefresh();
   }
-  return <div ref={rootRef} className={cn('flex gap-2.5', own && 'justify-end')}>{!own && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold">{item.authorInitial}</div>}<div className={cn('relative min-w-0', own && 'max-w-[85%] rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3 py-1.5')}><div className={cn('flex flex-wrap items-baseline gap-2', own && 'justify-end')}><span className="text-xs font-semibold">{item.authorName}</span><time className="text-[10px] text-muted-foreground">{new Date(item.message.createdAt).toLocaleString()}</time>{item.message.editedAt && <span className="text-[10px] text-muted-foreground">(edited)</span>}</div>{editing ? <EditBox messageId={item.message.id} initial={item.message.body} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRefresh(); }} /> : item.message.body ? <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">{item.message.body}</p> : null}{item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}<div className="mt-1 flex items-center gap-1">{['👍', '✅'].map((emoji) => { const count = item.message.reactions[emoji]?.length ?? 0; const reacted = item.message.reactions[emoji]?.includes(currentUserId) ?? false; return <button key={emoji} type="button" disabled={!canWrite} onClick={() => { if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(item.message.id, emoji).then(onRefresh); }} className={cn('rounded-full border px-1.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}><span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span>{count ? ` ${count}` : ''}</button>; })}{canEdit && <button type="button" onClick={() => setEditing(true)} className="rounded p-1 text-muted-foreground hover:text-foreground"><Edit3 className="h-3 w-3" /></button>}{item.seen && own && <span className="text-[10px] text-muted-foreground">seen · locked</span>}{canDelete && <button type="button" onClick={() => void deleteMessage(item.message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-3 w-3" /></button>}</div>{drops.length > 0 && <ReactionRain drops={drops} />}</div></div>;
+  return <div ref={rootRef} className={cn('flex gap-2.5', own && 'justify-end')}>{!own && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold">{item.authorInitial}</div>}<div className={cn('relative min-w-0', own && 'max-w-[85%] rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3 py-1.5')}><div className={cn('flex flex-wrap items-baseline gap-2', own && 'justify-end')}><span className="text-xs font-semibold">{item.authorName}</span><time className="text-[10px] text-muted-foreground">{new Date(item.message.createdAt).toLocaleString()}</time>{item.message.editedAt && <span className="text-[10px] text-muted-foreground">(edited)</span>}</div>{editing ? <EditBox messageId={item.message.id} initial={item.message.body} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRefresh(); }} /> : item.message.body ? <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">{item.message.body}</p> : null}{item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}<div className="mt-1 flex flex-wrap items-center gap-1">{Object.entries(item.message.reactions).sort(([, a], [, b]) => b.length - a.length).map(([emoji, users]) => { const reacted = users.includes(currentUserId); return <button key={emoji} type="button" disabled={!canWrite} title={`${users.length} reaction${users.length === 1 ? '' : 's'}`} onClick={() => { if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(item.message.id, emoji).then(onRefresh); }} className={cn('rounded-full border px-1.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}><span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span><span className="ml-1 text-muted-foreground">{users.length}</span></button>; })}{canWrite && !pickerOpen && <button type="button" onClick={() => setPickerOpen(true)} aria-label="Add reaction" className="rounded-full border border-dashed px-1.5 py-0.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100"><SmilePlus className="h-3.5 w-3.5" /></button>}{pickerOpen && <span className="inline-flex items-center gap-0.5 rounded-full border bg-background px-1 py-0.5 shadow-sm">{QUICK_EMOJI.map((emoji) => <button key={emoji} type="button" disabled={!canWrite} onClick={() => { setPickerOpen(false); const reacted = (item.message.reactions[emoji] ?? []).includes(currentUserId); if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(item.message.id, emoji).then(onRefresh); }} className="rounded-full px-1 py-0.5 text-sm transition-transform hover:scale-125 disabled:opacity-50">{emoji}</button>)}<button type="button" onClick={() => setPickerOpen(false)} aria-label="Close reaction picker" className="ml-0.5 rounded-full p-1 text-muted-foreground hover:bg-muted"><X className="h-3 w-3" /></button></span>}{canEdit && <button type="button" onClick={() => setEditing(true)} className="rounded p-1 text-muted-foreground hover:text-foreground"><Edit3 className="h-3 w-3" /></button>}{item.seen && own && <span className="text-[10px] text-muted-foreground">seen · locked</span>}{canDelete && <button type="button" onClick={() => void deleteMessage(item.message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-3 w-3" /></button>}</div>{drops.length > 0 && <ReactionRain drops={drops} />}</div></div>;
 }
 
 function EditBox({ messageId, initial, onCancel, onSaved }: { messageId: string; initial: string; onCancel: () => void; onSaved: () => void }) {
@@ -612,5 +708,43 @@ function NewDirectDialog({ targets, onStarted }: { targets: DirectTarget[]; onSt
 }
 
 function AuditPreview({ audit }: { audit: AuditView[] }) {
-  return <Card><CardHeader className="flex-row items-center justify-between space-y-0"><div><CardTitle className="flex items-center gap-2 text-sm"><ShieldCheck className="h-4 w-4 text-primary" /> Recent messaging audit</CardTitle><CardDescription>Manager-visible administrative history. Message bodies are never duplicated here.</CardDescription></div><Badge variant="outline">{audit.length} events</Badge></CardHeader><CardContent className="pt-0"><div className="divide-y rounded-md border">{audit.map((entry) => <div key={entry.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs"><span><strong>{entry.actorName}</strong> {entry.action.replace('_', ' ')} {entry.messageId ? 'a message' : 'messaging data'}</span><time className="shrink-0 text-muted-foreground">{new Date(entry.createdAt).toLocaleString()}</time></div>)}</div></CardContent></Card>;
+  const [open, setOpen] = useState(false);
+  return (
+    <Card>
+      <CardHeader className="flex-row items-center justify-between space-y-0">
+        <div>
+          <CardTitle className="flex items-center gap-2 text-sm">
+            <ShieldCheck className="h-4 w-4 text-primary" /> Recent messaging audit
+          </CardTitle>
+          <CardDescription>Administrator-only history. Message bodies are never duplicated here.</CardDescription>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge variant="outline">{audit.length} events</Badge>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-8 w-8 p-0"
+            onClick={() => setOpen((value) => !value)}
+            aria-expanded={open}
+            aria-label={open ? 'Collapse audit trail' : 'Expand audit trail'}
+          >
+            <ChevronDown className={cn('h-4 w-4 transition-transform', open && 'rotate-180')} />
+          </Button>
+        </div>
+      </CardHeader>
+      {open && (
+        <CardContent className="pt-0">
+          <div className="divide-y rounded-md border">
+            {audit.map((entry) => (
+              <div key={entry.id} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                <span><strong>{entry.actorName}</strong> {entry.action.replace(/[._]/g, ' ')} {entry.messageId ? 'a message' : 'messaging data'}</span>
+                <time className="shrink-0 text-muted-foreground">{new Date(entry.createdAt).toLocaleString()}</time>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      )}
+    </Card>
+  );
 }
