@@ -514,6 +514,9 @@ function MessageItem({ item, replies, grouped, currentUserId, canWrite, canModer
   const own = message.authorId === currentUserId;
   const canEdit = own && !item.seen;
   const canDelete = own || canModerate;
+  // SQLite returns requiresAck as integer 0|1 — coerce before JSX, otherwise
+  // `{0 && <span/>}` renders a literal "0" text node (the triple-zero bug).
+  const requiresAck = message.requiresAck === 1;
   const articleRef = useRef<HTMLElement>(null);
   const ackStartedRef = useRef(false);
   const [ackPending, setAckPending] = useState(false);
@@ -636,9 +639,9 @@ function MessageItem({ item, replies, grouped, currentUserId, canWrite, canModer
           {own && item.seen && <span className="inline-flex items-center gap-1 px-2 py-1 text-xs text-muted-foreground"><ShieldCheck className="h-3.5 w-3.5" /> Seen · edit locked</span>}
           {canDelete && <button type="button" onClick={onDelete} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"><Trash2 className="h-3.5 w-3.5" /> Delete</button>}
           {message.editedAt && (own || canAudit) && <button type="button" onClick={() => void toggleHistory()} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"><History className="h-3.5 w-3.5" /> {historyLoading ? 'Loading…' : history ? 'Hide history' : 'History'}</button>}
-          {message.requiresAck && !item.acknowledged && <span className="inline-flex items-center gap-1 px-2 py-1 text-xs text-amber-700"><Bell className="h-3.5 w-3.5" /> {ackPending ? 'Recording seen…' : 'Seen when visible'}</span>}
-          {message.requiresAck && item.acknowledged && <span className="inline-flex items-center gap-1 px-2 py-1 text-xs text-success"><Check className="h-3.5 w-3.5" /> Seen and recorded</span>}
-          {message.requiresAck && item.acknowledgmentCount !== undefined && totalMembers > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-border/70 px-2 py-1 text-xs tabular-nums text-muted-foreground" title="Announcement visibility acknowledgments"><CheckCheck className="h-3.5 w-3.5" aria-hidden="true" /> Seen by {item.acknowledgmentCount} of {totalMembers}</span>}
+          {requiresAck && !item.acknowledged && <span className="inline-flex items-center gap-1 px-2 py-1 text-xs text-amber-700"><Bell className="h-3.5 w-3.5" /> {ackPending ? 'Recording seen…' : 'Seen when visible'}</span>}
+          {requiresAck && item.acknowledged && <span className="inline-flex items-center gap-1 px-2 py-1 text-xs text-success"><Check className="h-3.5 w-3.5" /> Seen and recorded</span>}
+          {requiresAck && item.acknowledgmentCount !== undefined && totalMembers > 0 && <span className="inline-flex items-center gap-1 rounded-full border border-border/70 px-2 py-1 text-xs tabular-nums text-muted-foreground" title="Announcement visibility acknowledgments"><CheckCheck className="h-3.5 w-3.5" aria-hidden="true" /> Seen by {item.acknowledgmentCount} of {totalMembers}</span>}
         </div>
         {history && <div className="mt-3 rounded-md border bg-muted/20 p-3 text-xs"><div className="mb-2 font-semibold text-foreground">Immutable edit history</div><div className="space-y-2">{history.map((revision) => <div key={revision.id} className="border-l-2 border-primary/20 pl-2"><div className="text-[10px] text-muted-foreground">Version {revision.version} · {new Date(revision.createdAt).toLocaleString()}</div><p className="mt-0.5 whitespace-pre-wrap break-words">{revision.body}</p></div>)}</div></div>}
         {replies.length > 0 && <div className={cn('mt-3 space-y-3 border-l-2 border-primary/15 pl-3', own && 'border-l-0 border-r-2 pr-3 pl-0')}>{replies.map((reply) => <ReplyItem key={reply.message.id} item={reply} currentUserId={currentUserId} canWrite={canWrite} canModerate={canModerate} onRefresh={onRefresh} />)}</div>}
