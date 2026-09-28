@@ -12,6 +12,15 @@ FROM base AS deps
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
+# Production-only dependency tree. The runner copies this instead of the full
+# deps tree, so devDependencies never enter the exported image layers.
+# (Previously the runner copied ALL node_modules and then ran `npm prune`
+# in-layer, which wrote a second near-full copy of node_modules into the
+# layer diff — roughly doubling peak disk usage during image export.)
+FROM base AS prod-deps
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --no-audit --no-fund
+
 FROM deps AS builder
 COPY . .
 
@@ -43,7 +52,7 @@ ENV NODE_ENV=production \
     PORT=3000
 WORKDIR /app
 
-COPY --from=deps /app/node_modules ./node_modules
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/src ./src
@@ -53,10 +62,7 @@ COPY --from=builder /app/next.config.mjs ./next.config.mjs
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
 COPY --from=builder /app/tsconfig.scripts.json ./tsconfig.scripts.json
 
-# Keep runtime dependencies such as tsx, but remove development-only packages.
-RUN npm prune --omit=dev \
-  && mkdir -p /app/data \
-  && chown -R node:node /app
+RUN mkdir -p /app/data && chown -R node:node /app
 
 USER node
 EXPOSE 3000

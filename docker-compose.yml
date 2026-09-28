@@ -43,12 +43,11 @@ services:
       start_period: 20s
 
   sync-worker:
-    # If you ever run `docker compose up sync-worker` by itself, it needs to know how to build the image too.
-    build:
-      context: .
-      dockerfile: Dockerfile
-      args:
-        ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-localhost:3000}
+    # Reuses the store-point:latest image built by the `web` service — both
+    # run the exact same image, so a duplicate `build:` here made BuildKit
+    # build and export the (very large) image twice per deploy, doubling peak
+    # disk usage during layer export. If it's not built yet, run
+    # `docker compose build web` first (or just `docker compose up --build`).
     image: store-point:latest
     restart: unless-stopped
     init: true
