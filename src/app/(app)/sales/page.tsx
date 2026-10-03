@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { ShoppingCart, ShieldAlert } from 'lucide-react';
 import { formatMoney, getCurrencySymbol } from '@/lib/utils';
 import { TrackingPanel } from './tracking-panel';
+import { ExportSalesButton } from './export-button';
 
 export default async function SalesListPage() {
   const { storeId, roles } = await requireActiveStore();
@@ -46,6 +47,7 @@ export default async function SalesListPage() {
       <PageHeader
         title="Sales history"
         description="Browse and refund transactions."
+        actions={<ExportSalesButton />}
       />
 
       <TrackingPanel

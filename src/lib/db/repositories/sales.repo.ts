@@ -174,6 +174,20 @@ export interface RefundInput {
   idempotencyKey?: string;
 }
 
+export interface SalesExportRow {
+  receiptNumber: string;
+  createdAt: string;
+  status: string;
+  paymentMethod: string;
+  customerName: string | null;
+  cashierName: string | null;
+  itemsCount: number;
+  subtotalCents: number;
+  discountCents: number;
+  totalCents: number;
+  refundsCents: number;
+}
+
 export const salesRepo = {
   /** All sales for a store (newest first). */
   list(storeId: string, limit = 100): Sale[] {
@@ -183,6 +197,41 @@ export const salesRepo = {
          ORDER BY createdAt DESC LIMIT ?`,
       )
       .all(storeId, limit);
+  },
+
+  /**
+   * Denormalised rows for the CSV export: one row per sale with the customer
+   * and cashier names resolved, the line-item count, and refunds rolled up.
+   * Live (non-purged) sales only; the caller supplies the date window.
+   */
+  exportRows(
+    storeId: string,
+    fromISO: string,
+    toISO: string,
+    limit = 10000,
+  ): SalesExportRow[] {
+    return getDB()
+      .prepare<[string, string, string, number], SalesExportRow>(
+        `SELECT s.receiptNumber           AS receiptNumber,
+                s.createdAt               AS createdAt,
+                s.status                  AS status,
+                s.paymentMethod           AS paymentMethod,
+                c.name                    AS customerName,
+                u.name                    AS cashierName,
+                (SELECT COALESCE(SUM(si.qty), 0) FROM sale_items si WHERE si.saleId = s.id) AS itemsCount,
+                s.subtotalCents           AS subtotalCents,
+                s.discountCents           AS discountCents,
+                s.totalCents              AS totalCents,
+                (SELECT COALESCE(SUM(r.totalRefundCents), 0) FROM refunds r WHERE r.saleId = s.id) AS refundsCents
+         FROM sales s
+         LEFT JOIN customers c ON c.id = s.customerId
+         LEFT JOIN users u ON u.id = s.cashierId
+         WHERE s.storeId = ? AND s.deletedAt IS NULL
+           AND s.createdAt >= ? AND s.createdAt < ?
+         ORDER BY s.createdAt DESC
+         LIMIT ?`,
+      )
+      .all(storeId, fromISO, toISO, limit);
   },
 
   byId(storeId: string, id: string): Sale | undefined {

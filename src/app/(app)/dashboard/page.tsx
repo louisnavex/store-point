@@ -66,7 +66,7 @@ export default async function DashboardPage() {
       />
 
       {/* Metric cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Metric
           title="Today's sales"
           value={formatMoney(summary.totalCents, storeObj?.currency, sym)}
@@ -236,13 +236,13 @@ function Metric({
   }[tone];
   return (
     <Card>
-      <CardContent className="flex items-start justify-between p-5">
-        <div>
-          <div className="text-xs uppercase tracking-wide text-muted-foreground">{title}</div>
-          <div className="mt-1 text-2xl font-semibold tracking-tight">{value}</div>
-          <div className="mt-1 text-xs text-muted-foreground">{subtitle}</div>
+      <CardContent className="flex items-start justify-between gap-2 p-4 sm:p-5">
+        <div className="min-w-0">
+          <div className="truncate text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">{title}</div>
+          <div className="mt-1 break-words text-xl font-semibold tracking-tight sm:text-2xl">{value}</div>
+          <div className="mt-1 text-[11px] text-muted-foreground sm:text-xs">{subtitle}</div>
         </div>
-        <div className={`flex h-10 w-10 items-center justify-center rounded-md ${ring}`}>{icon}</div>
+        <div className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-md sm:flex ${ring}`}>{icon}</div>
       </CardContent>
     </Card>
   );

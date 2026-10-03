@@ -8,6 +8,7 @@ import { PageHeader } from '@/components/ui/page-header';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
+import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { MembershipRow, MembershipRowActions } from './membership-row';
@@ -91,7 +92,10 @@ export default async function UsersPage({ searchParams }: PageProps) {
                   return (
                     <TableRow key={u.id}>
                       <TableCell>
-                        <div className="font-medium">{u.name}{isSelf && <Badge variant="muted" className="ml-2">You</Badge>}</div>
+                        <div className="flex items-center gap-2.5">
+                          <Avatar name={u.name} size="sm" />
+                          <div className="font-medium">{u.name}{isSelf && <Badge variant="muted" className="ml-2">You</Badge>}</div>
+                        </div>
                       </TableCell>
                       <TableCell className="hidden text-muted-foreground sm:table-cell">{u.email}</TableCell>
                       <TableCell>

@@ -78,7 +78,7 @@ export function TrackingPanel({ day, week, month, currency, currencySymbol }: Pr
         </div>
       </CardHeader>
       <CardContent className="space-y-6">
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           <Tile
             title="Gross sales"
             value={formatMoney(data.current.grossCents, currency, currencySymbol)}
@@ -205,7 +205,7 @@ function Tile({
         <div className="text-xs uppercase tracking-wide text-muted-foreground">{title}</div>
         <div className={cn('flex h-9 w-9 items-center justify-center rounded-md', ring)}>{icon}</div>
       </div>
-      <div className="mt-1 text-2xl font-semibold tracking-tight">{value}</div>
+      <div className="mt-1 break-words text-xl font-semibold tracking-tight sm:text-2xl">{value}</div>
       <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
         <span>{subtitle}</span>
         {typeof delta === 'number' && <DeltaBadge value={delta} />}

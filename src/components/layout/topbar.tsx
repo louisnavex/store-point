@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
 } from '@/components/ui/dropdown-menu';
 import { Badge } from '@/components/ui/badge';
+import { Avatar } from '@/components/ui/avatar';
 import type { Role } from '@/lib/types';
 import { rolesLabel } from '@/lib/rbac';
 
@@ -154,11 +155,8 @@ export function Topbar({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 md:gap-2">
-              <div className="flex h-6 w-6 items-center justify-center rounded-full bg-primary/15 text-primary md:h-7 md:w-7">
-                <span className="text-[10px] font-semibold md:text-xs">
-                  {user.name.slice(0, 1).toUpperCase()}
-                </span>
-              </div>
+              <Avatar name={user.name} size="xs" className="md:hidden" />
+              <Avatar name={user.name} size="sm" className="hidden md:inline-flex" />
               <div className="hidden text-left sm:block">
                 <div className="text-xs font-semibold leading-none">{user.name}</div>
                 <div className="text-[10px] leading-none text-muted-foreground">{rolesLabel(activeRoles)}</div>

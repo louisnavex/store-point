@@ -24,7 +24,6 @@ import {
   Send,
   ShieldCheck,
   SmilePlus,
-  UserRound,
   UserPlus,
   Trash2,
   X,
@@ -34,6 +33,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
+import { Avatar } from '@/components/ui/avatar';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
 import type { Channel, DirectConversation, DirectTarget, Message, MessageAudit, MessageRevision, UnreadSummary } from '@/lib/types';
 import {
@@ -140,6 +149,9 @@ export function MessagingWorkspace({
   const [replyTo, setReplyTo] = useState<MessageView | null>(null);
   const [editing, setEditing] = useState<MessageView | null>(null);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const messageScrollRef = useRef<HTMLDivElement>(null);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const prevChannelRef = useRef<string | null>(null);
 
   function refreshSoon() {
     if (refreshTimer.current) return;
@@ -158,6 +170,24 @@ export function MessagingWorkspace({
   useEffect(() => {
     void markChannelRead(selectedChannelId).then(() => router.refresh());
   }, [router, selectedChannelId]);
+
+  // Modern chat behaviour: land on the newest message when the conversation
+  // changes, and stay pinned to the bottom as replies arrive while the reader
+  // is already there. The desktop pane scrolls internally; on mobile the page
+  // scrolls, so we fall back to bringing the bottom sentinel into view.
+  useEffect(() => {
+    const el = messageScrollRef.current;
+    const channelChanged = prevChannelRef.current !== selectedChannelId;
+    prevChannelRef.current = selectedChannelId;
+    if (channelChanged) {
+      if (el && el.scrollHeight > el.clientHeight + 4) el.scrollTop = el.scrollHeight;
+      else bottomRef.current?.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+    if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 140) {
+      el.scrollTop = el.scrollHeight;
+    }
+  });
 
   function chooseChannel(channelId: string) {
     const params = new URLSearchParams();
@@ -231,7 +261,7 @@ export function MessagingWorkspace({
 
   return (
     <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
-      <Card className="h-fit overflow-hidden lg:sticky lg:top-20">
+      <Card className="hidden h-fit overflow-hidden lg:sticky lg:top-20 lg:flex lg:flex-col">
         <CardHeader className="border-b bg-muted/20 px-4 py-4">
           <CardTitle className="text-sm">Store channels</CardTitle>
           <CardDescription className="text-xs">Keep updates visible to the whole team.</CardDescription>
@@ -268,7 +298,7 @@ export function MessagingWorkspace({
                   const isSelected = selectedDirect?.channel.id === conversation.channel.id;
                   return (
                     <button type="button" key={conversation.channel.id} onClick={() => chooseDirect(conversation.channel.id)} className={cn('group flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-left text-sm transition-colors', isSelected ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground')}>
-                      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-secondary text-[11px] font-semibold">{conversation.partnerName.slice(0, 1).toUpperCase()}</div>
+                      <Avatar name={conversation.partnerName} size="sm" />
                       <span className="min-w-0 flex-1 truncate font-medium">{conversation.partnerName}</span>
                       {conversation.unread > 0 && <Badge variant={isSelected ? 'default' : 'secondary'} className="px-1.5">{conversation.unread}</Badge>}
                     </button>
@@ -284,13 +314,71 @@ export function MessagingWorkspace({
         </CardContent>
       </Card>
 
-      <div className="min-w-0 space-y-4">
-        <Card className="overflow-hidden">
-          <div className="flex flex-col gap-3 border-b bg-gradient-to-r from-primary/[0.08] to-transparent p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl', selectedDirect ? 'bg-violet-100 text-violet-700' : selectedChannel.kind === 'announcement' ? 'bg-amber-100 text-amber-700' : 'bg-primary/10 text-primary')}>
-                {selectedDirect ? <UserRound className="h-5 w-5" /> : selectedChannel.kind === 'announcement' ? <Megaphone className="h-5 w-5" /> : <Hash className="h-5 w-5" />}
+      <div className="flex min-w-0 flex-col gap-4">
+        {/* Mobile: a horizontal strip of chat heads replaces the tall channel
+            rail so the conversation gets the full viewport instead of being
+            pushed below a screenful of channel names. */}
+        <div className="lg:hidden">
+          <div className="flex gap-2 overflow-x-auto pb-1 scroll-thin">
+            {channels.map((channel) => {
+              const count = unread.channels.find((item) => item.channelId === channel.id)?.unread ?? 0;
+              const isSelected = channel.id === selectedChannelId;
+              return (
+                <button
+                  key={channel.id}
+                  type="button"
+                  onClick={() => chooseChannel(channel.id)}
+                  title={channel.name}
+                  aria-label={channel.name}
+                  aria-pressed={isSelected}
+                  className={cn(
+                    'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-colors',
+                    isSelected ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {channel.kind === 'announcement' ? <Megaphone className="h-4 w-4" /> : <Hash className="h-4 w-4" />}
+                  {count > 0 && <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold text-primary-foreground">{count > 9 ? '9+' : count}</span>}
+                </button>
+              );
+            })}
+            {directConversations.map((conversation) => {
+              const isSelected = selectedDirect?.channel.id === conversation.channel.id;
+              return (
+                <button
+                  key={conversation.channel.id}
+                  type="button"
+                  onClick={() => chooseDirect(conversation.channel.id)}
+                  title={conversation.partnerName}
+                  aria-label={conversation.partnerName}
+                  aria-pressed={isSelected}
+                  className={cn(
+                    'relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full border transition-colors',
+                    isSelected ? 'border-primary bg-primary/10' : 'border-border bg-card',
+                  )}
+                >
+                  <Avatar name={conversation.partnerName} size="sm" />
+                  {conversation.unread > 0 && <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9px] font-semibold text-primary-foreground">{conversation.unread > 9 ? '9+' : conversation.unread}</span>}
+                </button>
+              );
+            })}
+            {canStartDirect && directTargets.length > 0 && (
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-dashed">
+                <NewDirectDialog targets={directTargets} onStarted={(channelId) => chooseDirect(channelId)} />
               </div>
+            )}
+          </div>
+        </div>
+
+        <Card className="flex flex-col overflow-hidden lg:h-[calc(100dvh-11rem)]">
+          <div className="flex shrink-0 flex-col gap-3 border-b bg-gradient-to-r from-primary/[0.08] to-transparent p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+            <div className="flex min-w-0 items-center gap-3">
+              {selectedDirect ? (
+                <Avatar name={selectedDirect.partnerName} size="lg" className="rounded-xl" />
+              ) : (
+                <div className={cn('flex h-10 w-10 shrink-0 items-center justify-center rounded-xl', selectedChannel.kind === 'announcement' ? 'bg-amber-100 text-amber-700' : 'bg-primary/10 text-primary')}>
+                  {selectedChannel.kind === 'announcement' ? <Megaphone className="h-5 w-5" /> : <Hash className="h-5 w-5" />}
+                </div>
+              )}
               <div className="min-w-0">
                 <div className="flex items-center gap-2"><h2 className="truncate text-base font-semibold">{selectedDirect ? selectedDirect.partnerName : selectedChannel.name}</h2>{selectedDirect && <Badge variant="outline">Private</Badge>}{selectedUnread > 0 && <Badge variant="default">{selectedUnread} new</Badge>}</div>
                 <p className="truncate text-xs text-muted-foreground">{selectedDirect ? selectedDirect.partnerEmail : selectedChannel.description}</p>
@@ -304,7 +392,7 @@ export function MessagingWorkspace({
           </div>
 
           {pinned.length > 0 && (
-            <div className="flex gap-2 overflow-x-auto border-b bg-amber-50/70 px-4 py-2.5 text-xs dark:bg-amber-950/20">
+            <div className="flex shrink-0 gap-2 overflow-x-auto border-b bg-amber-50/70 px-4 py-2.5 text-xs dark:bg-amber-950/20">
               <Pin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
               <div className="flex min-w-0 gap-3">
                 {pinned.map(({ message }) => <span key={message.id} className="max-w-[18rem] shrink-0 truncate text-amber-900 dark:text-amber-200">{message.body}</span>)}
@@ -312,7 +400,7 @@ export function MessagingWorkspace({
             </div>
           )}
 
-          <div className="min-h-[28rem] space-y-5 bg-background p-4 sm:p-6">
+          <div ref={messageScrollRef} className="min-h-[28rem] flex-1 space-y-5 overflow-y-auto scroll-thin bg-background p-4 sm:p-6 lg:min-h-0">
             {messages.length === 0 ? (
               <div className="flex min-h-[22rem] flex-col items-center justify-center text-center">
                 <div className="rounded-2xl bg-primary/10 p-4 text-primary"><Archive className="h-7 w-7" /></div>
@@ -349,6 +437,7 @@ export function MessagingWorkspace({
                 </React.Fragment>
               );
             })}
+            <div ref={bottomRef} aria-hidden="true" />
           </div>
 
           {(canInteract || (selectedChannel.kind === 'announcement' && canAnnounce)) ? (
@@ -476,8 +565,8 @@ function Composer({ channel, replyTo, canWrite, canAnnounce, onCancelReply, onSe
   }
 
   return (
-    <form onSubmit={submit} className="border-t bg-muted/20 p-3 sm:p-4">
-      {replyTo && <div className="mb-2 flex items-center justify-between rounded-md bg-primary/5 px-3 py-2 text-xs text-muted-foreground"><span className="flex min-w-0 items-center gap-1.5"><Reply className="h-3.5 w-3.5 shrink-0 text-primary" /> Replying to <strong className="truncate text-foreground">{replyTo.authorName}</strong></span><button type="button" onClick={onCancelReply} className="rounded p-1 hover:bg-muted" aria-label="Cancel reply"><X className="h-3.5 w-3.5" /></button></div>}
+    <form onSubmit={submit} className="shrink-0 border-t bg-muted/20 p-3 sm:p-4">
+      {replyTo && <div className="mb-2 flex items-center justify-between rounded-md bg-primary/5 px-3 py-2 text-xs text-muted-foreground"><span className="flex min-w-0 items-center gap-1.5"><Reply className="h-3.5 w-3.5 shrink-0 text-primary" /> Replying to <Avatar name={replyTo.authorName} size="xs" /> <strong className="truncate text-foreground">{replyTo.authorName}</strong></span><button type="button" onClick={onCancelReply} className="rounded p-1 hover:bg-muted" aria-label="Cancel reply"><X className="h-3.5 w-3.5" /></button></div>}
       <PendingAttachmentList items={items} onRemove={removeItem} />
       {submitting && items.length > 0 && <UploadProgress count={items.length} totalBytes={totalBytes} />}
       {recorder.recording ? (
@@ -610,9 +699,8 @@ function MessageItem({ item, replies, grouped, currentUserId, canWrite, canModer
           </time>
         </div>
       ) : (
-        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-sm font-semibold text-primary">{item.authorInitial}</div>
-      ))}
-      <div className={cn('relative min-w-0', own ? 'flex max-w-[85%] flex-col rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 transition-colors hover:bg-primary/[0.16] sm:max-w-[70%]' : cn('flex-1', grouped && 'lg:pr-14'))}>
+        <Avatar name={item.authorName} size="md" />
+      ))}        <div className={cn('relative min-w-0', own ? 'flex max-w-[85%] flex-col rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3.5 py-2.5 transition-colors hover:bg-primary/[0.16] sm:max-w-[70%]' : cn('flex-1', grouped && 'lg:pr-14'))}>
         {!grouped && <div className={cn('flex flex-wrap items-baseline gap-x-2 gap-y-0.5', own && 'justify-end')}><span className="text-sm font-semibold">{item.authorName}</span><time className="text-[11px] text-muted-foreground" dateTime={message.createdAt}>{new Date(message.createdAt).toLocaleString()}</time>{message.editedAt && <span className="text-[11px] text-muted-foreground">(edited)</span>}{message.pinned ? <Badge variant="warning" className="px-1.5 py-0"><Pin className="mr-1 h-3 w-3" /> pinned</Badge> : null}</div>}
         {editing ? <EditBox messageId={message.id} initial={message.body} onCancel={clearEditing} onSaved={() => { clearEditing(); onRefresh(); }} /> : message.body ? <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-foreground/90">{message.body}</p> : null}
         {!editing && item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}
@@ -658,6 +746,11 @@ function MessageItem({ item, replies, grouped, currentUserId, canWrite, canModer
         {replies.length > 0 && <div className={cn('mt-3 space-y-3 border-l-2 border-primary/15 pl-3', own && 'border-l-0 border-r-2 pr-3 pl-0')}>{replies.map((reply) => <ReplyItem key={reply.message.id} item={reply} currentUserId={currentUserId} canWrite={canWrite} canModerate={canModerate} onRefresh={onRefresh} />)}</div>}
         {drops.length > 0 && <ReactionRain drops={drops} />}
       </div>
+      {own && (grouped ? (
+        <div className="ml-3 hidden h-9 w-9 shrink-0 sm:block" />
+      ) : (
+        <Avatar name={item.authorName} size="md" className="ml-3 hidden shrink-0 sm:inline-flex" />
+      ))}
     </article>
   );
 }
@@ -693,7 +786,7 @@ function ReplyItem({ item, currentUserId, canWrite, canModerate, onRefresh }: { 
     if (!result.ok) toast.error(result.error);
     else onRefresh();
   }
-  return <div ref={rootRef} className={cn('flex gap-2.5', own && 'justify-end')}>{!own && <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[11px] font-semibold">{item.authorInitial}</div>}<div className={cn('relative min-w-0', own && 'max-w-[85%] rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3 py-1.5')}><div className={cn('flex flex-wrap items-baseline gap-2', own && 'justify-end')}><span className="text-xs font-semibold">{item.authorName}</span><time className="text-[10px] text-muted-foreground">{new Date(item.message.createdAt).toLocaleString()}</time>{item.message.editedAt && <span className="text-[10px] text-muted-foreground">(edited)</span>}</div>{editing ? <EditBox messageId={item.message.id} initial={item.message.body} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRefresh(); }} /> : item.message.body ? <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">{item.message.body}</p> : null}{item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}<div className="mt-1 flex flex-wrap items-center gap-1">{Object.entries(item.message.reactions).sort(([, a], [, b]) => b.length - a.length).map(([emoji, users]) => { const reacted = users.includes(currentUserId); return <button key={emoji} type="button" disabled={!canWrite} title={`${users.length} reaction${users.length === 1 ? '' : 's'}`} onClick={() => { if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(item.message.id, emoji).then(onRefresh); }} className={cn('rounded-full border px-1.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}><span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span><span className="ml-1 text-muted-foreground">{users.length}</span></button>; })}{canWrite && !pickerOpen && <button type="button" onClick={() => setPickerOpen(true)} aria-label="Add reaction" className="rounded-full border border-dashed px-1.5 py-0.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100"><SmilePlus className="h-3.5 w-3.5" /></button>}{pickerOpen && <span className="inline-flex items-center gap-0.5 rounded-full border bg-background px-1 py-0.5 shadow-sm">{QUICK_EMOJI.map((emoji) => <button key={emoji} type="button" disabled={!canWrite} onClick={() => { setPickerOpen(false); const reacted = (item.message.reactions[emoji] ?? []).includes(currentUserId); if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(item.message.id, emoji).then(onRefresh); }} className="rounded-full px-1 py-0.5 text-sm transition-transform hover:scale-125 disabled:opacity-50">{emoji}</button>)}<button type="button" onClick={() => setPickerOpen(false)} aria-label="Close reaction picker" className="ml-0.5 rounded-full p-1 text-muted-foreground hover:bg-muted"><X className="h-3 w-3" /></button></span>}{canEdit && <button type="button" onClick={() => setEditing(true)} className="rounded p-1 text-muted-foreground hover:text-foreground"><Edit3 className="h-3 w-3" /></button>}{item.seen && own && <span className="text-[10px] text-muted-foreground">seen · locked</span>}{canDelete && <button type="button" onClick={() => void deleteMessage(item.message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-3 w-3" /></button>}</div>{drops.length > 0 && <ReactionRain drops={drops} />}</div></div>;
+  return <div ref={rootRef} className={cn('flex gap-2.5', own && 'justify-end')}>{!own && <Avatar name={item.authorName} size="sm" />}<div className={cn('relative min-w-0', own && 'max-w-[85%] rounded-2xl rounded-tr-md border border-primary/25 bg-primary/10 px-3 py-1.5')}><div className={cn('flex flex-wrap items-baseline gap-2', own && 'justify-end')}><span className="text-xs font-semibold">{item.authorName}</span><time className="text-[10px] text-muted-foreground">{new Date(item.message.createdAt).toLocaleString()}</time>{item.message.editedAt && <span className="text-[10px] text-muted-foreground">(edited)</span>}</div>{editing ? <EditBox messageId={item.message.id} initial={item.message.body} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onRefresh(); }} /> : item.message.body ? <p className="whitespace-pre-wrap break-words text-sm text-foreground/85">{item.message.body}</p> : null}{item.attachments.length > 0 && <MessageAttachments attachments={item.attachments} canModerate={own || canModerate} onDelete={removeAttachment} />}<div className="mt-1 flex flex-wrap items-center gap-1">{Object.entries(item.message.reactions).sort(([, a], [, b]) => b.length - a.length).map(([emoji, users]) => { const reacted = users.includes(currentUserId); return <button key={emoji} type="button" disabled={!canWrite} title={`${users.length} reaction${users.length === 1 ? '' : 's'}`} onClick={() => { if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(item.message.id, emoji).then(onRefresh); }} className={cn('rounded-full border px-1.5 py-0.5 text-xs hover:bg-muted disabled:opacity-50', reacted && 'border-primary/40 bg-primary/10')}><span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span><span className="ml-1 text-muted-foreground">{users.length}</span></button>; })}{canWrite && !pickerOpen && <button type="button" onClick={() => setPickerOpen(true)} aria-label="Add reaction" className="rounded-full border border-dashed px-1.5 py-0.5 text-xs text-muted-foreground opacity-0 transition-opacity hover:bg-muted focus-visible:opacity-100 group-hover:opacity-100 max-lg:opacity-100"><SmilePlus className="h-3.5 w-3.5" /></button>}{pickerOpen && <span className="inline-flex items-center gap-0.5 rounded-full border bg-background px-1 py-0.5 shadow-sm">{QUICK_EMOJI.map((emoji) => <button key={emoji} type="button" disabled={!canWrite} onClick={() => { setPickerOpen(false); const reacted = (item.message.reactions[emoji] ?? []).includes(currentUserId); if (!reacted) { markSeen(emoji, currentUserId); celebrate(emoji); pop(emoji); } void toggleReaction(item.message.id, emoji).then(onRefresh); }} className="rounded-full px-1 py-0.5 text-sm transition-transform hover:scale-125 disabled:opacity-50">{emoji}</button>)}<button type="button" onClick={() => setPickerOpen(false)} aria-label="Close reaction picker" className="ml-0.5 rounded-full p-1 text-muted-foreground hover:bg-muted"><X className="h-3 w-3" /></button></span>}{canEdit && <button type="button" onClick={() => setEditing(true)} className="rounded p-1 text-muted-foreground hover:text-foreground"><Edit3 className="h-3 w-3" /></button>}{item.seen && own && <span className="text-[10px] text-muted-foreground">seen · locked</span>}{canDelete && <button type="button" onClick={() => void deleteMessage(item.message.id).then((result) => { if (!result.ok) toast.error(result.error); else onRefresh(); })} className="rounded p-1 text-muted-foreground hover:text-destructive"><Trash2 className="h-3 w-3" /></button>}</div>{drops.length > 0 && <ReactionRain drops={drops} />}</div></div>;
 }
 
 function EditBox({ messageId, initial, onCancel, onSaved }: { messageId: string; initial: string; onCancel: () => void; onSaved: () => void }) {
@@ -724,8 +817,44 @@ function NewDirectDialog({ targets, onStarted }: { targets: DirectTarget[]; onSt
     setOpen(false);
     onStarted(result.channelId);
   }
-  if (!open) return <button type="button" onClick={() => setOpen(true)} className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" aria-label="Start a direct message"><UserPlus className="h-4 w-4" /></button>;
-  return <form onSubmit={submit} className="mb-2 rounded-md border bg-background p-2 shadow-sm"><label className="sr-only" htmlFor="direct-target">Employee</label><select id="direct-target" value={targetId} onChange={(event) => setTargetId(event.target.value)} className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-2 focus:ring-ring">{targets.map((target) => <option key={target.id} value={target.id}>{target.name} · {target.email}</option>)}</select><div className="mt-2 flex justify-end gap-1.5"><Button type="button" size="sm" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" size="sm" disabled={submitting}>{submitting ? 'Opening…' : 'Open chat'}</Button></div></form>;
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <button
+          type="button"
+          className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          aria-label="Start a direct message"
+        >
+          <UserPlus className="h-4 w-4" />
+        </button>
+      </DialogTrigger>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>New direct message</DialogTitle>
+          <DialogDescription>Choose a teammate to start a private conversation.</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-3">
+          <label className="sr-only" htmlFor="direct-target">Employee</label>
+          <select
+            id="direct-target"
+            value={targetId}
+            onChange={(event) => setTargetId(event.target.value)}
+            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            {targets.map((target) => (
+              <option key={target.id} value={target.id}>
+                {target.name} · {target.email}
+              </option>
+            ))}
+          </select>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={submitting}>{submitting ? 'Opening…' : 'Open chat'}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function AuditPreview({ audit }: { audit: AuditView[] }) {
