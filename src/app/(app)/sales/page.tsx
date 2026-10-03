@@ -15,6 +15,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Button } from '@/components/ui/button';
 import { ShoppingCart, ShieldAlert } from 'lucide-react';
 import { formatMoney, getCurrencySymbol } from '@/lib/utils';
+import { TrackingPanel } from './tracking-panel';
 
 export default async function SalesListPage() {
   const { storeId, roles } = await requireActiveStore();
@@ -22,6 +23,13 @@ export default async function SalesListPage() {
   const store = storesRepo.byId(storeId)!;
   const sym = getCurrencySymbol(store.brandJson);
   const sales = salesRepo.list(storeId, 100);
+
+  // Daily / weekly / monthly tracking, computed for all three periods up-front
+  // so the client panel can switch tabs without a round-trip.
+  const now = new Date();
+  const trackingDay = salesRepo.tracking(storeId, 'day', now, 14);
+  const trackingWeek = salesRepo.tracking(storeId, 'week', now, 12);
+  const trackingMonth = salesRepo.tracking(storeId, 'month', now, 12);
 
   // Purged records: invisible to everyday sales RBAC; surfaced separately to
   // higher-ups (MANAGER / ROOT_ADMIN) for oversight.
@@ -38,6 +46,14 @@ export default async function SalesListPage() {
       <PageHeader
         title="Sales history"
         description="Browse and refund transactions."
+      />
+
+      <TrackingPanel
+        day={trackingDay}
+        week={trackingWeek}
+        month={trackingMonth}
+        currency={store.currency}
+        currencySymbol={sym}
       />
 
       <Card>

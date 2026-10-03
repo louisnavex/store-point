@@ -1,9 +1,137 @@
 // Sales repo (store-scoped). Atomic checkout + atomic refund (restock).
+import { format } from 'date-fns';
 import { getDB } from '../sqlite';
 import { nowISO, type Sale, type SaleItem, type PaymentMethod, type Refund, type RefundItem } from '../../types';
 import { newId } from '../../ids';
 import { writeTx } from './_tx';
 import { recordInTx } from './audit.repo';
+
+/** Bucket granularity for the sales tracking panel. */
+export type TrackingPeriod = 'day' | 'week' | 'month';
+
+/** Money movement for a single period (today / this week / this month). */
+export interface PeriodTotals {
+  count: number;
+  grossCents: number;
+  netCents: number;
+  itemsCount: number;
+  refundsCount: number;
+  refundsCents: number;
+}
+
+/** One point on the trend chart. */
+export interface TrackingBucket {
+  key: string;
+  label: string;
+  grossCents: number;
+  netCents: number;
+  count: number;
+}
+
+export interface TrackingTopProduct {
+  productId: string;
+  name: string;
+  sku: string;
+  qty: number;
+  revenueCents: number;
+}
+
+export interface SalesTracking {
+  period: TrackingPeriod;
+  /** Totals for the current period (e.g. today). */
+  current: PeriodTotals;
+  /** Totals for the immediately preceding period, for comparison. */
+  previous: PeriodTotals;
+  series: TrackingBucket[];
+  topProducts: TrackingTopProduct[];
+}
+
+function startOfDay(d: Date): Date {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  return x;
+}
+
+/** Monday-based start of the week. */
+function startOfWeek(d: Date): Date {
+  const x = startOfDay(d);
+  const offset = (x.getDay() + 6) % 7;
+  x.setDate(x.getDate() - offset);
+  return x;
+}
+
+function periodRange(period: TrackingPeriod, ref: Date): { start: Date; end: Date } {
+  if (period === 'day') {
+    const start = startOfDay(ref);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 1);
+    return { start, end };
+  }
+  if (period === 'week') {
+    const start = startOfWeek(ref);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 7);
+    return { start, end };
+  }
+  const start = new Date(startOfDay(ref).setDate(1));
+  const end = new Date(start);
+  end.setMonth(end.getMonth() + 1);
+  return { start, end };
+}
+
+function shiftPeriod(period: TrackingPeriod, start: Date, delta: number): Date {
+  const x = new Date(start);
+  if (period === 'day') x.setDate(x.getDate() + delta);
+  else if (period === 'week') x.setDate(x.getDate() + delta * 7);
+  else x.setMonth(x.getMonth() + delta);
+  return x;
+}
+
+function bucketLabel(period: TrackingPeriod, start: Date): string {
+  if (period === 'month') return format(start, 'MMM yyyy');
+  if (period === 'week') return `Wk ${format(start, 'MMM d')}`;
+  return format(start, 'MMM d');
+}
+
+/** Aggregate gross/net/items/refunds for a half-open [startISO, endISO) range. */
+function rangeTotals(storeId: string, startISO: string, endISO: string): PeriodTotals {
+  const db = getDB();
+  const sales = db
+    .prepare<[string, string, string], Sale>(
+      `SELECT * FROM sales
+       WHERE storeId = ? AND deletedAt IS NULL
+         AND createdAt >= ? AND createdAt < ?
+         AND status IN ('completed','partial_refund')`,
+    )
+    .all(storeId, startISO, endISO);
+  const itemsRow = db
+    .prepare<[string, string, string], { total: number | null }>(
+      `SELECT SUM(si.qty) as total FROM sale_items si
+       JOIN sales s ON s.id = si.saleId
+       WHERE s.storeId = ? AND s.deletedAt IS NULL
+         AND s.createdAt >= ? AND s.createdAt < ?
+         AND s.status IN ('completed','partial_refund')`,
+    )
+    .get(storeId, startISO, endISO);
+  const refunds = db
+    .prepare<[string, string, string], Refund>(
+      `SELECT r.* FROM refunds r
+       JOIN sales s ON s.id = r.saleId
+       WHERE r.storeId = ? AND s.deletedAt IS NULL
+         AND r.createdAt >= ? AND r.createdAt < ?`,
+    )
+    .all(storeId, startISO, endISO);
+  const gross = sales.reduce((a, s) => a + s.totalCents, 0);
+  const refundsCents = refunds.reduce((a, r) => a + r.totalRefundCents, 0);
+  return {
+    count: sales.length,
+    grossCents: gross,
+    netCents: gross - refundsCents,
+    itemsCount: itemsRow?.total ?? 0,
+    refundsCount: refunds.length,
+    refundsCents,
+  };
+}
 
 export interface CartLine {
   productId: string;
@@ -612,6 +740,102 @@ export const salesRepo = {
       });
     }
     return out;
+  },
+
+  /**
+   * Daily / weekly / monthly tracking: current-period totals vs the previous
+   * period, a bucketed trend series, and the best-selling products. Powers the
+   * tracking panel on the sales history page. Refunded sales are excluded from
+   * gross (they show as refundsCents), matching the cash-up report.
+   */
+  tracking(
+    storeId: string,
+    period: TrackingPeriod,
+    ref: Date = new Date(),
+    buckets = 14,
+  ): SalesTracking {
+    const currentRange = periodRange(period, ref);
+    const previousRange = periodRange(period, shiftPeriod(period, currentRange.start, -1));
+
+    // Build the trend buckets up-front so every series point is present even
+    // when a bucket has no sales.
+    const seriesRanges: Array<{ start: Date; end: Date; key: string; label: string }> = [];
+    for (let i = buckets - 1; i >= 0; i--) {
+      const { start, end } = periodRange(period, shiftPeriod(period, ref, -i));
+      seriesRanges.push({
+        start,
+        end,
+        key: start.toISOString().slice(0, 10),
+        label: bucketLabel(period, start),
+      });
+    }
+
+    const windowStart = seriesRanges[0]!.start.toISOString();
+    const windowEnd = currentRange.end.toISOString();
+
+    // Pull the window once and bucket in memory (store-local buckets must match
+    // the panel's timezone, which SQL strftime on a UTC string cannot do).
+    const sales = getDB()
+      .prepare<[string, string, string], Sale>(
+        `SELECT * FROM sales
+         WHERE storeId = ? AND deletedAt IS NULL
+           AND createdAt >= ? AND createdAt < ?
+           AND status IN ('completed','partial_refund')`,
+      )
+      .all(storeId, windowStart, windowEnd)
+      .map((s) => ({ ts: new Date(s.createdAt).getTime(), cents: s.totalCents }));
+
+    const refunds = getDB()
+      .prepare<[string, string, string], Refund>(
+        `SELECT r.* FROM refunds r
+         JOIN sales s ON s.id = r.saleId
+         WHERE r.storeId = ? AND s.deletedAt IS NULL
+           AND r.createdAt >= ? AND r.createdAt < ?`,
+      )
+      .all(storeId, windowStart, windowEnd)
+      .map((r) => ({ ts: new Date(r.createdAt).getTime(), cents: r.totalRefundCents }));
+
+    const series: TrackingBucket[] = seriesRanges.map((r) => {
+      const from = r.start.getTime();
+      const to = r.end.getTime();
+      let gross = 0;
+      let net = 0;
+      let count = 0;
+      for (const s of sales) {
+        if (s.ts >= from && s.ts < to) {
+          gross += s.cents;
+          net += s.cents;
+          count += 1;
+        }
+      }
+      for (const rf of refunds) {
+        if (rf.ts >= from && rf.ts < to) net -= rf.cents;
+      }
+      return { key: r.key, label: r.label, grossCents: gross, netCents: net, count };
+    });
+
+    const topProducts = getDB()
+      .prepare<[string, string, string], TrackingTopProduct>(
+        `SELECT si.productId as productId, si.productName as name, si.productSku as sku,
+                SUM(si.qty) as qty, SUM(si.lineTotalCents) as revenueCents
+         FROM sale_items si
+         JOIN sales s ON s.id = si.saleId
+         WHERE s.storeId = ? AND s.deletedAt IS NULL
+           AND s.createdAt >= ? AND s.createdAt < ?
+           AND s.status IN ('completed','partial_refund')
+         GROUP BY si.productId
+         ORDER BY qty DESC, revenueCents DESC
+         LIMIT 5`,
+      )
+      .all(storeId, currentRange.start.toISOString(), currentRange.end.toISOString());
+
+    return {
+      period,
+      current: rangeTotals(storeId, currentRange.start.toISOString(), currentRange.end.toISOString()),
+      previous: rangeTotals(storeId, previousRange.start.toISOString(), previousRange.end.toISOString()),
+      series,
+      topProducts,
+    };
   },
 
   /** Today's profit (root/manager only). */

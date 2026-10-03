@@ -80,6 +80,9 @@ export const ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     Permission.CustomersRead,
     Permission.CustomersWrite,
     Permission.SalesCreate,
+    // Till staff handle returns at the counter, so they need the refund action
+    // (previously manager-only, which left agents unable to correct a sale).
+    Permission.SalesRefund,
     Permission.SalesRead,
     Permission.MessagingRead,
     Permission.MessagingWrite,
