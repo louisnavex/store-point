@@ -237,14 +237,6 @@ function LogoBlock({
           <div className="truncate text-sm font-semibold">{storeName}</div>
         </div>
       )}
-      {collapsed && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <span tabIndex={-1} className="absolute inset-0" />
-          </TooltipTrigger>
-          <TooltipContent side="right">{storeName}</TooltipContent>
-        </Tooltip>
-      )}
     </div>
   );
 }
