@@ -225,6 +225,85 @@ const InventoryAuditSchema = new Schema(
   { _id: false, versionKey: false, strict: false },
 );
 
+const FinanceAccountSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    name: { type: String, required: true },
+    kind: { type: String, required: true },
+    provider: { type: String, default: '' },
+    accountRef: { type: String, default: '' },
+    note: { type: String, default: '' },
+    status: { type: String, default: 'active' },
+    createdBy: String,
+    createdAt: ts,
+    updatedAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const FinancePaymentAccountSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    method: { type: String, required: true },
+    accountId: { type: String, required: true, index: true },
+    updatedBy: String,
+    updatedAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false, indexes: [{ key: { storeId: 1, method: 1 }, unique: true }] },
+);
+
+const FinanceTransactionSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    type: { type: String, required: true, index: true },
+    category: { type: String, default: 'general' },
+    description: { type: String, default: '' },
+    amountCents: { type: Number, required: true },
+    currency: { type: String, required: true },
+    occurredAt: { type: String, required: true, index: true },
+    createdBy: String,
+    sourceType: String,
+    sourceId: String,
+    reversalOfId: String,
+    metadataJson: { type: String, default: '{}' },
+    createdAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const FinanceEntrySchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    transactionId: { type: String, required: true, index: true },
+    accountId: { type: String, required: true, index: true },
+    amountCents: { type: Number, required: true },
+    memo: { type: String, default: '' },
+    createdAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const FinanceReconciliationSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    accountId: { type: String, required: true, index: true },
+    countedCents: { type: Number, required: true },
+    expectedCents: { type: Number, required: true },
+    varianceCents: { type: Number, required: true },
+    note: { type: String, default: '' },
+    status: { type: String, default: 'matched' },
+    adjustmentTransactionId: String,
+    reconciledBy: { type: String, required: true },
+    createdAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
 const ProductSchema = new Schema(
   {
     _id: { type: String, required: true },
@@ -324,6 +403,95 @@ const RefundItemSchema = new Schema(
   },
   { _id: false, versionKey: false, strict: false },
 );
+
+const SupplierSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    name: { type: String, required: true },
+    contactName: { type: String, default: '' },
+    email: { type: String, default: '' },
+    phone: { type: String, default: '' },
+    address: { type: String, default: '' },
+    notes: { type: String, default: '' },
+    status: { type: String, default: 'active' },
+    createdBy: String,
+    createdAt: ts,
+    updatedAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false, indexes: [{ key: { storeId: 1, name: 1 } }] },
+);
+
+const PurchaseOrderSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    supplierId: { type: String, required: true, index: true },
+    number: { type: String, required: true },
+    status: { type: String, default: 'draft' },
+    currency: { type: String, default: 'USD' },
+    orderedAt: String,
+    expectedAt: String,
+    receivedAt: String,
+    cancelledAt: String,
+    notes: { type: String, default: '' },
+    paymentStatus: { type: String, default: 'unpaid' },
+    paidAt: String,
+    paidFromAccountId: String,
+    paymentTransactionId: String,
+    subtotalCents: { type: Number, default: 0 },
+    totalCents: { type: Number, default: 0 },
+    receivedCents: { type: Number, default: 0 },
+    createdBy: String,
+    createdAt: ts,
+    updatedAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false, indexes: [{ key: { storeId: 1, number: 1 }, unique: true }] },
+);
+
+const PurchaseOrderLineSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    purchaseOrderId: { type: String, required: true, index: true },
+    productId: { type: String, required: true, index: true },
+    productName: { type: String, default: '' },
+    productSku: { type: String, default: '' },
+    qtyOrdered: { type: Number, default: 0 },
+    qtyReceived: { type: Number, default: 0 },
+    unitCostCents: { type: Number, default: 0 },
+    lineTotalCents: { type: Number, default: 0 },
+    createdAt: ts,
+    updatedAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const PurchaseReceiptSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    purchaseOrderId: { type: String, required: true, index: true },
+    receivedBy: { type: String, required: true },
+    note: { type: String, default: '' },
+    createdAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const PurchaseReceiptLineSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    receiptId: { type: String, required: true, index: true },
+    purchaseOrderLineId: { type: String, required: true },
+    productId: { type: String, required: true },
+    qty: { type: Number, default: 0 },
+    unitCostCents: { type: Number, default: 0 },
+    createdAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
 // reuse same collection name so duplicate model registration errors don't fire
 export const M = {
   User: mongoose.models.User || mongoose.model('User', UserSchema),
@@ -341,10 +509,20 @@ export const M = {
   GlobalAnnouncement: mongoose.models.GlobalAnnouncement || mongoose.model('GlobalAnnouncement', GlobalAnnouncementSchema),
   GlobalAnnouncementAcknowledgment: mongoose.models.GlobalAnnouncementAcknowledgment || mongoose.model('GlobalAnnouncementAcknowledgment', GlobalAnnouncementAcknowledgmentSchema),
   GlobalAnnouncementAudit: mongoose.models.GlobalAnnouncementAudit || mongoose.model('GlobalAnnouncementAudit', GlobalAnnouncementAuditSchema),
+  FinanceAccount: mongoose.models.FinanceAccount || mongoose.model('FinanceAccount', FinanceAccountSchema),
+  FinancePaymentAccount: mongoose.models.FinancePaymentAccount || mongoose.model('FinancePaymentAccount', FinancePaymentAccountSchema),
+  FinanceTransaction: mongoose.models.FinanceTransaction || mongoose.model('FinanceTransaction', FinanceTransactionSchema),
+  FinanceEntry: mongoose.models.FinanceEntry || mongoose.model('FinanceEntry', FinanceEntrySchema),
+  FinanceReconciliation: mongoose.models.FinanceReconciliation || mongoose.model('FinanceReconciliation', FinanceReconciliationSchema),
   Product: mongoose.models.Product || mongoose.model('Product', ProductSchema),
   Customer: mongoose.models.Customer || mongoose.model('Customer', CustomerSchema),
   Sale: mongoose.models.Sale || mongoose.model('Sale', SaleSchema),
   SaleItem: mongoose.models.SaleItem || mongoose.model('SaleItem', SaleItemSchema),
   Refund: mongoose.models.Refund || mongoose.model('Refund', RefundSchema),
   RefundItem: mongoose.models.RefundItem || mongoose.model('RefundItem', RefundItemSchema),
+  Supplier: mongoose.models.Supplier || mongoose.model('Supplier', SupplierSchema),
+  PurchaseOrder: mongoose.models.PurchaseOrder || mongoose.model('PurchaseOrder', PurchaseOrderSchema),
+  PurchaseOrderLine: mongoose.models.PurchaseOrderLine || mongoose.model('PurchaseOrderLine', PurchaseOrderLineSchema),
+  PurchaseReceipt: mongoose.models.PurchaseReceipt || mongoose.model('PurchaseReceipt', PurchaseReceiptSchema),
+  PurchaseReceiptLine: mongoose.models.PurchaseReceiptLine || mongoose.model('PurchaseReceiptLine', PurchaseReceiptLineSchema),
 };

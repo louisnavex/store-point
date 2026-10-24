@@ -29,6 +29,7 @@ import { usersRepo } from '../src/lib/db/repositories/users.repo';
 import { storesRepo } from '../src/lib/db/repositories/stores.repo';
 import { membershipsRepo } from '../src/lib/db/repositories/memberships.repo';
 import { productsRepo } from '../src/lib/db/repositories/products.repo';
+import { financeRepo } from '../src/lib/db/repositories/finance.repo';
 import { getDB } from '../src/lib/db/sqlite';
 import { demoProducts } from '../src/lib/demo-data';
 
@@ -100,6 +101,11 @@ async function main() {
   } else {
     console.log(`✓ ${existingProducts.length} products already in store`);
   }
+
+  // Provision the cash/bank/mobile-money accounts and payment routing so the
+  // first sale has somewhere to post. Safe and idempotent.
+  financeRepo.ensureDefaults(store.id);
+  console.log('✓ Finance accounts and payment routing ready');
 
   console.log('\n✅ Seed complete.');
   console.log('   Sign in with:');

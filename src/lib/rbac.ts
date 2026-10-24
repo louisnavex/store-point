@@ -26,6 +26,28 @@ export const Permission = {
   SalesPurgedRead: 'sales:purged-read',
   ReportsCashup: 'reports:cashup',
   ReportsProfit: 'reports:profit',
+  /** View accounts, balances, statements, and finance summaries. */
+  FinanceRead: 'finance:read',
+  /** Create, rename, re-map, or archive money accounts. */
+  FinanceAccountsManage: 'finance:accounts-manage',
+  /** Record money out (expenses/withdrawals), money in, and restock purchases. */
+  FinanceTransactionWrite: 'finance:transaction-write',
+  /** Move money between accounts (both legs are posted atomically). */
+  FinanceTransfer: 'finance:transfer',
+  /** Record a physical cash count and its variance. */
+  FinanceReconcile: 'finance:reconcile',
+  /** Post ledger corrections/reversals, opening balances, and historical backfill. */
+  FinanceAdjust: 'finance:adjust',
+  /** Root-only consolidated view across every store on the platform. */
+  FinancePlatformRead: 'finance:platform-read',
+  /** View suppliers, purchase orders, receiving history, and payables. */
+  ProcurementRead: 'procurement:read',
+  /** Create/edit suppliers and draft/place/cancel purchase orders. */
+  ProcurementManage: 'procurement:manage',
+  /** Receive stock against a purchase order (also needs StockAdjust). */
+  ProcurementReceive: 'procurement:receive',
+  /** Pay a supplier from a finance account (also needs FinanceTransactionWrite). */
+  ProcurementPay: 'procurement:pay',
   SyncStatus: 'sync:status',
   MessagingRead: 'messaging:read',
   MessagingWrite: 'messaging:write',
@@ -58,6 +80,15 @@ export const ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     Permission.SalesPurgedRead,
     Permission.ReportsCashup,
     Permission.ReportsProfit,
+    Permission.FinanceRead,
+    Permission.FinanceAccountsManage,
+    Permission.FinanceTransactionWrite,
+    Permission.FinanceTransfer,
+    Permission.FinanceReconcile,
+    Permission.ProcurementRead,
+    Permission.ProcurementManage,
+    Permission.ProcurementReceive,
+    Permission.ProcurementPay,
     Permission.MessagingRead,
     Permission.MessagingWrite,
     Permission.MessagingDirect,
@@ -71,6 +102,9 @@ export const ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     Permission.ProductsRead,
     Permission.StockAdjust,
     Permission.CustomersRead,
+    Permission.ProcurementRead,
+    Permission.ProcurementManage,
+    Permission.ProcurementReceive,
     Permission.MessagingRead,
     Permission.MessagingWrite,
   ],

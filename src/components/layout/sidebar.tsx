@@ -5,10 +5,12 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Boxes,
+  Building2,
   Calculator,
   ChevronDown,
   ClipboardList,
   Home,
+  Landmark,
   LayoutDashboard,
   Menu,
   Palette,
@@ -18,6 +20,7 @@ import {
   Settings,
   ShieldCheck,
   ShoppingCart,
+  Truck,
   Users,
   Wallet,
   X,
@@ -29,6 +32,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { Role } from '@/lib/types';
+import { can, Permission, type PermissionKey } from '@/lib/rbac';
 
 type NavCategory = 'Overview' | 'Communication' | 'Operations' | 'Reports' | 'Administration' | 'Account';
 
@@ -39,6 +43,8 @@ interface Item {
   roles: Role[];
   category: NavCategory;
   badge?: number;
+  /** Optional capability gate — keeps navigation invisible without the permission. */
+  perm?: PermissionKey;
 }
 
 const CATEGORY_ORDER: NavCategory[] = [
@@ -69,9 +75,12 @@ const NAV: Item[] = [
   { href: '/pos', label: 'Cash Register (POS)', icon: ScanLine, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'SALES_AGENT'] },
   { href: '/products', label: 'Products', icon: Boxes, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
   { href: '/customers', label: 'Customers', icon: Users, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
+  { href: '/purchases', label: 'Purchases', icon: Truck, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.ProcurementRead },
+  { href: '/suppliers', label: 'Suppliers', icon: Building2, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.ProcurementRead },
   { href: '/sales', label: 'Sales history', icon: ClipboardList, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'SALES_AGENT', 'VIEWER'] },
   { href: '/reports/cashup', label: 'Daily cash-up', icon: Calculator, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER'] },
   { href: '/reports/profit', label: 'Profit report', icon: Wallet, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER'] },
+  { href: '/finance', label: 'Finance & accounts', icon: Landmark, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.FinanceRead },
   { href: '/users', label: 'Staff & roles', icon: ShoppingCart, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
   { href: '/settings/brand', label: 'Store branding', icon: Palette, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
   { href: '/settings/audit', label: 'Audit log', icon: ShieldCheck, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
@@ -280,9 +289,12 @@ export function Sidebar({
   const [openGroups, setOpenGroups] = useState<Record<NavCategory, boolean>>(() => loadOpenGroups());
   const [mobileOpen, setMobileOpen] = useState(false);
   const initialPathname = useRef(pathname);
-  const items = NAV.filter((n) =>
-    n.roles.some((r) => roles.includes(r)) && (n.href !== '/stores' || isMultiStore),
-  ).map((item) => item.href === '/messages' ? { ...item, badge: unreadMessages } : item);
+  const items = NAV.filter(
+    (n) =>
+      n.roles.some((r) => roles.includes(r)) &&
+      (n.href !== '/stores' || isMultiStore) &&
+      (!n.perm || can(roles, n.perm)),
+  ).map((item) => (item.href === '/messages' ? { ...item, badge: unreadMessages } : item));
   const activeCategory = items.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.category;
 
   const toggleGroup = useCallback((category: NavCategory) => {

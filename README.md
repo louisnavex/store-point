@@ -14,6 +14,7 @@ A **resilient, multi-tenant store-management web app** for small shops and their
 - **Custom currency per store** — any ISO code plus an optional display symbol (₦, $, KSh, د.ك, …) so the register works anywhere.
 - **Staff management** — invite team, assign roles, suspend/remove.
 - **Full financials** — cost, sell price, profit margin, daily reports.
+- **Consolidated finance** — platform-wide cash, stock-at-cost, supplier payables, and month-expense roll-up across every store.
 - **Stores never lose data** — even if MongoDB is unreachable for days.
 
 ### For Store Managers
@@ -21,6 +22,8 @@ A **resilient, multi-tenant store-management web app** for small shops and their
 - **Refunds** with reason and restock.
 - **Daily cash-up** breakdown by payment method.
 - **Profit report**.
+- **Money accounts & ledger** — cash drawer, bank, mobile/online POS, store expenses, restocking purchases, owner withdrawals, account transfers, physical cash reconciliation, and a running statement for every account.
+- **Procurement** — supplier directory, purchase orders, partial receiving into stock at weighted-average cost, outstanding payables, and supplier payments that post straight to the ledger. See [docs/procurement.md](docs/procurement.md).
 
 ### For Sales Agents (the cashiers)
 - **Simple POS** — search product, build cart, complete sale.
@@ -30,6 +33,7 @@ A **resilient, multi-tenant store-management web app** for small shops and their
 ### For Inventory Staff
 - Restock products.
 - See live low-stock alerts.
+- Receive purchase orders into stock (without supplier-payment access).
 
 ### For Everyone
 - **Roles & permissions** enforced at the data layer — costs and margins are stripped from API responses for sales agents.
@@ -37,6 +41,8 @@ A **resilient, multi-tenant store-management web app** for small shops and their
 - **Rich messages** — WhatsApp-style photos (gallery + lightbox), recorded voice notes with an inline player (seek + playback speed), video, and downloadable documents. Files are validated by type and size, stored on a persistent volume, streamed back through an authorised route, and covered by the same audit trail as text.
 - **Inventory operations** — Inventory staff and managers can record reasoned stock adjustments, receive low-stock/out-of-stock toasts, and review an immutable stock-movement audit trail. Product master-data and pricing changes remain manager-controlled.
 - **RBAC hardening** — The active database membership is authoritative at request time; stale session roles are not trusted for protected layouts, store switching, staff management, branding, or global publication. Membership-targeted mutations are checked against the active store.
+- **Append-only treasury ledger** — every sale credits its payment account, refunds debit it, and purged sales reverse the remaining net cash atomically. Balances are derived from signed journal entries, corrections are reversals, and physical counts record variances without moving money unless a root admin approves the correction. See [docs/finance-accounts.md](docs/finance-accounts.md).
+- **Supplier procurement** — suppliers, purchase orders, partial receipts into inventory, reorder suggestions, payables, and supplier payments. Receiving never edits stock directly: it writes an append-only receipt plus an inventory audit, and payment posts an immutable expense. See [docs/procurement.md](docs/procurement.md).
 - **Cash-up time series chart** — last 14 days of sales.
 
 ### Global announcements
@@ -102,12 +108,13 @@ A **resilient, multi-tenant store-management web app** for small shops and their
 
 Permissions are code-defined in `src/lib/rbac.ts`. Roles map to a fixed set of permissions:
 
-| Role         | POS | Refund | Pricing | Brand | Reports | Profit | Users |
-|--------------|-----|--------|---------|-------|---------|--------|-------|
-| ROOT_ADMIN   | ✓   | ✓      | ✓       | ✓     | ✓       | ✓      | ✓     |
-| MANAGER      | ✓   | ✓      | ✓       | ✓     | ✓       | ✓      | ✓     |
-| INVENTORY    | —   | —      | —       | —     | —       | —      | —     |
-| SALES_AGENT  | ✓   | —      | —       | —     | —       | —      | —     || VIEWER      | —   | —        | —       | —     | —       | —      | Read-only messaging |
+| Role         | POS | Refund | Pricing | Brand | Reports | Profit | Users | Finance | Platform | Purchases | Supplier pay |
+|--------------|-----|--------|---------|-------|---------|--------|-------|---------|----------|-----------|--------------|
+| ROOT_ADMIN   | ✓   | ✓      | ✓       | ✓     | ✓       | ✓      | ✓     | ✓       | ✓        | ✓         | ✓            |
+| MANAGER      | ✓   | ✓      | ✓       | ✓     | ✓       | ✓      | ✓     | ✓       | —        | ✓         | ✓            |
+| INVENTORY    | —   | —      | —       | —     | —       | —      | —     | —       | —        | ✓         | —            |
+| SALES_AGENT  | ✓   | ✓      | —       | —     | —       | —      | —     | —       | —        | —         | —            |
+| VIEWER       | —   | —      | —       | —     | —       | —      | —     | —       | —        | —         | —            |
 
 
 Field-level: **sales agents never see `costCents` or margins** — even in API responses.
@@ -314,7 +321,18 @@ npm run seed
 4. **Products**: edit "Bread" → see margin column update for you (manager+), not for sales agents.
 5. **Staff**: switch role of a new user to `SALES_AGENT`, sign in as them — verify they don't see cost or profit pages.
 6. **Branding**: visit Brand → change accent → see header buttons instantly recolor.
-7. **Offline test**: stop the sync worker or unplug Mongo URI, do another sale. Restart. Run `GET /api/sync-status` — `pending` decreases.
+7. **Finance**: visit Finance → record a rent expense → open the cash account statement → see the debit and running balance. As root, record a physical count with a variance and approve the correction.
+8. **Procurement**: add a supplier → create a purchase order with a low-stock product → receive it → see stock and weighted-average cost update → pay the supplier and see the expense in the finance ledger.
+9. **Offline test**: stop the sync worker or unplug Mongo URI, do another sale. Restart. Run `GET /api/sync-status` — `pending` decreases.
+
+### Automated smoke tests
+
+```bash
+npm run test:finance      # treasury ledger + RBAC + reconciliation + backfill
+npm run test:procurement  # suppliers + receiving + payables + supplier payments
+npm run test:inventory    # audited stock movements
+npm run test:purge        # sale purge / void trail
+```
 
 ---
 
@@ -330,6 +348,9 @@ src/
 │   │   ├── customers/        # list + create
 │   │   ├── sales/            # history + [id] + receipt
 │   │   ├── reports/          # cashup + profit
+│   │   ├── finance/          # accounts, ledger, expenses, transfers
+│   │   ├── purchases/        # purchase orders + receiving + payables
+│   │   ├── suppliers/        # supplier directory
 │   │   ├── users/            # staff & roles
 │   │   ├── settings/         # brand / profile
 │   │   └── stores/           # switcher + new store
@@ -354,7 +375,6 @@ scripts/
 ├── seed.ts                   # root admin + sample store via env
 ├── sync-worker.ts            # outbox → MongoDB
 └── migrate.ts                # apply sqlite migrations
-data/                         # SQLite files (gitignored)
 ```
 
 ---

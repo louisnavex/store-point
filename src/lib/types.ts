@@ -61,7 +61,27 @@ export type AuditAction =
   | 'product.delete'
   | 'store.switch'
   | 'announcement.create'
-  | 'sale.purged';
+  | 'sale.purged'
+  | 'finance.account_create'
+  | 'finance.account_update'
+  | 'finance.account_archive'
+  | 'finance.payment_map'
+  | 'finance.expense'
+  | 'finance.stock_purchase'
+  | 'finance.money_in'
+  | 'finance.transfer'
+  | 'finance.adjustment'
+  | 'finance.reconcile'
+  | 'finance.reversal'
+  | 'finance.backfill'
+  | 'supplier.create'
+  | 'supplier.update'
+  | 'supplier.archive'
+  | 'procurement.order_create'
+  | 'procurement.order_place'
+  | 'procurement.order_cancel'
+  | 'procurement.receive'
+  | 'procurement.payment';
 
 export interface AuditEvent {
   id: string;
@@ -269,6 +289,188 @@ export interface InventoryAudit {
   beforeQty: number;
   afterQty: number;
   reason: string;
+  createdAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Finance / treasury ledger
+// ---------------------------------------------------------------------------
+
+export type FinanceAccountKind = 'cash' | 'bank' | 'mobile' | 'card' | 'savings' | 'other';
+export type FinanceAccountStatus = 'active' | 'archived';
+
+export type FinanceTransactionType =
+  | 'sale'
+  | 'refund'
+  | 'sale_purge'
+  | 'expense'
+  | 'owner_draw'
+  | 'transfer'
+  | 'capital'
+  | 'adjustment'
+  | 'opening'
+  | 'reconciliation'
+  | 'reversal';
+
+export type FinanceReconciliationStatus = 'matched' | 'discrepancy' | 'adjusted';
+
+/**
+ * A place money actually sits (till, bank, mobile-money/online POS wallet).
+ * The balance is derived from `FinanceEntry` rows, never stored here.
+ */
+export interface FinanceAccount {
+  id: string;
+  storeId: string;
+  name: string;
+  kind: FinanceAccountKind;
+  provider: string;
+  /** Free-form masked reference only — never store full card/account numbers. */
+  accountRef: string;
+  note: string;
+  status: FinanceAccountStatus;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Routes a checkout payment method to the account that receives the money. */
+export interface FinancePaymentAccount {
+  id: string;
+  storeId: string;
+  method: PaymentMethod;
+  accountId: string;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+/** Immutable journal header. Corrections are new reversal transactions. */
+export interface FinanceTransaction {
+  id: string;
+  storeId: string;
+  type: FinanceTransactionType;
+  category: string;
+  description: string;
+  amountCents: number;
+  currency: string;
+  occurredAt: string;
+  createdBy: string | null;
+  sourceType: string | null;
+  sourceId: string | null;
+  reversalOfId: string | null;
+  metadataJson: string;
+  createdAt: string;
+}
+
+/** Immutable signed line: positive = money into the account, negative = out. */
+export interface FinanceEntry {
+  id: string;
+  storeId: string;
+  transactionId: string;
+  accountId: string;
+  amountCents: number;
+  memo: string;
+  createdAt: string;
+}
+
+export interface FinanceReconciliation {
+  id: string;
+  storeId: string;
+  accountId: string;
+  countedCents: number;
+  expectedCents: number;
+  varianceCents: number;
+  note: string;
+  status: FinanceReconciliationStatus;
+  adjustmentTransactionId: string | null;
+  reconciledBy: string;
+  createdAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Procurement: suppliers, purchase orders, receiving, and payables
+// ---------------------------------------------------------------------------
+
+export type SupplierStatus = 'active' | 'archived';
+export type PurchaseOrderStatus = 'draft' | 'ordered' | 'partial' | 'received' | 'cancelled';
+export type PurchaseOrderPaymentStatus = 'unpaid' | 'paid';
+
+/** A vendor the store buys stock from. Archived suppliers stay on old orders. */
+export interface Supplier {
+  id: string;
+  storeId: string;
+  name: string;
+  contactName: string;
+  email: string;
+  phone: string;
+  address: string;
+  notes: string;
+  status: SupplierStatus;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * A purchase order header. Receiving updates status/receivedCents; payment is
+ * tracked separately so goods can be received on credit and paid later.
+ */
+export interface PurchaseOrder {
+  id: string;
+  storeId: string;
+  supplierId: string;
+  number: string;
+  status: PurchaseOrderStatus;
+  currency: string;
+  orderedAt: string | null;
+  expectedAt: string | null;
+  receivedAt: string | null;
+  cancelledAt: string | null;
+  notes: string;
+  paymentStatus: PurchaseOrderPaymentStatus;
+  paidAt: string | null;
+  paidFromAccountId: string | null;
+  paymentTransactionId: string | null;
+  subtotalCents: number;
+  totalCents: number;
+  receivedCents: number;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PurchaseOrderLine {
+  id: string;
+  storeId: string;
+  purchaseOrderId: string;
+  productId: string;
+  productName: string;
+  productSku: string;
+  qtyOrdered: number;
+  qtyReceived: number;
+  unitCostCents: number;
+  lineTotalCents: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Immutable receiving event; receipt lines snapshot quantities and costs. */
+export interface PurchaseReceipt {
+  id: string;
+  storeId: string;
+  purchaseOrderId: string;
+  receivedBy: string;
+  note: string;
+  createdAt: string;
+}
+
+export interface PurchaseReceiptLine {
+  id: string;
+  storeId: string;
+  receiptId: string;
+  purchaseOrderLineId: string;
+  productId: string;
+  qty: number;
+  unitCostCents: number;
   createdAt: string;
 }
 

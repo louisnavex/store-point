@@ -27,6 +27,8 @@
     "test:attachments": "tsx scripts/attachments-test.ts",
     "test:inventory": "tsx scripts/inventory-test.ts",
     "test:purge": "tsx scripts/purge-test.ts",
+    "test:finance": "tsx scripts/finance-test.ts",
+    "test:procurement": "tsx scripts/procurement-test.ts",
     "attachments:gc": "tsx scripts/attachments-gc.ts",
     "docker:backup": "bash scripts/docker-backup.sh",
     "docker:restore": "bash scripts/docker-restore.sh"

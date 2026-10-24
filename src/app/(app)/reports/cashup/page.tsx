@@ -1,5 +1,7 @@
+import Link from 'next/link';
 import { requireActiveStore, can } from '@/lib/auth/guards';
 import { Permission } from '@/lib/rbac';
+import { Button } from '@/components/ui/button';
 import { salesRepo } from '@/lib/db/repositories/sales.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
@@ -9,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Badge } from '@/components/ui/badge';
 import { SalesChart } from './sales-chart';
 import { formatMoney, getCurrencySymbol } from '@/lib/utils';
-import { Calculator, Receipt, ShoppingCart, Wallet, TrendingDown } from 'lucide-react';
+import { Calculator, Landmark, Receipt, ShoppingCart, Wallet, TrendingDown } from 'lucide-react';
 
 export default async function CashUpPage() {
   const { storeId, roles } = await requireActiveStore();
@@ -34,6 +36,15 @@ export default async function CashUpPage() {
       <PageHeader
         title="Daily cash-up"
         description={`Summary for ${new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}`}
+        actions={
+          can(roles, Permission.FinanceRead) ? (
+            <Button asChild variant="outline" size="sm">
+              <Link href="/finance">
+                <Landmark className="h-4 w-4" /> Account balances
+              </Link>
+            </Button>
+          ) : undefined
+        }
       />
 
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">

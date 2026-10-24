@@ -634,6 +634,308 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE sales ADD COLUMN purgeReason TEXT;
     `,
   },
+  {
+    id: '0014_finance_ledger',
+    // Treasury / account-management ledger.
+    //
+    // Balances are NEVER stored as mutable columns: they are derived from
+    // `finance_entries`, an append-only journal. Corrections are reversing
+    // entries, never edits. `finance_transactions` groups balanced entries
+    // (a transfer has two lines; expenses/sales have one account line).
+    //
+    // Automatic posts from checkout/refund/purge live in the same SQLite
+    // transaction as the sale itself, so money can never move without a sale
+    // or a sale exist without its cash movement.
+    check: (d) => hasTable(d, 'finance_accounts')
+      && hasTable(d, 'finance_payment_accounts')
+      && hasTable(d, 'finance_transactions')
+      && hasTable(d, 'finance_entries')
+      && hasTable(d, 'finance_reconciliations')
+      && hasIndex(d, 'idx_finance_entries_account_created')
+      && hasTrigger(d, 'prevent_finance_tx_update')
+      && hasTrigger(d, 'prevent_finance_tx_delete')
+      && hasTrigger(d, 'prevent_finance_entry_update')
+      && hasTrigger(d, 'prevent_finance_entry_delete')
+      && hasTrigger(d, 'prevent_finance_reconciliation_update')
+      && hasTrigger(d, 'prevent_finance_reconciliation_delete'),
+    sql: `
+      CREATE TABLE IF NOT EXISTS finance_accounts (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        name TEXT NOT NULL,
+        kind TEXT NOT NULL DEFAULT 'cash',
+        provider TEXT NOT NULL DEFAULT '',
+        accountRef TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        createdBy TEXT,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(createdBy) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_finance_accounts_store ON finance_accounts(storeId, status);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_finance_accounts_active_name
+        ON finance_accounts(storeId, name COLLATE NOCASE)
+        WHERE status != 'archived';
+
+      CREATE TABLE IF NOT EXISTS finance_payment_accounts (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        method TEXT NOT NULL,
+        accountId TEXT NOT NULL,
+        updatedBy TEXT,
+        updatedAt TEXT NOT NULL,
+        UNIQUE(storeId, method),
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(accountId) REFERENCES finance_accounts(id),
+        FOREIGN KEY(updatedBy) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_finance_payments_store ON finance_payment_accounts(storeId);
+
+      CREATE TABLE IF NOT EXISTS finance_transactions (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        type TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'general',
+        description TEXT NOT NULL DEFAULT '',
+        amountCents INTEGER NOT NULL,
+        currency TEXT NOT NULL,
+        occurredAt TEXT NOT NULL,
+        createdBy TEXT,
+        sourceType TEXT,
+        sourceId TEXT,
+        reversalOfId TEXT,
+        metadataJson TEXT NOT NULL DEFAULT '{}',
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(createdBy) REFERENCES users(id),
+        FOREIGN KEY(reversalOfId) REFERENCES finance_transactions(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_finance_tx_store_occurred ON finance_transactions(storeId, occurredAt);
+      CREATE INDEX IF NOT EXISTS idx_finance_tx_type_occurred ON finance_transactions(storeId, type, occurredAt);
+      CREATE INDEX IF NOT EXISTS idx_finance_tx_source ON finance_transactions(storeId, sourceType, sourceId);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_finance_tx_source_unique
+        ON finance_transactions(storeId, sourceType, sourceId, type)
+        WHERE sourceType IS NOT NULL AND sourceId IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS finance_entries (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        transactionId TEXT NOT NULL,
+        accountId TEXT NOT NULL,
+        amountCents INTEGER NOT NULL,
+        memo TEXT NOT NULL DEFAULT '',
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(transactionId) REFERENCES finance_transactions(id) ON DELETE CASCADE,
+        FOREIGN KEY(accountId) REFERENCES finance_accounts(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_finance_entries_account_created ON finance_entries(storeId, accountId, createdAt);
+      CREATE INDEX IF NOT EXISTS idx_finance_entries_tx ON finance_entries(transactionId);
+
+      CREATE TABLE IF NOT EXISTS finance_reconciliations (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        accountId TEXT NOT NULL,
+        countedCents INTEGER NOT NULL,
+        expectedCents INTEGER NOT NULL,
+        varianceCents INTEGER NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'matched',
+        adjustmentTransactionId TEXT,
+        reconciledBy TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(accountId) REFERENCES finance_accounts(id),
+        FOREIGN KEY(adjustmentTransactionId) REFERENCES finance_transactions(id),
+        FOREIGN KEY(reconciledBy) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_finance_reconciliations_account
+        ON finance_reconciliations(storeId, accountId, createdAt);
+
+      CREATE TRIGGER IF NOT EXISTS prevent_finance_tx_update
+      BEFORE UPDATE ON finance_transactions
+      BEGIN
+        SELECT RAISE(ABORT, 'finance transactions are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_finance_tx_delete
+      BEFORE DELETE ON finance_transactions
+      BEGIN
+        SELECT RAISE(ABORT, 'finance transactions are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_finance_entry_update
+      BEFORE UPDATE ON finance_entries
+      BEGIN
+        SELECT RAISE(ABORT, 'finance entries are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_finance_entry_delete
+      BEFORE DELETE ON finance_entries
+      BEGIN
+        SELECT RAISE(ABORT, 'finance entries are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_finance_reconciliation_update
+      BEFORE UPDATE ON finance_reconciliations
+      BEGIN
+        SELECT RAISE(ABORT, 'finance reconciliations are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_finance_reconciliation_delete
+      BEFORE DELETE ON finance_reconciliations
+      BEGIN
+        SELECT RAISE(ABORT, 'finance reconciliations are append-only');
+      END;
+    `,
+  },
+  {
+    // Procurement closes the loop between inventory and the treasury ledger:
+    // suppliers -> purchase orders -> receipts (stock in) -> payable -> payment.
+    //
+    // Receiving is append-only (receipts + receipt lines cannot be edited) and
+    // updates stock at weighted-average cost in the same transaction. Goods can
+    // be received on credit: the payable is derived from receivedCents until a
+    // supplier payment posts an `expense` to the chosen finance account.
+    id: '0015_procurement',
+    check: (d) => hasTable(d, 'suppliers')
+      && hasTable(d, 'purchase_orders')
+      && hasTable(d, 'purchase_order_lines')
+      && hasTable(d, 'purchase_receipts')
+      && hasTable(d, 'purchase_receipt_lines')
+      && hasIndex(d, 'idx_purchase_orders_store_status')
+      && hasTrigger(d, 'prevent_purchase_receipt_update')
+      && hasTrigger(d, 'prevent_purchase_receipt_delete')
+      && hasTrigger(d, 'prevent_purchase_receipt_line_update')
+      && hasTrigger(d, 'prevent_purchase_receipt_line_delete'),
+    sql: `
+      CREATE TABLE IF NOT EXISTS suppliers (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        name TEXT NOT NULL,
+        contactName TEXT NOT NULL DEFAULT '',
+        email TEXT NOT NULL DEFAULT '',
+        phone TEXT NOT NULL DEFAULT '',
+        address TEXT NOT NULL DEFAULT '',
+        notes TEXT NOT NULL DEFAULT '',
+        status TEXT NOT NULL DEFAULT 'active',
+        createdBy TEXT,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(createdBy) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_suppliers_store ON suppliers(storeId, status);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_suppliers_active_name
+        ON suppliers(storeId, name COLLATE NOCASE)
+        WHERE status != 'archived';
+
+      CREATE TABLE IF NOT EXISTS purchase_orders (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        supplierId TEXT NOT NULL,
+        number TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        currency TEXT NOT NULL,
+        orderedAt TEXT,
+        expectedAt TEXT,
+        receivedAt TEXT,
+        cancelledAt TEXT,
+        notes TEXT NOT NULL DEFAULT '',
+        paymentStatus TEXT NOT NULL DEFAULT 'unpaid',
+        paidAt TEXT,
+        paidFromAccountId TEXT,
+        paymentTransactionId TEXT,
+        subtotalCents INTEGER NOT NULL DEFAULT 0,
+        totalCents INTEGER NOT NULL DEFAULT 0,
+        receivedCents INTEGER NOT NULL DEFAULT 0,
+        createdBy TEXT,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        UNIQUE(storeId, number),
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(supplierId) REFERENCES suppliers(id),
+        FOREIGN KEY(paidFromAccountId) REFERENCES finance_accounts(id),
+        FOREIGN KEY(paymentTransactionId) REFERENCES finance_transactions(id),
+        FOREIGN KEY(createdBy) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_purchase_orders_store_created
+        ON purchase_orders(storeId, createdAt);
+      CREATE INDEX IF NOT EXISTS idx_purchase_orders_store_status
+        ON purchase_orders(storeId, status, createdAt);
+      CREATE INDEX IF NOT EXISTS idx_purchase_orders_supplier
+        ON purchase_orders(storeId, supplierId, status);
+
+      CREATE TABLE IF NOT EXISTS purchase_order_lines (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        purchaseOrderId TEXT NOT NULL,
+        productId TEXT NOT NULL,
+        productName TEXT NOT NULL,
+        productSku TEXT NOT NULL,
+        qtyOrdered INTEGER NOT NULL,
+        qtyReceived INTEGER NOT NULL DEFAULT 0,
+        unitCostCents INTEGER NOT NULL,
+        lineTotalCents INTEGER NOT NULL,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(purchaseOrderId) REFERENCES purchase_orders(id) ON DELETE CASCADE,
+        FOREIGN KEY(productId) REFERENCES products(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_po_lines_order ON purchase_order_lines(purchaseOrderId);
+      CREATE INDEX IF NOT EXISTS idx_po_lines_store_product ON purchase_order_lines(storeId, productId);
+
+      CREATE TABLE IF NOT EXISTS purchase_receipts (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        purchaseOrderId TEXT NOT NULL,
+        receivedBy TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(purchaseOrderId) REFERENCES purchase_orders(id) ON DELETE CASCADE,
+        FOREIGN KEY(receivedBy) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_purchase_receipts_order
+        ON purchase_receipts(storeId, purchaseOrderId, createdAt);
+
+      CREATE TABLE IF NOT EXISTS purchase_receipt_lines (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        receiptId TEXT NOT NULL,
+        purchaseOrderLineId TEXT NOT NULL,
+        productId TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        unitCostCents INTEGER NOT NULL,
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(receiptId) REFERENCES purchase_receipts(id) ON DELETE CASCADE,
+        FOREIGN KEY(purchaseOrderLineId) REFERENCES purchase_order_lines(id),
+        FOREIGN KEY(productId) REFERENCES products(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_purchase_receipt_lines_receipt
+        ON purchase_receipt_lines(receiptId);
+
+      CREATE TRIGGER IF NOT EXISTS prevent_purchase_receipt_update
+      BEFORE UPDATE ON purchase_receipts
+      BEGIN
+        SELECT RAISE(ABORT, 'purchase receipts are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_purchase_receipt_delete
+      BEFORE DELETE ON purchase_receipts
+      BEGIN
+        SELECT RAISE(ABORT, 'purchase receipts are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_purchase_receipt_line_update
+      BEFORE UPDATE ON purchase_receipt_lines
+      BEGIN
+        SELECT RAISE(ABORT, 'purchase receipt lines are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_purchase_receipt_line_delete
+      BEFORE DELETE ON purchase_receipt_lines
+      BEGIN
+        SELECT RAISE(ABORT, 'purchase receipt lines are append-only');
+      END;
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

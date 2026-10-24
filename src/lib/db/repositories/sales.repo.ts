@@ -5,6 +5,7 @@ import { nowISO, type Sale, type SaleItem, type PaymentMethod, type Refund, type
 import { newId } from '../../ids';
 import { writeTx } from './_tx';
 import { recordInTx } from './audit.repo';
+import { postSaleInTx, postRefundInTx, postSalePurgeInTx } from './finance.repo';
 
 /** Bucket granularity for the sales tracking panel. */
 export type TrackingPeriod = 'day' | 'week' | 'month';
@@ -433,6 +434,11 @@ export const salesRepo = {
         outbox.push({ op: 'upsert', collection: 'SaleItem', docId: it.id, payload: it });
       }
 
+      // Move the money into the account mapped to the payment method. This is
+      // part of the same transaction, so a sale can never exist without its
+      // cash movement (or vice versa).
+      outbox.push(...postSaleInTx(d, sale));
+
       return { result: { sale, items, receiptNumber }, outbox };
     });
   },
@@ -592,6 +598,9 @@ export const salesRepo = {
         payload: { ...sale, status: nextStatus, updatedAt: now },
       });
 
+      // Refund debits the same account that received the original sale.
+      outbox.push(...postRefundInTx(d, refund, sale));
+
       return { result: refund, outbox };
     });
   },
@@ -694,6 +703,10 @@ export const salesRepo = {
         },
       });
       outbox.push(audit.outbox);
+
+      // A purge means the transaction never happened: take the remaining net
+      // cash back out of the account that received it (refunds already net out).
+      outbox.push(...postSalePurgeInTx(d, purged, input.actorId, input.reason));
 
       return { result: purged, outbox };
     });

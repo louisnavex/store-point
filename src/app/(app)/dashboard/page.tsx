@@ -9,6 +9,7 @@ import { can, Permission, canSeeProfit, rolesLabel } from '@/lib/rbac';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
 import { salesRepo } from '@/lib/db/repositories/sales.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
+import { financeRepo } from '@/lib/db/repositories/finance.repo';
 import { formatMoney, getCurrencySymbol } from '@/lib/utils';
 import { RoleAnnouncementBanner } from '@/components/RoleAnnouncementBanner';
 import {
@@ -19,6 +20,8 @@ import {
   Wallet,
   AlertTriangle,
   Calculator,
+  Landmark,
+  Truck,
 } from 'lucide-react';
 
 export default async function DashboardPage() {
@@ -30,6 +33,7 @@ export default async function DashboardPage() {
   const recentSales = salesRepo.list(storeId, 5);
   const summary = salesRepo.dailySummary(storeId, new Date());
   const profit = salesRepo.todaysProfit(storeId);
+  const finance = can(roles, Permission.FinanceRead) ? financeRepo.summary(storeId) : null;
 
   const fullName = session.name ?? 'there';
   const storeObj = storesRepo.byId(storeId);
@@ -116,6 +120,19 @@ export default async function DashboardPage() {
             icon={<AlertTriangle className="h-5 w-5" />}
           />
         )}
+        {finance && (
+          <Metric
+            title="Net finance"
+            value={formatMoney(finance.netFinanceCents, storeObj?.currency, sym)}
+            subtitle={
+              finance.payablesCents > 0
+                ? `${formatMoney(finance.cashCents, storeObj?.currency, sym)} cash + stock − ${formatMoney(finance.payablesCents, storeObj?.currency, sym)} payables`
+                : `${formatMoney(finance.cashCents, storeObj?.currency, sym)} cash + stock at cost`
+            }
+            tone="success"
+            icon={<Landmark className="h-5 w-5" />}
+          />
+        )}
       </div>
 
       {/* Shortcuts */}
@@ -176,6 +193,12 @@ export default async function DashboardPage() {
             <Shortcut href="/sales" icon={<ShoppingCart className="h-4 w-4" />} label="Sales history" allowed={can(roles, Permission.SalesRead)} />
             {can(roles, Permission.ReportsCashup) && (
               <Shortcut href="/reports/cashup" icon={<Calculator className="h-4 w-4" />} label="Daily cash-up" allowed />
+            )}
+            {can(roles, Permission.FinanceRead) && (
+              <Shortcut href="/finance" icon={<Landmark className="h-4 w-4" />} label="Finance & accounts" allowed />
+            )}
+            {can(roles, Permission.ProcurementRead) && (
+              <Shortcut href="/purchases" icon={<Truck className="h-4 w-4" />} label="Purchases & suppliers" allowed />
             )}
             {can(roles, Permission.UsersManage) && (
               <Shortcut href="/users" icon={<ShoppingCart className="h-4 w-4" />} label="Staff & roles" allowed />
