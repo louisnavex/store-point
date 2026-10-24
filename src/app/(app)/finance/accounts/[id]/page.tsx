@@ -23,6 +23,7 @@ import type { FinanceTransactionType, PaymentMethod } from '@/lib/types';
 import { ReconcileDialog } from '../../reconcile-dialog';
 import { AccountSettingsDialog } from '../../account-settings-dialog';
 import { ReverseTransactionDialog } from '../../reverse-transaction-dialog';
+import { ExportLedgerButton } from '../../export-ledger-button';
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -91,6 +92,7 @@ export default async function FinanceAccountPage({ params }: PageProps) {
         }
         actions={
           <>
+            <ExportLedgerButton accountId={account.id} accountName={account.name} />
             {canReconcile && (
               <ReconcileDialog
                 storeId={storeId}
@@ -112,31 +114,31 @@ export default async function FinanceAccountPage({ params }: PageProps) {
         }
       />
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <Card>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+        <Card className="overflow-hidden border-primary/20 bg-gradient-to-br from-primary/[0.08] via-card to-card shadow-sm">
           <CardContent className="p-4 sm:p-5">
             <div className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Current balance</div>
-            <div className={`mt-1 text-2xl font-semibold tracking-tight ${account.balanceCents < 0 ? 'text-destructive' : ''}`}>
+            <div className={`mt-2 text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl ${account.balanceCents < 0 ? 'text-destructive' : ''}`}>
               {formatMoney(account.balanceCents, store.currency, sym)}
             </div>
             <div className="mt-1 text-xs text-muted-foreground">derived from {totals.entriesCount} ledger lines</div>
           </CardContent>
         </Card>
-        <Card>
+        <Card className="shadow-sm">
           <CardContent className="p-4 sm:p-5">
             <div className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Total in</div>
             <div className="mt-1 text-2xl font-semibold tracking-tight text-success">{formatMoney(totals.inCents, store.currency, sym)}</div>
             <div className="mt-1 text-xs text-muted-foreground">lifetime</div>
           </CardContent>
         </Card>
-        <Card>
+        <Card className="shadow-sm">
           <CardContent className="p-4 sm:p-5">
             <div className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Total out</div>
             <div className="mt-1 text-2xl font-semibold tracking-tight text-destructive">{formatMoney(totals.outCents, store.currency, sym)}</div>
             <div className="mt-1 text-xs text-muted-foreground">lifetime</div>
           </CardContent>
         </Card>
-        <Card>
+        <Card className="shadow-sm">
           <CardContent className="p-4 sm:p-5">
             <div className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Payment routing</div>
             <div className="mt-2 flex flex-wrap gap-1">
@@ -156,7 +158,7 @@ export default async function FinanceAccountPage({ params }: PageProps) {
       </div>
 
       {account.note && (
-        <Card className="mt-6">
+        <Card className="overflow-hidden border-border/70 shadow-sm">
           <CardContent className="p-4 text-sm text-muted-foreground">{account.note}</CardContent>
         </Card>
       )}
@@ -167,7 +169,7 @@ export default async function FinanceAccountPage({ params }: PageProps) {
             <ShieldCheck className="h-4 w-4" /> Account statement
           </CardTitle>
           <CardDescription>
-            Append-only ledger with running balance. Corrections appear as reversals, never edits.
+            Most recent 300 entries with a running balance. Export CSV for the full statement; corrections appear as reversals, never edits.
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">

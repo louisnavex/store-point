@@ -112,6 +112,9 @@ currency; aggregate totals assume a common currency and are **not** converted, s
 when stores use more than one currency.
 
 The Finance page also shows an expense breakdown by category for the current month.
+The Finance page and each account statement can export ledger entries to CSV for a selected
+date range. The export is permission-gated, scoped to the active store (and account when
+requested), includes both sides of transfers, and escapes spreadsheet-formula input.
 
 ---
 

@@ -402,6 +402,18 @@ async function main() {
         expenseBuckets[0]?.count === 1,
       'expense breakdown should net out reversed rent and keep the restock',
     );
+    const exportRows = financeRepo.exportEntries(store.id, fromISO, toISO);
+    assert(exportRows.length > 0, 'ledger export should return posted entries in the selected period');
+    assert(
+      exportRows.every((row) => row.occurredAt >= fromISO && row.occurredAt < toISO),
+      'ledger export should enforce its date range',
+    );
+    const accountExportRows = financeRepo.exportEntries(store.id, fromISO, toISO, bank!.id);
+    assert(accountExportRows.length > 0, 'account export should include entries for that account');
+    assert(
+      accountExportRows.every((row) => row.accountId === bank!.id),
+      'account export must be scoped to the selected account',
+    );
 
     const platform = financeRepo.platformSummary();
     assert(platform.rows.length === 2, 'platform summary should include both stores');

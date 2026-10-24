@@ -40,6 +40,7 @@ import { RecordMoneyInDialog } from './record-money-in-dialog';
 import { TransferDialog } from './transfer-dialog';
 import { PaymentRouting } from './payment-routing';
 import { BackfillButton } from './backfill-button';
+import { ExportLedgerButton } from './export-ledger-button';
 
 function typeVariant(type: FinanceTransactionType) {
   if (type === 'sale' || type === 'capital' || type === 'opening') return 'success' as const;
@@ -75,6 +76,9 @@ export default async function FinancePage() {
   const canTransfer = can(roles, Permission.FinanceTransfer);
   const canAdjust = can(roles, Permission.FinanceAdjust);
   const canRestock = can(roles, Permission.StockAdjust);
+  const archivedAccounts = canManageAccounts
+    ? financeRepo.listAccounts(storeId, true).filter((account) => account.status === 'archived')
+    : [];
   const canPlatform = can(roles, Permission.FinancePlatformRead);
   const platform = canPlatform ? financeRepo.platformSummary() : null;
   const hasUnposted = financeRepo.hasUnpostedSales(storeId);
@@ -94,42 +98,46 @@ export default async function FinancePage() {
   const monthNet = summary.monthInflowCents - summary.monthOutflowCents;
 
   return (
-    <div>
-      <PageHeader
-        title="Finance & accounts"
-        description="See where every unit of money sits, log what leaves the till or bank, and track the store's financial growth against its stock."
-        actions={
-          <>
-            {canManageAccounts && <AddAccountDialog storeId={storeId} canSetOpening={canAdjust} />}
-            {canWrite && (
-              <>
-                <RecordMoneyInDialog
+    <div className="space-y-6">
+      <div className="rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/[0.09] via-card to-emerald-500/[0.05] p-5 shadow-sm sm:p-7">
+        <PageHeader
+          title="Finance & accounts"
+          description="See where every unit of money sits, log what leaves the till or bank, and track the store's financial growth against its stock."
+          className="mb-0 sm:mb-0 md:mb-0"
+          actions={
+            <>
+              <ExportLedgerButton />
+              {canManageAccounts && <AddAccountDialog storeId={storeId} canSetOpening={canAdjust} />}
+              {canWrite && (
+                <>
+                  <RecordMoneyInDialog
+                    storeId={storeId}
+                    accounts={summary.accounts}
+                    currency={store.currency}
+                    currencySymbol={sym}
+                  />
+                  <RecordExpenseDialog
+                    storeId={storeId}
+                    accounts={summary.accounts}
+                    products={products}
+                    currency={store.currency}
+                    currencySymbol={sym}
+                    canRestock={canRestock}
+                  />
+                </>
+              )}
+              {canTransfer && summary.accounts.length > 1 && (
+                <TransferDialog
                   storeId={storeId}
                   accounts={summary.accounts}
                   currency={store.currency}
                   currencySymbol={sym}
                 />
-                <RecordExpenseDialog
-                  storeId={storeId}
-                  accounts={summary.accounts}
-                  products={products}
-                  currency={store.currency}
-                  currencySymbol={sym}
-                  canRestock={canRestock}
-                />
-              </>
-            )}
-            {canTransfer && summary.accounts.length > 1 && (
-              <TransferDialog
-                storeId={storeId}
-                accounts={summary.accounts}
-                currency={store.currency}
-                currencySymbol={sym}
-              />
-            )}
-          </>
-        }
-      />
+              )}
+            </>
+          }
+        />
+      </div>
 
       {hasUnposted && canAdjust && (
         <Card className="mb-6 border-sky-300/60 bg-sky-50/70 dark:bg-sky-950/20">
@@ -150,7 +158,7 @@ export default async function FinancePage() {
         </Card>
       )}
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
         <Stat
           title="Cash across accounts"
           value={formatMoney(summary.cashCents, store.currency, sym)}
@@ -185,7 +193,7 @@ export default async function FinancePage() {
       </div>
 
       {platform && (
-        <Card className="mt-6 border-primary/30">
+        <Card className="overflow-hidden border-primary/25 bg-gradient-to-br from-primary/[0.06] via-card to-card shadow-sm">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <Landmark className="h-4 w-4" /> Platform consolidated finance
@@ -238,8 +246,8 @@ export default async function FinancePage() {
         </Card>
       )}
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <Card className="lg:col-span-2">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card className="overflow-hidden border-primary/10 shadow-sm lg:col-span-2">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <TrendingUp className="h-4 w-4" /> Financial growth · last 30 days
@@ -265,7 +273,7 @@ export default async function FinancePage() {
         </Card>
       </div>
 
-      <div className="mt-6 grid gap-6 lg:grid-cols-3">
+      <div className="grid gap-6 lg:grid-cols-3">
         <div className="space-y-3 lg:col-span-2">
           <div className="flex items-end justify-between gap-2">
             <div>
@@ -290,8 +298,8 @@ export default async function FinancePage() {
                   .filter((mapping) => mapping.accountId === account.id)
                   .map((mapping) => PAYMENT_METHOD_LABEL[mapping.method as PaymentMethod] ?? mapping.method);
                 return (
-                  <Card key={account.id}>
-                    <CardContent className="p-4">
+                  <Card key={account.id} className="group overflow-hidden border-border/70 shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-md">
+                    <CardContent className="bg-gradient-to-br from-card via-card to-primary/[0.035] p-4 sm:p-5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="truncate font-semibold">{account.name}</div>
@@ -304,7 +312,7 @@ export default async function FinancePage() {
                           {account.balanceCents < 0 ? 'negative' : 'active'}
                         </Badge>
                       </div>
-                      <div className={`mt-3 text-2xl font-semibold tracking-tight ${account.balanceCents < 0 ? 'text-destructive' : ''}`}>
+                      <div className={`mt-4 text-2xl font-semibold tabular-nums tracking-tight sm:text-3xl ${account.balanceCents < 0 ? 'text-destructive' : ''}`}>
                         {formatMoney(account.balanceCents, store.currency, sym)}
                       </div>
                       <div className="mt-2 flex flex-wrap gap-1">
@@ -325,6 +333,39 @@ export default async function FinancePage() {
                 );
               })}
             </div>
+          )}
+          {archivedAccounts.length > 0 && (
+            <Card className="mt-4 border-dashed border-border/80 bg-muted/20 shadow-none">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-base">Archived accounts</CardTitle>
+                <CardDescription>Read-only history remains available for every archived account.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ul className="grid gap-2 sm:grid-cols-2">
+                  {archivedAccounts.map((account) => (
+                    <li key={account.id}>
+                      <Link
+                        href={`/finance/accounts/${account.id}`}
+                        className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2.5 transition-colors hover:border-primary/30 hover:bg-accent/20"
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-medium">{account.name}</span>
+                          <span className="block text-xs text-muted-foreground">
+                            {FINANCE_ACCOUNT_KIND_LABEL[account.kind]}
+                          </span>
+                        </span>
+                        <span className="shrink-0 text-right">
+                          <Badge variant="muted">Archived</Badge>
+                          <span className="mt-1 block text-xs tabular-nums text-muted-foreground">
+                            {formatMoney(account.balanceCents, store.currency, sym)}
+                          </span>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
           )}
         </div>
 
@@ -385,12 +426,12 @@ export default async function FinancePage() {
         </div>
       </div>
 
-      <Card className="mt-6">
+      <Card className="overflow-hidden border-border/70 shadow-sm">
         <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2">
-            <Banknote className="h-4 w-4" /> Recent ledger activity
+            <Banknote className="h-4 w-4" /> Latest ledger activity
           </CardTitle>
-          <CardDescription>Every sale, refund, expense, transfer, and correction in one immutable trail.</CardDescription>
+          <CardDescription>Latest 14 postings across every account. Export the full ledger for a date range.</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {transactions.length === 0 ? (
@@ -450,7 +491,7 @@ export default async function FinancePage() {
       </Card>
 
       {hasUnposted && !canAdjust && (
-        <p className="mt-4 flex items-center gap-2 text-xs text-muted-foreground">
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <AlertTriangle className="h-3.5 w-3.5" /> Some historical sales are not in the ledger. Ask a platform administrator to post them.
         </p>
       )}
@@ -479,14 +520,14 @@ function Stat({
     destructive: 'bg-destructive/15 text-destructive',
   }[tone];
   return (
-    <Card>
-      <CardContent className="flex items-start justify-between gap-2 p-4 sm:p-5">
+    <Card className="overflow-hidden border-border/70 shadow-sm transition-shadow hover:shadow-md">
+      <CardContent className="flex min-h-28 items-start justify-between gap-2 bg-gradient-to-br from-card to-primary/[0.025] p-4 sm:p-5">
         <div className="min-w-0">
           <div className="truncate text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">{title}</div>
-          <div className="mt-1 break-words text-xl font-semibold tracking-tight sm:text-2xl">{value}</div>
+          <div className="mt-2 break-words text-xl font-semibold tabular-nums tracking-tight sm:text-2xl">{value}</div>
           <div className="mt-1 text-[11px] text-muted-foreground sm:text-xs">{subtitle}</div>
         </div>
-        <div className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-md sm:flex ${ring}`}>{icon}</div>
+        <div className={`hidden h-11 w-11 shrink-0 items-center justify-center rounded-xl sm:flex ${ring}`}>{icon}</div>
       </CardContent>
     </Card>
   );

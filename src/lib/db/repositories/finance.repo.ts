@@ -48,6 +48,21 @@ export interface FinanceStatementRow {
   runningBalanceCents: number;
 }
 
+export interface FinanceExportEntry {
+  transactionId: string;
+  occurredAt: string;
+  type: FinanceTransactionType;
+  category: string;
+  description: string;
+  currency: string;
+  sourceType: string | null;
+  sourceId: string | null;
+  accountId: string;
+  accountName: string;
+  amountCents: number;
+  memo: string;
+}
+
 export interface FinanceSummary {
   accounts: FinanceAccountWithBalance[];
   cashCents: number;
@@ -729,6 +744,31 @@ export const financeRepo = {
       ...transaction,
       entries: entryStmt.all(transaction.id),
     }));
+  },
+
+  exportEntries(
+    storeId: string,
+    fromISO: string,
+    toExclusiveISO: string,
+    accountId?: string,
+  ): FinanceExportEntry[] {
+    const accountFilter = accountId ? 'AND e.accountId=?' : '';
+    const params = accountId
+      ? [storeId, fromISO, toExclusiveISO, accountId]
+      : [storeId, fromISO, toExclusiveISO];
+    return getDB()
+      .prepare<unknown[], FinanceExportEntry>(
+        `SELECT t.id AS transactionId, t.occurredAt, t.type, t.category, t.description,
+                t.currency, t.sourceType, t.sourceId, e.accountId, a.name AS accountName,
+                e.amountCents, e.memo
+         FROM finance_transactions t
+         JOIN finance_entries e ON e.transactionId=t.id AND e.storeId=t.storeId
+         JOIN finance_accounts a ON a.id=e.accountId AND a.storeId=e.storeId
+         WHERE t.storeId=? AND t.occurredAt>=? AND t.occurredAt<?
+           ${accountFilter}
+         ORDER BY t.occurredAt ASC, t.createdAt ASC, e.createdAt ASC`,
+      )
+      .all(...params);
   },
 
   accountStatement(storeId: string, accountId: string, limit = 250): FinanceStatementRow[] {
