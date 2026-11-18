@@ -87,7 +87,8 @@ export type AuditAction =
   | 'storefront.status'
   | 'storefront.product_publish'
   | 'storefront.order_paid'
-  | 'storefront.order_cancel';
+  | 'storefront.order_cancel'
+  | 'storefront.order_fulfilled';
 
 export interface AuditEvent {
   id: string;
@@ -495,6 +496,10 @@ export interface Product {
   trackStock: 0 | 1;
   /** 1 = listed on this store's public storefront (defaults to on). */
   onlinePublished: 0 | 1;
+  /** Storefront-only price override in minor units; null uses sellCents. */
+  onlinePriceCents: number | null;
+  /** JSON array of small data-URL images shown on the storefront listing. */
+  onlineImagesJson: string;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -606,6 +611,8 @@ export interface StorefrontPayment {
   merchantId: string;
   publicKey: string;
   providerPreference: '' | 'paystack' | 'flutterwave' | 'korapay' | 'hyperswitch';
+  /** How long checkout holds stock for an unpaid order, in minutes. */
+  inventoryHoldMinutes: number;
 }
 
 export interface StorefrontShipping {
@@ -629,6 +636,10 @@ export interface Storefront {
   status: StorefrontStatus;
   domain: string | null;
   domainStatus: StorefrontDomainStatus;
+  /** Random token published at `_storepoint-challenge.<domain>` as TXT. */
+  domainVerificationToken: string;
+  domainVerifiedAt: string | null;
+  domainLastCheckedAt: string | null;
   themeJson: string;
   brandingJson: string;
   paymentJson: string;
@@ -666,6 +677,9 @@ export interface StorefrontOrder {
   updatedAt: string;
   paidAt: string | null;
   cancelledAt: string | null;
+  fulfilledAt: string | null;
+  trackingNumber: string;
+  trackingUrl: string;
 }
 
 export interface StorefrontOrderItem {
@@ -686,9 +700,14 @@ export interface PublicStorefrontProduct {
   sku: string;
   name: string;
   description: string;
-  sellCents: number;
+  /** Effective online price (storefront override, otherwise sellCents). */
+  priceCents: number;
+  /** Physical quantity on hand. */
   stockQty: number;
+  /** On-hand minus active checkout holds — the quantity a customer can buy. */
+  availableQty: number;
   trackStock: 0 | 1;
+  images: string[];
 }
 
 export interface OutboxRow {

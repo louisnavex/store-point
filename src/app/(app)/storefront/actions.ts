@@ -9,6 +9,7 @@ import { can, Permission, type PermissionKey } from '@/lib/rbac';
 import type { Role } from '@/lib/types';
 import { storefrontRepo } from '@/lib/db/repositories/storefront.repo';
 import { auditRepo } from '@/lib/db/repositories/audit.repo';
+import { checkDomainTxt } from '@/lib/storefront/domain-verification';
 
 type ActionResult = { ok: true } | { error: string };
 
@@ -60,6 +61,7 @@ const inputSchema = z.object({
     merchantId: z.string().trim().max(120).default(''),
     publicKey: z.string().trim().max(200).default(''),
     providerPreference: z.enum(['', 'paystack', 'flutterwave', 'korapay', 'hyperswitch']).default(''),
+    inventoryHoldMinutes: z.coerce.number().int().min(1).max(240).default(30),
   }),
   shipping: z.object({
     deliveryEnabled: z.coerce.number().int().min(0).max(1),
@@ -154,27 +156,142 @@ export async function setStorefrontStatus(
   }
 }
 
-export async function setDomainVerification(
+/**
+ * Verify domain ownership through DNS. The token is issued when the domain is
+ * first saved and published at `_storepoint-challenge.<domain>`; only a TXT
+ * lookup that matches the stored token can mark the domain verified.
+ */
+export async function verifyDomainDns(
   storeId: string,
-  domainStatus: 'unverified' | 'pending' | 'verified',
-): Promise<ActionResult> {
+): Promise<{ ok: true; verified: boolean; message: string; domainStatus: string } | { error: string }> {
   const auth = await authorize(storeId, Permission.StorefrontManage);
   if ('error' in auth) return { error: auth.error };
-  const parsed = z.enum(['unverified', 'pending', 'verified']).safeParse(domainStatus);
-  if (!parsed.success) return { error: 'Invalid domain status.' };
   try {
-    const storefront = storefrontRepo.byStoreId(storeId);
-    if (!storefront) return { error: 'Storefront not found.' };
-    if (!storefront.domain) return { error: 'Add a domain before verifying it.' };
-    storefrontRepo.update(storeId, { domainStatus: parsed.data });
+    // Backfills a token for storefronts that had a domain before this feature.
+    const storefront = storefrontRepo.ensureForStore(storeId, auth.session.userId!);
+    if (!storefront.domain) return { error: 'Add a custom domain before verifying it.' };
+    const result = await checkDomainTxt(storefront.domain, storefront.domainVerificationToken);
+    const next = storefrontRepo.recordDomainCheck(storeId, result.verified);
     auditRepo.record({
       storeId,
       actorId: auth.session.userId,
       actorEmail: auth.session.email ?? null,
       action: 'storefront.settings',
       entityType: 'Storefront',
-      entityId: storefront.id,
-      metadata: { domain: storefront.domain, domainStatus: parsed.data },
+      entityId: next.id,
+      metadata: {
+        domain: next.domain,
+        domainStatus: next.domainStatus,
+        verified: result.verified,
+        foundRecords: result.found.slice(0, 5),
+      },
+    });
+    refreshStorefront();
+    return {
+      ok: true,
+      verified: result.verified,
+      domainStatus: next.domainStatus,
+      message: result.verified
+        ? 'Domain verified. The storefront will serve traffic on this hostname.'
+        : (result.error ?? 'The TXT record does not match yet.'),
+    };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
+export async function saveStorefrontProduct(
+  storeId: string,
+  productId: string,
+  input: { onlinePriceCents: number | null; images: string[] },
+): Promise<ActionResult> {
+  const auth = await authorize(storeId, Permission.StorefrontManage);
+  if ('error' in auth) return { error: auth.error };
+  const imageSchema = z
+    .string()
+    .max(400_000, 'Each image must be under 300KB.')
+    .regex(/^data:image\/(png|jpe?g|webp|gif);base64,/, 'Images must be PNG, JPEG, WebP, or GIF.');
+  const parsed = z
+    .object({
+      productId: z.string().min(1),
+      onlinePriceCents: z.union([z.null(), z.coerce.number().int().nonnegative().max(100_000_000)]),
+      images: z.array(imageSchema).max(3, 'Use up to 3 images per product.'),
+    })
+    .safeParse({ productId, ...input });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  try {
+    const product = storefrontRepo.updateStorefrontProduct(storeId, parsed.data.productId, {
+      onlinePriceCents: parsed.data.onlinePriceCents,
+      images: parsed.data.images,
+    });
+    if (!product) return { error: 'Product not found.' };
+    auditRepo.record({
+      storeId,
+      actorId: auth.session.userId,
+      actorEmail: auth.session.email ?? null,
+      action: 'storefront.product_publish',
+      entityType: 'Product',
+      entityId: product.id,
+      metadata: {
+        sku: product.sku,
+        onlinePriceCents: product.onlinePriceCents,
+        imageCount: parsed.data.images.length,
+      },
+    });
+    refreshStorefront();
+    revalidatePath('/products');
+    return { ok: true };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
+export async function fulfillStorefrontOrder(
+  storeId: string,
+  orderId: string,
+  input: { trackingNumber?: string; trackingUrl?: string },
+): Promise<ActionResult> {
+  const auth = await authorize(storeId, Permission.StorefrontManage);
+  if ('error' in auth) return { error: auth.error };
+  const parsed = z
+    .object({
+      orderId: z.string().min(1),
+      trackingNumber: z.string().trim().max(80).optional().default(''),
+      trackingUrl: z
+        .union([
+          z.literal(''),
+          z
+            .string()
+            .trim()
+            .url('Enter a valid tracking URL.')
+            .max(500)
+            .refine(
+              (value) => /^https?:\/\//i.test(value),
+              'Tracking URL must start with http:// or https://.',
+            ),
+        ])
+        .optional()
+        .default(''),
+    })
+    .safeParse({ orderId, ...input });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+  try {
+    const order = storefrontRepo.fulfillOrder(storeId, parsed.data.orderId, {
+      trackingNumber: parsed.data.trackingNumber,
+      trackingUrl: parsed.data.trackingUrl,
+    });
+    auditRepo.record({
+      storeId,
+      actorId: auth.session.userId,
+      actorEmail: auth.session.email ?? null,
+      action: 'storefront.order_fulfilled',
+      entityType: 'StorefrontOrder',
+      entityId: order.id,
+      metadata: {
+        number: order.number,
+        trackingNumber: order.trackingNumber,
+        trackingUrl: order.trackingUrl,
+      },
     });
     refreshStorefront();
     return { ok: true };

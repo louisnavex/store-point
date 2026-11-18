@@ -29,9 +29,38 @@ export async function StorefrontView({ storefront }: { storefront: Storefront })
     }
   })();
   const isCustomDomain = !!host && !!canonicalHost && host !== canonicalHost;
+  const appBase = (process.env.APP_URL ?? '').replace(/\/$/, '');
+  const canonicalUrl = isCustomDomain ? `https://${host}` : `${appBase}/s/${storefront.slug}`;
+
+  // Structured data helps search engines present the shop and its offers.
+  const jsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'Store',
+    name: config.branding.displayName || store.name,
+    description: config.seo.description || config.branding.tagline,
+    url: canonicalUrl,
+    ...(config.branding.supportEmail ? { email: config.branding.supportEmail } : {}),
+    ...(config.branding.supportPhone ? { telephone: config.branding.supportPhone } : {}),
+    makesOffer: products.map((product) => ({
+      '@type': 'Offer',
+      itemOffered: { '@type': 'Product', name: product.name, sku: product.sku },
+      price: (product.priceCents / 100).toFixed(2),
+      priceCurrency: store.currency,
+      availability:
+        product.trackStock === 1 && product.availableQty <= 0
+          ? 'https://schema.org/OutOfStock'
+          : 'https://schema.org/InStock',
+      url: `${canonicalUrl}#${product.id}`,
+    })),
+  };
 
   return (
-    <StorefrontShop
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd).replace(/</g, '\\u003c') }}
+      />
+      <StorefrontShop
       storefrontSlug={storefront.slug}
       isCustomDomain={isCustomDomain}
       storeName={store.name}
@@ -44,6 +73,8 @@ export async function StorefrontView({ storefront }: { storefront: Storefront })
       accentFg={accentFg}
       onlinePaymentsConfigured={config.payment.mode === 'online' && isOpenPayConfigured()}
       paymentMode={config.payment.mode}
+      holdMinutes={config.payment.inventoryHoldMinutes}
     />
+    </>
   );
 }

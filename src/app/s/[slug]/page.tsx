@@ -16,9 +16,21 @@ export async function generateMetadata({
   if (!storefront) return { title: 'Store not found' };
   const store = storesRepo.byId(storefront.storeId);
   const config = storefrontConfig(storefront, store?.name ?? 'Store');
+  const base = (process.env.APP_URL ?? '').replace(/\/$/, '');
+  const url = `${base}/s/${storefront.slug}`;
+  const title = config.seo.title || config.branding.displayName;
   return {
-    title: config.seo.title || config.branding.displayName,
+    title,
     description: config.seo.description,
+    alternates: { canonical: url },
+    openGraph: {
+      title,
+      description: config.seo.description,
+      url,
+      siteName: config.branding.displayName,
+      type: 'website',
+    },
+    twitter: { card: 'summary', title, description: config.seo.description },
   };
 }
 

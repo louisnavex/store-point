@@ -1035,6 +1035,61 @@ export const MIGRATIONS: Migration[] = [
         ON storefront_order_items(orderId);
     `,
   },
+  {
+    // Enterprise storefront operations:
+    //  - expiring stock reservations so an unpaid checkout cannot oversell
+    //  - automated TXT domain-ownership verification
+    //  - per-product storefront media and price overrides
+    //  - fulfilment / tracking details on online orders
+    id: '0017_storefront_operations',
+    check: (d) => hasColumn(d, 'storefronts', 'domainVerificationToken')
+      && hasColumn(d, 'storefronts', 'domainVerifiedAt')
+      && hasColumn(d, 'storefronts', 'domainLastCheckedAt')
+      && hasColumn(d, 'storefront_orders', 'fulfilledAt')
+      && hasColumn(d, 'storefront_orders', 'trackingNumber')
+      && hasColumn(d, 'storefront_orders', 'trackingUrl')
+      && hasColumn(d, 'products', 'onlinePriceCents')
+      && hasColumn(d, 'products', 'onlineImagesJson')
+      && hasTable(d, 'storefront_stock_reservations')
+      && hasIndex(d, 'idx_storefront_reservations_order')
+      && hasIndex(d, 'idx_storefront_reservations_product')
+      && hasIndex(d, 'idx_storefront_reservations_expiry'),
+    sql: `
+      ALTER TABLE storefronts ADD COLUMN domainVerificationToken TEXT NOT NULL DEFAULT '';
+      ALTER TABLE storefronts ADD COLUMN domainVerifiedAt TEXT;
+      ALTER TABLE storefronts ADD COLUMN domainLastCheckedAt TEXT;
+
+      ALTER TABLE storefront_orders ADD COLUMN fulfilledAt TEXT;
+      ALTER TABLE storefront_orders ADD COLUMN trackingNumber TEXT NOT NULL DEFAULT '';
+      ALTER TABLE storefront_orders ADD COLUMN trackingUrl TEXT NOT NULL DEFAULT '';
+
+      ALTER TABLE products ADD COLUMN onlinePriceCents INTEGER;
+      ALTER TABLE products ADD COLUMN onlineImagesJson TEXT NOT NULL DEFAULT '[]';
+
+      CREATE TABLE IF NOT EXISTS storefront_stock_reservations (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        storefrontId TEXT NOT NULL,
+        orderId TEXT NOT NULL,
+        productId TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active',
+        expiresAt TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        releasedAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(storefrontId) REFERENCES storefronts(id) ON DELETE CASCADE,
+        FOREIGN KEY(orderId) REFERENCES storefront_orders(id) ON DELETE CASCADE,
+        FOREIGN KEY(productId) REFERENCES products(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_storefront_reservations_order
+        ON storefront_stock_reservations(orderId);
+      CREATE INDEX IF NOT EXISTS idx_storefront_reservations_product
+        ON storefront_stock_reservations(storeId, productId, status);
+      CREATE INDEX IF NOT EXISTS idx_storefront_reservations_expiry
+        ON storefront_stock_reservations(status, expiresAt);
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

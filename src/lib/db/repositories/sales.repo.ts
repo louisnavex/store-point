@@ -137,6 +137,8 @@ function rangeTotals(storeId: string, startISO: string, endISO: string): PeriodT
 export interface CartLine {
   productId: string;
   qty: number;
+  /** Channel price override (e.g. storefront listing). Defaults to sellCents. */
+  unitPriceCents?: number;
 }
 
 export interface CheckoutInput {
@@ -337,8 +339,12 @@ export const salesRepo = {
         const tracksStock = p.trackStock === 1;
         const nextQty = tracksStock ? p.stockQty - line.qty : p.stockQty;
         if (tracksStock && nextQty < 0) throw new Error(`Insufficient stock for ${p.name}`);
+        const unitPrice = line.unitPriceCents ?? p.sellCents;
+        if (!Number.isInteger(unitPrice) || unitPrice < 0) {
+          throw new Error(`Invalid price for ${p.name}`);
+        }
         validatedLines.push({ product: p, nextQty, line, tracksStock });
-        subtotal += p.sellCents * line.qty;
+        subtotal += unitPrice * line.qty;
         items.push({
           id: newId(),
           saleId,
@@ -346,8 +352,8 @@ export const salesRepo = {
           productName: p.name,
           productSku: p.sku,
           qty: line.qty,
-          sellCentsSnapshot: p.sellCents,
-          lineTotalCents: p.sellCents * line.qty,
+          sellCentsSnapshot: unitPrice,
+          lineTotalCents: unitPrice * line.qty,
         });
       }
 

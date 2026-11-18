@@ -24,6 +24,7 @@ interface Props {
   accentFg: string;
   onlinePaymentsConfigured: boolean;
   paymentMode: StorefrontPaymentMode;
+  holdMinutes: number;
 }
 
 type Cart = Record<string, number>;
@@ -47,6 +48,7 @@ export function StorefrontShop({
   accentFg,
   onlinePaymentsConfigured,
   paymentMode,
+  holdMinutes,
 }: Props) {
   const [cart, setCart] = React.useState<Cart>({});
   const [cartOpen, setCartOpen] = React.useState(false);
@@ -73,7 +75,7 @@ export function StorefrontShop({
     [cart, products],
   );
 
-  const subtotal = lines.reduce((total, line) => total + line.product.sellCents * line.qty, 0);
+  const subtotal = lines.reduce((total, line) => total + line.product.priceCents * line.qty, 0);
   const freeOver = shipping.freeDeliveryOverCents;
   const deliveryFee =
     form.fulfillment === 'delivery' && shipping.deliveryEnabled === 1
@@ -85,14 +87,14 @@ export function StorefrontShop({
   const itemCount = lines.reduce((total, line) => total + line.qty, 0);
 
   const wouldExceedStock = lines.some(
-    (line) => line.product.trackStock === 1 && line.qty > line.product.stockQty,
+    (line) => line.product.trackStock === 1 && line.qty > line.product.availableQty,
   );
 
   function add(product: PublicStorefrontProduct) {
     setError(null);
     setCart((current) => {
       const next = (current[product.id] ?? 0) + 1;
-      if (product.trackStock === 1 && next > product.stockQty) return current;
+      if (product.trackStock === 1 && next > product.availableQty) return current;
       if (next > 25) return current;
       return { ...current, [product.id]: next };
     });
@@ -231,17 +233,27 @@ export function StorefrontShop({
             }
           >
             {products.map((product) => {
-              const soldOut = product.trackStock === 1 && product.stockQty <= 0;
+              const soldOut = product.trackStock === 1 && product.availableQty <= 0;
               return (
                 <article
                   key={product.id}
                   className="flex flex-col justify-between rounded-xl border border-slate-200 p-4 shadow-sm dark:border-slate-800"
                 >
                   <div>
+                    {product.images[0] ? (
+                      <div className="mb-3 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={product.images[0]}
+                          alt={product.name}
+                          className="aspect-[4/3] w-full object-cover"
+                        />
+                      </div>
+                    ) : null}
                     <div className="mb-2 flex items-start justify-between gap-2">
                       <h2 className="font-semibold leading-snug">{product.name}</h2>
                       <span className="whitespace-nowrap text-sm font-semibold">
-                        {formatMoney(product.sellCents, currency)}
+                        {formatMoney(product.priceCents, currency)}
                       </span>
                     </div>
                     {product.description ? (
@@ -253,7 +265,7 @@ export function StorefrontShop({
                       {product.trackStock === 1
                         ? soldOut
                           ? 'Out of stock'
-                          : `${product.stockQty} in stock`
+                          : `${product.availableQty} available`
                         : 'Service'}
                     </p>
                   </div>
@@ -298,7 +310,7 @@ export function StorefrontShop({
                     <div className="min-w-0">
                       <div className="truncate text-sm font-medium">{line.product.name}</div>
                       <div className="text-xs text-slate-500">
-                        {formatMoney(line.product.sellCents, currency)} each
+                        {formatMoney(line.product.priceCents, currency)} each
                       </div>
                     </div>
                     <div className="flex items-center gap-1">
@@ -431,6 +443,9 @@ export function StorefrontShop({
                 {paymentMode === 'online'
                   ? 'Payments are processed securely by OpenPay.'
                   : 'The store will contact you to arrange payment.'}
+              </p>
+              <p className="text-center text-xs text-slate-400">
+                Items are held for {holdMinutes} minutes while you complete checkout.
               </p>
             </form>
           </div>

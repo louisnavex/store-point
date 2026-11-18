@@ -16,6 +16,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { StorefrontSettingsForm } from './storefront-settings-form';
 import { ProductPublishList } from './product-publish-list';
 import { OrderActions } from './order-actions';
+import { DomainVerificationPanel } from './domain-verification-panel';
+import { FulfillmentForm } from './fulfillment-form';
 
 export const dynamic = 'force-dynamic';
 
@@ -121,22 +123,24 @@ export default async function StorefrontAdminPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Domain setup</CardTitle>
-          <CardDescription>Point a hostname at this server, then mark it verified.</CardDescription>
+          <CardTitle className="text-base">Domain verification</CardTitle>
+          <CardDescription>
+            Prove you control the hostname with a DNS TXT record. Only verified, live domains serve
+            traffic.
+          </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2 text-sm text-muted-foreground">
-          <p>
-            1. Add a DNS record for <span className="font-medium text-foreground">{storefront.domain ?? 'your domain'}</span>{' '}
-            pointing at this server (an <code>A</code> record to the server IP, or a{' '}
-            <code>CNAME</code> to your app host).
-          </p>
-          <p>
-            2. Make sure the reverse proxy serves this app for that hostname and forwards the original{' '}
-            <code>Host</code> header.
-          </p>
-          <p>
-            3. Set the domain to <span className="font-medium text-foreground">Verified</span> above.
-            Until then the storefront stays available at{' '}
+        <CardContent className="space-y-3">
+          <DomainVerificationPanel
+            storeId={storeId}
+            domain={storefront.domain}
+            domainStatus={storefront.domainStatus}
+            token={storefront.domainVerificationToken}
+            verifiedAt={storefront.domainVerifiedAt}
+            lastCheckedAt={storefront.domainLastCheckedAt}
+          />
+          <p className="border-t pt-3 text-xs text-muted-foreground">
+            The reverse proxy must serve this app for the hostname and preserve the original{' '}
+            <code>Host</code> header. Until verification the storefront stays available at{' '}
             <Link href={publicUrl} target="_blank" className="underline">
               {publicUrl}
             </Link>
@@ -160,7 +164,9 @@ export default async function StorefrontAdminPage() {
               id: product.id,
               sku: product.sku,
               name: product.name,
-              sellCents: product.sellCents,
+              cataloguePriceCents: product.sellCents,
+              onlinePriceCents: product.onlinePriceCents,
+              onlineImagesJson: product.onlineImagesJson,
               stockQty: product.stockQty,
               active: product.active,
               onlinePublished: product.onlinePublished,
@@ -200,6 +206,7 @@ export default async function StorefrontAdminPage() {
                         >
                           {order.status === 'pending' ? 'Awaiting payment' : order.status}
                         </Badge>
+                        {order.fulfilledAt ? <Badge variant="secondary">Fulfilled</Badge> : null}
                         <span className="text-xs text-muted-foreground">
                           {format(new Date(order.createdAt), 'PPp')} · {order.fulfillment}
                         </span>
@@ -218,6 +225,28 @@ export default async function StorefrontAdminPage() {
                     ) : null}
                     {order.status === 'pending' && canManage ? (
                       <OrderActions storeId={storeId} orderId={order.id} />
+                    ) : null}
+                    {order.status === 'paid' && canManage ? (
+                      <FulfillmentForm
+                        storeId={storeId}
+                        orderId={order.id}
+                        trackingNumber={order.trackingNumber}
+                        trackingUrl={order.trackingUrl}
+                        fulfilledAt={order.fulfilledAt}
+                      />
+                    ) : null}
+                    {order.trackingNumber || order.trackingUrl ? (
+                      <div className="text-xs text-muted-foreground">
+                        Tracking: {order.trackingNumber}
+                        {order.trackingUrl ? (
+                          <>
+                            {' '}
+                            <a className="text-primary underline" href={order.trackingUrl} target="_blank" rel="noreferrer">
+                              open tracking
+                            </a>
+                          </>
+                        ) : null}
+                      </div>
                     ) : null}
                     {order.status === 'paid' && order.saleId ? (
                       <Link href={`/sales/${order.saleId}`} className="text-xs text-primary underline">

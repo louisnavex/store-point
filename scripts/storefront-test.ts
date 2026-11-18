@@ -122,9 +122,29 @@ async function main() {
     });
     assert(withDomain.domain === 'shop.example.com', 'custom domain should be stored as a host');
     assert(withDomain.domainStatus === 'unverified', 'a new domain starts unverified');
+    assert(withDomain.domainVerificationToken.startsWith('storepoint-verify='), 'a domain token should be issued');
     assert(storefrontRepo.publicByDomain('shop.example.com') === undefined, 'unverified domains must not serve');
 
-    storefrontRepo.update(store.id, { domainStatus: 'verified' });
+    const { checkDomainTxt } = await import('../src/lib/storefront/domain-verification');
+    const token = withDomain.domainVerificationToken;
+    assert(
+      (await checkDomainTxt('shop.example.com', token, async () => [[token]])).verified,
+      'a matching TXT record should verify domain ownership',
+    );
+    assert(
+      !(await checkDomainTxt('shop.example.com', token, async () => [['storepoint-verify=wrong']])).verified,
+      'a non-matching TXT record must not verify the domain',
+    );
+    const missingRecord = await checkDomainTxt('shop.example.com', token, async () => {
+      const error = new Error('no record') as NodeJS.ErrnoException;
+      error.code = 'ENODATA';
+      throw error;
+    });
+    assert(!missingRecord.verified && !!missingRecord.error, 'missing DNS records should report a retryable error');
+
+    const checked = storefrontRepo.recordDomainCheck(store.id, true);
+    assert(checked.domainStatus === 'verified', 'a successful DNS check should verify the domain');
+    assert(!!checked.domainVerifiedAt && !!checked.domainLastCheckedAt, 'verification timestamps should be retained');
     assert(storefrontRepo.publicBySlug('my-shop')?.id === storefront.id, 'live storefronts are public');
     assert(storefrontRepo.publicByDomain('shop.example.com')?.id === storefront.id, 'verified live domains should serve');
 
@@ -146,6 +166,21 @@ async function main() {
     const publicProducts = storefrontRepo.publicProducts(store.id);
     assert(publicProducts.length === 1 && publicProducts[0]!.id === product.id, 'unpublished products must be hidden');
     assert(!('costCents' in publicProducts[0]!), 'public products must never include cost');
+    assert(publicProducts[0]!.priceCents === 1000, 'public price should default to the catalogue price');
+    assert(publicProducts[0]!.availableQty === 10, 'available stock should start at on-hand stock');
+    assert(publicProducts[0]!.images.length === 0, 'products without media should have no images');
+
+    // Per-product storefront price override + media gallery.
+    const mediaProduct = productsRepo.create(store.id, {
+      sku: 'SF-3', name: 'Media Widget', costCents: 100, sellCents: 700, stockQty: 4,
+    });
+    storefrontRepo.updateStorefrontProduct(store.id, mediaProduct.id, {
+      onlinePriceCents: 900,
+      images: ['data:image/png;base64,iVBORw0KGgo='],
+    });
+    const mediaListing = storefrontRepo.publicProducts(store.id).find((row) => row.id === mediaProduct.id);
+    assert(mediaListing?.priceCents === 900, 'online price overrides should be used on the storefront');
+    assert(mediaListing?.images.length === 1, 'storefront images should be returned publicly');
 
     // --- Server-side totals + shipping ------------------------------------
     expectThrow(
@@ -195,6 +230,50 @@ async function main() {
     assert(
       getDB().prepare<[], { count: number }>('SELECT COUNT(*) AS count FROM storefront_orders').get()!.count === 1,
       'idempotent checkout must not create a second order',
+    );
+
+    // --- Expiring stock reservations --------------------------------------
+    const available = () => storefrontRepo.publicProducts(store.id).find((row) => row.id === product.id)!.availableQty;
+    assert(available() === 8, 'a pending order should hold stock without changing on-hand quantity');
+    assert(productsRepo.byId(store.id, product.id)!.stockQty === 10, 'holds must not decrement physical stock');
+    expectThrow(
+      () => storefrontRepo.createOrder({
+        storefrontId: storefront.id,
+        customerName: 'Oversell Customer',
+        customerEmail: 'oversell@example.com',
+        fulfillment: 'pickup',
+        lines: [{ productId: product.id, qty: 9 }],
+      }),
+      'holds must prevent selling more than is available',
+    );
+
+    const holdOrder = storefrontRepo.createOrder({
+      storefrontId: storefront.id,
+      customerName: 'Hold Customer',
+      customerEmail: 'hold@example.com',
+      fulfillment: 'pickup',
+      lines: [{ productId: product.id, qty: 1 }],
+    });
+    assert(available() === 7, 'each pending order should hold its lines');
+    storefrontRepo.cancelOrder(store.id, holdOrder.order.id);
+    assert(available() === 8, 'cancelling an unpaid order must release its hold');
+
+    const expiring = storefrontRepo.createOrder({
+      storefrontId: storefront.id,
+      customerName: 'Expiry Customer',
+      customerEmail: 'expiry@example.com',
+      fulfillment: 'pickup',
+      lines: [{ productId: product.id, qty: 2 }],
+    });
+    assert(available() === 6, 'the expiring hold should reduce availability');
+    getDB()
+      .prepare('UPDATE storefront_stock_reservations SET expiresAt=? WHERE orderId=?')
+      .run('2000-01-01T00:00:00.000Z', expiring.order.id);
+    storefrontRepo.sweepReservations(store.id);
+    assert(available() === 8, 'expired holds must release stock automatically');
+    assert(
+      storefrontRepo.activeReservations(expiring.order.id).every((reservation) => reservation.status === 'expired'),
+      'the sweep should mark expired holds',
     );
 
     storefrontRepo.update(store.id, {
@@ -248,6 +327,13 @@ async function main() {
       .find((account) => account.kind === 'cash')!.balanceCents;
     assert(cashAfter === cashBefore + order.order.totalCents, 'paid order should credit the cash ledger account');
 
+    const fulfilled = storefrontRepo.fulfillOrder(store.id, paid.id, {
+      trackingNumber: 'TRK-1',
+      trackingUrl: 'https://track.example/TRK-1',
+    });
+    assert(!!fulfilled.fulfilledAt, 'a paid order can be fulfilled');
+    assert(fulfilled.trackingNumber === 'TRK-1', 'tracking details should persist');
+
     const again = storefrontRepo.markPaid({ orderId: order.order.id, actorId: manager.id });
     assert(again.saleId === paid.saleId, 'payment confirmation must be idempotent');
     assert(
@@ -266,7 +352,9 @@ async function main() {
       customerName: 'Grace Hopper',
       customerEmail: 'grace@example.com',
       fulfillment: 'pickup',
-      lines: [{ productId: product.id, qty: 1 }],
+      // Uses the storefront price override to prove channel pricing reaches
+      // the sale and ledger, not just the order.
+      lines: [{ productId: mediaProduct.id, qty: 1 }],
     });
     assert(onlineOrder.order.paymentMode === 'online', 'orders snapshot online payment mode');
     const mobileBefore = financeRepo
@@ -278,6 +366,11 @@ async function main() {
       paymentReference: 'chg_test_123',
     });
     assert(onlinePaid.paymentReference === 'chg_test_123', 'charge reference should be stored');
+    assert(onlinePaid.totalCents === 900, 'the order should use the storefront price override');
+    assert(
+      salesRepo.byId(store.id, onlinePaid.saleId!)!.totalCents === 900,
+      'the recorded sale must match the storefront price override',
+    );
     assert(salesRepo.byId(store.id, onlinePaid.saleId!)!.paymentMethod === 'mobile', 'online orders settle as mobile/online sales');
     assert(
       financeRepo.listAccounts(store.id).find((account) => account.kind === 'mobile')!.balanceCents ===
@@ -305,6 +398,10 @@ async function main() {
     expectThrow(
       () => storefrontRepo.cancelOrder(store.id, order.order.id),
       'paid orders cannot be cancelled',
+    );
+    expectThrow(
+      () => storefrontRepo.fulfillOrder(store.id, cancelled.order.id, {}),
+      'only paid orders can be fulfilled',
     );
 
     // --- Tenant isolation -------------------------------------------------
@@ -367,7 +464,7 @@ async function main() {
 
     // --- Audit trail (via actions is out of scope here) -------------------
     const agentOrders = storefrontRepo.listOrders(store.id);
-    assert(agentOrders.length === 5, 'all orders should be listed for the store');
+    assert(agentOrders.length === 7, 'all orders should be listed for the store');
     assert(agentOrders.every((row) => row.storeId === store.id), 'order listing must be store-scoped');
 
     console.log('✅ storefront test passed');

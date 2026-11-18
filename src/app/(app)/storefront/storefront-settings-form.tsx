@@ -132,21 +132,9 @@ export function StorefrontSettingsForm({
               placeholder="shop.example.com"
               onChange={(event) => setValues({ ...values, domain: event.target.value })}
             />
-          </div>
-          <div>
-            <FormLabel required>Domain verification</FormLabel>
-            <SelectInput
-              value={values.domainStatus}
-              onValueChange={(value) =>
-                setValues({ ...values, domainStatus: value as StorefrontFormInitial['domainStatus'] })
-              }
-              options={[
-                { value: 'unverified', label: 'Not verified' },
-                { value: 'pending', label: 'Pending DNS' },
-                { value: 'verified', label: 'Verified — serve traffic' },
-              ]}
-              disabled={!values.domain}
-            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Save, then add the TXT record below and run the DNS check. {values.domainStatus === 'verified' ? 'This domain is verified.' : ''}
+            </p>
           </div>
         </div>
 
@@ -408,6 +396,21 @@ export function StorefrontSettingsForm({
                 { value: 'hyperswitch', label: 'Hyperswitch' },
               ]}
             />
+          </div>
+          <div>
+            <FormLabel hint="1–240 minutes">Checkout stock hold</FormLabel>
+            <Input
+              type="number"
+              min={1}
+              max={240}
+              value={values.payment.inventoryHoldMinutes}
+              onChange={(event) =>
+                setPayment({ inventoryHoldMinutes: Math.max(1, Number(event.target.value) || 30) })
+              }
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Unpaid orders hold stock for this long, then release it automatically.
+            </p>
           </div>
         </div>
         {values.payment.mode === 'online' && !onlinePaymentsConfigured ? (

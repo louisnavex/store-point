@@ -29,6 +29,7 @@ import { outboxRepo } from '../src/lib/db/repositories/outbox.repo';
 import { messagingRepo } from '../src/lib/db/repositories/messaging.repo';
 import { formatBytes, sweepOrphanedAttachments } from '../src/lib/messaging/attachments';
 import { drainOutbox } from '../src/lib/sync';
+import { storefrontRepo } from '../src/lib/db/repositories/storefront.repo';
 
 const cfg = env();
 
@@ -56,6 +57,17 @@ let warned = false;
 // Sweep periodically rather than every tick so the volume isn't hammered.
 const SWEEP_EVERY_TICKS = 12;
 let ticksSinceSweep = 0;
+
+function sweepStorefrontHolds() {
+  try {
+    const released = storefrontRepo.sweepReservations();
+    if (released > 0) {
+      console.log(`[storefront] released ${released} expired checkout hold(s)`);
+    }
+  } catch (e) {
+    console.warn('[storefront] hold sweep failed:', (e as Error).message);
+  }
+}
 
 function sweepAttachmentFiles() {
   try {
@@ -89,6 +101,7 @@ async function tick(): Promise<boolean> {
     if (ticksSinceSweep >= SWEEP_EVERY_TICKS) {
       ticksSinceSweep = 0;
       sweepAttachmentFiles();
+      sweepStorefrontHolds();
     }
     return true;
   } catch (e) {

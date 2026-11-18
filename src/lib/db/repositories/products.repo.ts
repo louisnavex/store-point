@@ -88,13 +88,15 @@ export const productsRepo = {
         active: input.active === false ? 0 : 1,
         trackStock: input.trackStock === false ? 0 : 1,
         onlinePublished: 1,
+        onlinePriceCents: null,
+        onlineImagesJson: '[]',
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
       };
       d.prepare(
-        `INSERT INTO products(id,storeId,sku,name,description,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,onlinePublished,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO products(id,storeId,sku,name,description,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,onlinePublished,onlinePriceCents,onlineImagesJson,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         p.id,
         p.storeId,
@@ -108,6 +110,8 @@ export const productsRepo = {
         p.active,
         p.trackStock,
         p.onlinePublished,
+        p.onlinePriceCents,
+        p.onlineImagesJson,
         p.createdAt,
         p.updatedAt,
       );

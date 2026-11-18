@@ -33,7 +33,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { slug, number } = await params;
   const data = await load(slug, number);
-  return { title: data ? `Order ${data.order.number}` : 'Order not found' };
+  return {
+    title: data ? `Order ${data.order.number}` : 'Order not found',
+    robots: { index: false, follow: false },
+  };
 }
 
 export default async function StorefrontOrderPage({
@@ -46,14 +49,15 @@ export default async function StorefrontOrderPage({
   if (!data) notFound();
   const { order, store, items, config } = data;
 
-  const statusBadge =
-    order.status === 'paid' ? (
-      <Badge variant="success">Paid</Badge>
-    ) : order.status === 'cancelled' ? (
-      <Badge variant="destructive">Cancelled</Badge>
-    ) : (
-      <Badge variant="warning">Awaiting payment</Badge>
-    );
+  const statusBadge = order.fulfilledAt ? (
+    <Badge variant="secondary">Fulfilled</Badge>
+  ) : order.status === 'paid' ? (
+    <Badge variant="success">Paid</Badge>
+  ) : order.status === 'cancelled' ? (
+    <Badge variant="destructive">Cancelled</Badge>
+  ) : (
+    <Badge variant="warning">Awaiting payment</Badge>
+  );
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-12">
@@ -96,6 +100,49 @@ export default async function StorefrontOrderPage({
             <span>Total</span>
             <span>{formatMoney(order.totalCents, order.currency)}</span>
           </div>
+        </CardContent>
+      </Card>
+
+      <Card className="mt-4">
+        <CardHeader>
+          <CardTitle className="text-base">Progress</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ol className="space-y-2 text-sm">
+            <li className="flex items-center gap-2">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" /> Order placed ·{' '}
+              {format(new Date(order.createdAt), 'PPp')}
+            </li>
+            {order.paidAt ? (
+              <li className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" /> Payment received ·{' '}
+                {format(new Date(order.paidAt), 'PPp')}
+              </li>
+            ) : null}
+            {order.fulfilledAt ? (
+              <li className="flex items-center gap-2">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />{' '}
+                {order.fulfillment === 'delivery' ? 'Dispatched' : 'Ready for pickup'} ·{' '}
+                {format(new Date(order.fulfilledAt), 'PPp')}
+              </li>
+            ) : null}
+            {order.cancelledAt ? (
+              <li className="flex items-center gap-2 text-slate-500">
+                <span className="h-2 w-2 rounded-full bg-slate-400" /> Cancelled ·{' '}
+                {format(new Date(order.cancelledAt), 'PPp')}
+              </li>
+            ) : null}
+          </ol>
+          {order.trackingNumber || order.trackingUrl ? (
+            <p className="mt-3 text-sm">
+              Tracking: {order.trackingNumber}{' '}
+              {order.trackingUrl ? (
+                <a className="underline" href={order.trackingUrl} target="_blank" rel="noreferrer">
+                  follow shipment
+                </a>
+              ) : null}
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 

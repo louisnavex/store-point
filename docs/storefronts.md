@@ -22,16 +22,17 @@ single-store owner without adding an external hosting dependency:
 | Capability | Enterprise pattern | Store Point implementation |
 |---|---|---|
 | Storefront per store | Separate sales channel with its own settings | `storefronts` row keyed uniquely by `storeId` |
-| Custom domain | Hostname attached to the channel, verified via DNS | `domain` + `domainStatus`; requests are resolved from the `Host` header and only a **verified + live** domain is served |
+| Custom domain | Hostname attached to the channel, verified via DNS | Random token published at `_storepoint-challenge.<domain>`, automated TXT lookup, `domain` + `domainStatus`; only a **verified + live** domain is served |
 | Themes | Theme editor with accent, layout, typography | Per-storefront theme JSON: accent, light/dark, font, grid/list, hero copy, announcement banner |
 | White labelling | Remove platform branding, add own logo/footer/contacts | Logo, footer, support contacts, and a `whiteLabel` switch that removes the platform line |
-| Product listing | Per-channel publication and channel prices | `products.onlinePublished`; storefront price = catalogue `sellCents` (cost is never exposed) |
+| Product listing | Per-channel publication, prices, and media | `products.onlinePublished`, `onlinePriceCents` override, and up to 3 small images per product (cost is never exposed) |
 | Checkout | Hosted, provider-orchestrated payment | OpenPay (`@fiatden/openpay`) hosted charge, created server-side with an idempotency key |
 | Payment confirmation | Signed webhooks, retries, idempotent fulfilment | Signed webhook verified with the SDK, order confirmation idempotent per order |
-| Orders | Separate online-order queue feeding inventory | `storefront_orders` + items; a paid order creates a normal `sale` atomically |
-| Inventory | Reserve on order, decrement on fulfilment | Stock is validated when the order is placed and decremented atomically when it is paid |
+| Orders | Separate online-order queue with fulfilment and tracking | `storefront_orders` + items; a paid order creates a normal `sale` atomically; staff mark fulfilment and attach tracking |
+| Inventory | Reserve on order, decrement on fulfilment | Expiring holds at checkout (available vs on-hand), consumed on payment and released on cancellation/expiry |
 | Accounting | Online orders post to the same ledger | Paid orders post through the existing finance ledger exactly like POS sales |
 | Tax/shipping | Configurable rates and thresholds | Pickup/delivery, flat delivery rate, free-delivery threshold, delivery note |
+| SEO | Canonical URLs, structured data, sitemap | Per-storefront metadata, JSON-LD offers, live-storefront sitemap, and robots rules that exclude the staff app |
 | Multi-tenancy | Hard isolation per shop | Every query is `storeId`-scoped; public reads return only published, public fields |
 
 ---
@@ -60,9 +61,14 @@ customer adds to cart
             finance ledger credited
 ```
 
-- A **paid** order and its sale are written in **one SQLite transaction**. If the
-  stock check or ledger posting fails, the order stays unpaid and the webhook
-  returns `5xx` so the provider retries.
+- Placing an order creates an **expiring stock hold** for each tracked line (default
+  30 minutes, configurable 1–240). Availability is `on-hand − active holds`, so two
+  shoppers cannot buy the same last unit while both are paying.
+- A **paid** order and its sale are written in **one SQLite transaction**. The hold is
+  consumed in the same transaction; if the stock check or ledger posting fails, the
+  order stays unpaid, the hold stays active, and the webhook returns `5xx` so the
+  provider retries. Cancelling or failing an order releases the hold, and expired
+  holds are swept lazily plus periodically by the sync worker.
 - Confirmation is **idempotent per order**: retries or duplicate webhooks never
   double-sell or double-post.
 - Online payments credit the **mobile / online POS** finance account; manual
@@ -121,8 +127,15 @@ captured payload cannot be replayed.
 1. Add an `A` record (server IP) or `CNAME` (app host) for the domain.
 2. Ensure the reverse proxy serves this app for that hostname and preserves the
    original `Host` header.
-3. Enter the domain on the storefront screen and set verification to
-   **Verified** once DNS resolves.
+3. Enter the domain on the storefront screen and save. A random token is generated.
+4. Publish a TXT record named `_storepoint-challenge.<domain>` whose value is the
+   token shown on the screen.
+5. Click **Check DNS now**. The server resolves the TXT record and compares it to the
+   stored token; a match marks the domain **Verified** with a timestamp.
+
+Changing the domain issues a new token and resets verification. A previously
+verified domain stays verified through transient DNS failures until the hostname
+is changed, so a resolver blip cannot take the shop offline.
 
 The proxy rewrites root requests on a non-app hostname to the domain resolver.
 The resolver serves a storefront only when its domain is verified and the
@@ -136,14 +149,19 @@ Migration `0016_storefronts` adds:
 
 | Table / column | Purpose |
 |---|---|
-| `storefronts` | One row per store: slug, status, domain, domain status, theme/branding/payment/shipping/SEO JSON |
-| `storefront_orders` | Customer orders with server-calculated totals, payment references, sale link, and status |
+| `storefronts` | One row per store: slug, status, domain, domain status, TXT verification token/timestamps, theme/branding/payment/shipping/SEO JSON |
+| `storefront_orders` | Customer orders with server-calculated totals, payment references, sale link, status, fulfilment and tracking |
 | `storefront_order_items` | Immutable price/quantity snapshot per order line |
+| `storefront_stock_reservations` | Expiring holds per order line (`active` → `consumed` / `released` / `expired`) |
 | `products.onlinePublished` | Per-product publication switch for the storefront |
+| `products.onlinePriceCents` | Optional storefront price override (null = catalogue price) |
+| `products.onlineImagesJson` | Up to three small data-URL images for the public listing |
 
 Storefront, order, and order-item writes are queued through the existing Mongo
 outbox (`Storefront`, `StorefrontOrder`, `StorefrontOrderItem`), so the cloud
-view stays in step even after an offline period.
+view stays in step even after an offline period. Stock reservations are
+operational state local to SQLite (like rate limits): they expire quickly and
+are swept lazily and by the sync worker.
 
 ---
 
@@ -171,7 +189,28 @@ npm run typecheck:scripts
 ```
 
 The storefront test covers storefront provisioning and slug uniqueness, domain
-normalisation/verification gating, public product filtering (no cost leak),
-server-side pricing and shipping, stock checks, manual and online payment
-fulfilment, idempotency, cancellation, tenant isolation, signature
-verification, and outbox collections.
+normalisation and TXT verification (matching, mismatching, and missing records),
+public product filtering (no cost leak), online price overrides and media,
+server-side pricing and shipping, expiring holds and release on cancellation,
+oversell prevention, manual and online payment fulfilment (including that the
+sale total matches the channel price), fulfilment/tracking, idempotency, tenant
+isolation, signature verification, and outbox collections.
+
+## Enterprise gaps still open
+
+These are deliberately not implemented yet, so the next iteration has a clear
+scope:
+
+- **Customer notifications** — order confirmation, payment receipt, and dispatch
+  email/SMS need an email or SMS provider and a template/queue system.
+- **Tax** — prices are currently tax-free. VAT/sales-tax modes require a rate
+  model, inclusive/exclusive pricing, and tax lines on orders and sales.
+- **Variants and options** — products are single-SKU; size/colour variants need a
+  variant table and variant-level stock.
+- **Shipping zones and rates** — one flat rate plus a free-delivery threshold;
+  weight- or destination-based zones are future work.
+- **Multi-currency presentment** — orders settle in the store currency; OpenPay's
+  currency switching and FX are not wired into storefront totals.
+- **Discount codes and abandoned-cart recovery** — no promotions engine yet.
+- **Automated TLS and host routing** — the reverse proxy must terminate TLS for a
+  custom domain; certificate automation is deployment-specific.

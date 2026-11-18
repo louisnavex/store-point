@@ -17,9 +17,19 @@ export async function generateMetadata(): Promise<Metadata> {
   if (!storefront) return { title: 'Store not found' };
   const store = storesRepo.byId(storefront.storeId);
   const config = storefrontConfig(storefront, store?.name ?? 'Store');
+  const url = storefront.domain ? `https://${storefront.domain}` : undefined;
+  const title = config.seo.title || config.branding.displayName;
   return {
-    title: config.seo.title || config.branding.displayName,
+    title,
     description: config.seo.description,
+    ...(url ? { alternates: { canonical: url } } : {}),
+    openGraph: {
+      title,
+      description: config.seo.description,
+      ...(url ? { url } : {}),
+      siteName: config.branding.displayName,
+      type: 'website',
+    },
   };
 }
 

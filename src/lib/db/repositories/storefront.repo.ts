@@ -29,6 +29,7 @@ import { newId } from '../../ids';
 import { writeTx } from './_tx';
 import { salesRepo } from './sales.repo';
 import { productsRepo } from './products.repo';
+import { newDomainVerificationToken } from '../../storefront/domain-verification';
 
 export interface StorefrontConfig {
   theme: StorefrontTheme;
@@ -101,6 +102,10 @@ export function defaultPayment(currency: string): StorefrontPayment {
     merchantId: '',
     publicKey: '',
     providerPreference: '',
+    // Checkout-start holds: long enough for a hosted payment, short enough that
+    // abandoned carts release stock quickly (same range as Shopify/Stripe
+    // checkout sessions).
+    inventoryHoldMinutes: 30,
   };
 }
 
@@ -183,6 +188,62 @@ function itemsOutbox(items: StorefrontOrderItem[]) {
   }));
 }
 
+function parseImageList(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((value): value is string => typeof value === 'string').slice(0, 3)
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Release holds whose deadline passed. Operational state — not synced. */
+function expireReservationsInTx(d: DB, storeId?: string): number {
+  const now = nowISO();
+  const info = storeId
+    ? d
+        .prepare(
+          `UPDATE storefront_stock_reservations SET status='expired', releasedAt=?
+           WHERE storeId=? AND status='active' AND expiresAt <= ?`,
+        )
+        .run(now, storeId, now)
+    : d
+        .prepare(
+          `UPDATE storefront_stock_reservations SET status='expired', releasedAt=?
+           WHERE status='active' AND expiresAt <= ?`,
+        )
+        .run(now, now);
+  return info.changes;
+}
+
+function reservedQuantitiesInTx(d: DB, storeId: string): Map<string, number> {
+  const now = nowISO();
+  const rows = d
+    .prepare<[string, string], { productId: string; qty: number }>(
+      `SELECT productId, SUM(qty) AS qty FROM storefront_stock_reservations
+       WHERE storeId=? AND status='active' AND expiresAt > ?
+       GROUP BY productId`,
+    )
+    .all(storeId, now);
+  return new Map(rows.map((row) => [row.productId, Number(row.qty)]));
+}
+
+function consumeReservationsInTx(d: DB, orderId: string): void {
+  d.prepare(
+    `UPDATE storefront_stock_reservations SET status='consumed', releasedAt=?
+     WHERE orderId=? AND status='active'`,
+  ).run(nowISO(), orderId);
+}
+
+function releaseReservationsInTx(d: DB, orderId: string, status: 'released' | 'expired'): void {
+  d.prepare(
+    `UPDATE storefront_stock_reservations SET status=?, releasedAt=?
+     WHERE orderId=? AND status='active'`,
+  ).run(status, nowISO(), orderId);
+}
+
 function orderItemsInTx(d: DB, orderId: string): StorefrontOrderItem[] {
   return d
     .prepare<[string], StorefrontOrderItem>(
@@ -202,7 +263,25 @@ export const storefrontRepo = {
       const existing = d
         .prepare<[string], Storefront>('SELECT * FROM storefronts WHERE storeId=?')
         .get(storeId);
-      if (existing) return { result: existing, outbox: [] };
+      if (existing) {
+        if (existing.domain && !existing.domainVerificationToken) {
+          const next: Storefront = {
+            ...existing,
+            domainVerificationToken: newDomainVerificationToken(),
+            updatedAt: nowISO(),
+          };
+          d.prepare('UPDATE storefronts SET domainVerificationToken=?, updatedAt=? WHERE id=?').run(
+            next.domainVerificationToken,
+            next.updatedAt,
+            next.id,
+          );
+          return {
+            result: next,
+            outbox: [{ op: 'upsert', collection: 'Storefront', docId: next.id, payload: next }],
+          };
+        }
+        return { result: existing, outbox: [] };
+      }
 
       const store = d
         .prepare<[string], { name: string; slug: string; currency: string; brandJson: string }>(
@@ -240,6 +319,9 @@ export const storefrontRepo = {
         status: 'draft',
         domain: null,
         domainStatus: 'unverified',
+        domainVerificationToken: '',
+        domainVerifiedAt: null,
+        domainLastCheckedAt: null,
         themeJson: JSON.stringify(defaultTheme(store.name, brand.accent ?? '#0ea5e9')),
         brandingJson: JSON.stringify(
           defaultBranding(store.name, brand.tagline ?? '', brand.logoDataUrl ?? ''),
@@ -252,8 +334,8 @@ export const storefrontRepo = {
         updatedAt: now,
       };
       d.prepare(
-        `INSERT INTO storefronts(id,storeId,slug,status,domain,domainStatus,themeJson,brandingJson,paymentJson,shippingJson,seoJson,createdBy,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO storefronts(id,storeId,slug,status,domain,domainStatus,domainVerificationToken,domainVerifiedAt,domainLastCheckedAt,themeJson,brandingJson,paymentJson,shippingJson,seoJson,createdBy,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         storefront.id,
         storefront.storeId,
@@ -261,6 +343,9 @@ export const storefrontRepo = {
         storefront.status,
         storefront.domain,
         storefront.domainStatus,
+        storefront.domainVerificationToken,
+        storefront.domainVerifiedAt,
+        storefront.domainLastCheckedAt,
         storefront.themeJson,
         storefront.brandingJson,
         storefront.paymentJson,
@@ -338,15 +423,31 @@ export const storefrontRepo = {
 
       let domain = cur.domain;
       let domainStatus = input.domainStatus ?? cur.domainStatus;
+      let domainVerificationToken = cur.domainVerificationToken || '';
+      let domainVerifiedAt = cur.domainVerifiedAt;
+      let domainLastCheckedAt = cur.domainLastCheckedAt;
       if (input.domain !== undefined) {
         domain = normalizeDomain(input.domain);
         if (input.domain && !domain) {
           throw new Error('Enter a valid domain like shop.example.com.');
         }
-        // A changed hostname must be re-verified before it can serve traffic.
-        if (domain !== cur.domain) domainStatus = 'unverified';
+        // A changed hostname must be re-verified before it can serve traffic,
+        // and gets a brand-new token the old zone cannot satisfy.
+        if (domain !== cur.domain) {
+          domainStatus = 'unverified';
+          domainVerifiedAt = null;
+          domainLastCheckedAt = null;
+          domainVerificationToken = domain ? newDomainVerificationToken() : '';
+        }
       }
-      if (!domain) domainStatus = 'unverified';
+      if (!domain) {
+        domainStatus = 'unverified';
+        domainVerifiedAt = null;
+        domainLastCheckedAt = null;
+        domainVerificationToken = '';
+      } else if (!domainVerificationToken) {
+        domainVerificationToken = newDomainVerificationToken();
+      }
       if (domain && input.domain === undefined && input.domainStatus === undefined) {
         domainStatus = cur.domainStatus;
       }
@@ -374,6 +475,9 @@ export const storefrontRepo = {
         status: input.status ?? cur.status,
         domain,
         domainStatus,
+        domainVerificationToken,
+        domainVerifiedAt,
+        domainLastCheckedAt,
         themeJson: JSON.stringify(theme),
         brandingJson: JSON.stringify(branding),
         paymentJson: JSON.stringify(payment),
@@ -382,14 +486,18 @@ export const storefrontRepo = {
         updatedAt: now,
       };
       d.prepare(
-        `UPDATE storefronts SET slug=?, status=?, domain=?, domainStatus=?, themeJson=?,
-           brandingJson=?, paymentJson=?, shippingJson=?, seoJson=?, updatedAt=?
+        `UPDATE storefronts SET slug=?, status=?, domain=?, domainStatus=?,
+           domainVerificationToken=?, domainVerifiedAt=?, domainLastCheckedAt=?,
+           themeJson=?, brandingJson=?, paymentJson=?, shippingJson=?, seoJson=?, updatedAt=?
          WHERE id=?`,
       ).run(
         next.slug,
         next.status,
         next.domain,
         next.domainStatus,
+        next.domainVerificationToken,
+        next.domainVerifiedAt,
+        next.domainLastCheckedAt,
         next.themeJson,
         next.brandingJson,
         next.paymentJson,
@@ -405,16 +513,87 @@ export const storefrontRepo = {
     });
   },
 
-  /** Products listed publicly: active, published, and never cost fields. */
+  /**
+   * Products listed publicly: active, published, and never cost fields.
+   * `availableQty` excludes active checkout holds, while `stockQty` stays the
+   * physical on-hand count.
+   */
   publicProducts(storeId: string): PublicStorefrontProduct[] {
-    return getDB()
-      .prepare<[string], PublicStorefrontProduct>(
-        `SELECT id, sku, name, description, sellCents, stockQty, trackStock
-         FROM products
-         WHERE storeId=? AND deletedAt IS NULL AND active=1 AND onlinePublished=1
-         ORDER BY name COLLATE NOCASE ASC`,
+    const d = getDB();
+    expireReservationsInTx(d, storeId);
+    const rows = d
+      .prepare<[string, string], {
+        id: string;
+        sku: string;
+        name: string;
+        description: string;
+        priceCents: number;
+        stockQty: number;
+        trackStock: 0 | 1;
+        reservedQty: number;
+        onlineImagesJson: string;
+      }>(
+        `SELECT p.id, p.sku, p.name, p.description,
+                COALESCE(p.onlinePriceCents, p.sellCents) AS priceCents,
+                p.stockQty, p.trackStock, p.onlineImagesJson,
+                COALESCE((
+                  SELECT SUM(r.qty) FROM storefront_stock_reservations r
+                  WHERE r.storeId = p.storeId AND r.productId = p.id
+                    AND r.status = 'active' AND r.expiresAt > ?
+                ), 0) AS reservedQty
+         FROM products p
+         WHERE p.storeId=? AND p.deletedAt IS NULL AND p.active=1 AND p.onlinePublished=1
+         ORDER BY p.name COLLATE NOCASE ASC`,
       )
-      .all(storeId);
+      .all(nowISO(), storeId);
+    return rows.map((row) => ({
+      id: row.id,
+      sku: row.sku,
+      name: row.name,
+      description: row.description,
+      priceCents: Number(row.priceCents),
+      stockQty: Number(row.stockQty),
+      availableQty:
+        row.trackStock === 1
+          ? Math.max(0, Number(row.stockQty) - Number(row.reservedQty))
+          : Number(row.stockQty),
+      trackStock: row.trackStock,
+      images: parseImageList(row.onlineImagesJson),
+    }));
+  },
+
+  /** Release expired holds (called lazily and by maintenance scripts). */
+  sweepReservations(storeId?: string): number {
+    return expireReservationsInTx(getDB(), storeId);
+  },
+
+  /** Replace the storefront-only price override and image gallery. */
+  updateStorefrontProduct(
+    storeId: string,
+    productId: string,
+    input: { onlinePriceCents: number | null; images: string[] },
+  ): Product | undefined {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string, string], Product>(
+          'SELECT * FROM products WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, productId);
+      if (!cur) return { result: undefined, outbox: [] };
+      const next: Product = {
+        ...cur,
+        onlinePriceCents: input.onlinePriceCents,
+        onlineImagesJson: JSON.stringify(input.images),
+        updatedAt: nowISO(),
+      };
+      d.prepare(
+        'UPDATE products SET onlinePriceCents=?, onlineImagesJson=?, updatedAt=? WHERE storeId=? AND id=?',
+      ).run(next.onlinePriceCents, next.onlineImagesJson, next.updatedAt, storeId, productId);
+      return {
+        result: next,
+        outbox: [{ op: 'upsert', collection: 'Product', docId: productId, payload: next }],
+      };
+    });
   },
 
   setProductPublished(storeId: string, productId: string, published: boolean): Product | undefined {
@@ -450,17 +629,19 @@ export const storefrontRepo = {
           "SELECT * FROM storefronts WHERE id=? AND status='live'",
         )
         .get(input.storefrontId);
-      if (!storefront) throw new Error('This storefront is not open right now.');
-
-      const store = d
+      if (!storefront) throw new Error('This storefront is not open right now.');      const store = d
         .prepare<[string], { id: string; currency: string; name: string }>(
           'SELECT id, currency, name FROM stores WHERE id=? AND deletedAt IS NULL',
         )
         .get(storefront.storeId);
       if (!store) throw new Error('Store not found.');
 
-      const config = storefrontConfig(storefront, store.name);        let subtotalCents = 0;
+      const config = storefrontConfig(storefront, store.name);
+      expireReservationsInTx(d, storefront.storeId);
+      const reserved = reservedQuantitiesInTx(d, storefront.storeId);
+      let subtotalCents = 0;
       const items: StorefrontOrderItem[] = [];
+      const reservable: Array<{ productId: string; qty: number }> = [];
 
       for (const line of input.lines) {
         if (!Number.isInteger(line.qty) || line.qty <= 0) {
@@ -474,11 +655,14 @@ export const storefrontRepo = {
           )
           .get(storefront.storeId, line.productId);
         if (!product) throw new Error('One of the products is no longer available.');
-        if (product.trackStock === 1 && product.stockQty < line.qty) {
-          throw new Error(`Only ${product.stockQty} of ${product.name} left in stock.`);
+        const available = product.stockQty - (reserved.get(product.id) ?? 0);
+        if (product.trackStock === 1 && available < line.qty) {
+          throw new Error(`Only ${Math.max(0, available)} of ${product.name} left in stock.`);
         }
-        const lineTotal = product.sellCents * line.qty;
+        const unitPriceCents = product.onlinePriceCents ?? product.sellCents;
+        const lineTotal = unitPriceCents * line.qty;
         subtotalCents += lineTotal;
+        if (product.trackStock === 1) reservable.push({ productId: product.id, qty: line.qty });
         items.push({
           id: newId(),
           storeId: storefront.storeId,
@@ -487,7 +671,7 @@ export const storefrontRepo = {
           productName: product.name,
           productSku: product.sku,
           qty: line.qty,
-          unitPriceCents: product.sellCents,
+          unitPriceCents,
           lineTotalCents: lineTotal,
         });
       }
@@ -538,14 +722,18 @@ export const storefrontRepo = {
         updatedAt: now,
         paidAt: null,
         cancelledAt: null,
+        fulfilledAt: null,
+        trackingNumber: '',
+        trackingUrl: '',
       };
 
       d.prepare(
         `INSERT INTO storefront_orders(id,storeId,storefrontId,number,customerName,customerEmail,
            customerPhone,fulfillment,shippingAddress,note,subtotalCents,shippingCents,totalCents,
            currency,paymentMode,paymentStatus,paymentProvider,paymentReference,paymentUrl,saleId,
-           status,idempotencyKey,createdAt,updatedAt,paidAt,cancelledAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           status,idempotencyKey,createdAt,updatedAt,paidAt,cancelledAt,
+           fulfilledAt,trackingNumber,trackingUrl)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         order.id,
         order.storeId,
@@ -573,6 +761,9 @@ export const storefrontRepo = {
         order.updatedAt,
         order.paidAt,
         order.cancelledAt,
+        order.fulfilledAt,
+        order.trackingNumber,
+        order.trackingUrl,
       );
 
       const itemStmt = d.prepare(
@@ -592,6 +783,29 @@ export const storefrontRepo = {
           item.unitPriceCents,
           item.lineTotalCents,
         );
+      }
+
+      // Reserve the tracked lines until payment (or expiry), so a second
+      // shopper cannot buy stock that is already in someone's checkout.
+      if (reservable.length > 0) {
+        const holdMinutes = Math.min(240, Math.max(1, Number(config.payment.inventoryHoldMinutes) || 30));
+        const expiresAt = new Date(Date.now() + holdMinutes * 60_000).toISOString();
+        const reserveStmt = d.prepare(
+          `INSERT INTO storefront_stock_reservations(id,storeId,storefrontId,orderId,productId,qty,status,expiresAt,createdAt)
+           VALUES(?,?,?,?,?,?,'active',?,?)`,
+        );
+        for (const line of reservable) {
+          reserveStmt.run(
+            newId(),
+            storefront.storeId,
+            storefront.id,
+            order.id,
+            line.productId,
+            line.qty,
+            expiresAt,
+            now,
+          );
+        }
       }
 
       return {
@@ -655,10 +869,44 @@ export const storefrontRepo = {
       const items = orderItemsInTx(d, order.id);
       if (items.length === 0) throw new Error('This order has no items.');
 
+      // Payment can arrive after the checkout hold expired. Re-check
+      // availability and re-establish the hold atomically instead of taking
+      // stock that another active checkout is holding.
+      const staleHolds = d
+        .prepare<[string], { productId: string; qty: number; status: string }>(
+          'SELECT productId, qty, status FROM storefront_stock_reservations WHERE orderId=?',
+        )
+        .all(order.id)
+        .filter((hold) => hold.status !== 'active');
+      if (staleHolds.length > 0) {
+        const reservedElsewhere = reservedQuantitiesInTx(d, order.storeId);
+        for (const hold of staleHolds) {
+          const product = d
+            .prepare<[string, string], { name: string; stockQty: number; trackStock: 0 | 1 }>(
+              'SELECT name, stockQty, trackStock FROM products WHERE storeId=? AND id=?',
+            )
+            .get(order.storeId, hold.productId);
+          if (!product || product.trackStock !== 1) continue;
+          const available = product.stockQty - (reservedElsewhere.get(hold.productId) ?? 0);
+          if (available < hold.qty) {
+            throw new Error(`Insufficient stock for ${product.name} after the checkout hold expired.`);
+          }
+        }
+        d.prepare(
+          `UPDATE storefront_stock_reservations
+           SET status='active', expiresAt=?, releasedAt=NULL
+           WHERE orderId=? AND status='expired'`,
+        ).run(new Date(Date.now() + 10 * 60_000).toISOString(), order.id);
+      }
+
       const storefront = d
         .prepare<[string], Storefront>('SELECT * FROM storefronts WHERE id=?')
         .get(order.storefrontId);
       if (!storefront) throw new Error('Storefront not found.');
+
+      // Convert the checkout hold into a committed sale. If the checkout fails,
+      // the outer transaction rolls back and the hold stays active until expiry.
+      consumeReservationsInTx(d, order.id);
 
       const method: PaymentMethod = order.paymentMode === 'online' ? 'mobile' : 'cash';
       // salesRepo.checkout re-validates stock, decrements inventory, writes the
@@ -667,7 +915,13 @@ export const storefrontRepo = {
         storeId: order.storeId,
         cashierId: input.actorId ?? storefront.createdBy,
         customerId: null,
-        lines: items.map((item) => ({ productId: item.productId, qty: item.qty })),
+        // Carry the channel price into the sale so order totals, stock, and the
+        // finance ledger agree even when the storefront price differs.
+        lines: items.map((item) => ({
+          productId: item.productId,
+          qty: item.qty,
+          unitPriceCents: item.unitPriceCents,
+        })),
         paymentMethod: method,
         note: `Storefront order ${order.number}`,
         idempotencyKey: `storefront:${order.id}`,
@@ -709,6 +963,7 @@ export const storefrontRepo = {
         .get(orderId);
       if (!order) throw new Error('Order not found.');
       if (order.status !== 'pending') return { result: order, outbox: [] };
+      releaseReservationsInTx(d, order.id, 'released');
       const now = nowISO();
       const next: StorefrontOrder = {
         ...order,
@@ -734,6 +989,7 @@ export const storefrontRepo = {
         .get(storeId, orderId);
       if (!order) throw new Error('Order not found.');
       if (order.status !== 'pending') throw new Error('Only unpaid orders can be cancelled.');
+      releaseReservationsInTx(d, order.id, 'released');
       const now = nowISO();
       const next: StorefrontOrder = {
         ...order,
@@ -747,6 +1003,90 @@ export const storefrontRepo = {
       ).run(next.status, next.paymentStatus, next.cancelledAt, next.updatedAt, next.id);
       return { result: next, outbox: [orderOutbox(next)] };
     });
+  },
+
+  /** Record an automated DNS check and update the verification state. */
+  recordDomainCheck(storeId: string, verified: boolean): Storefront {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string], Storefront>('SELECT * FROM storefronts WHERE storeId=?')
+        .get(storeId);
+      if (!cur) throw new Error('Storefront not found.');
+      const now = nowISO();
+      const next: Storefront = {
+        ...cur,
+        domainVerificationToken: cur.domainVerificationToken || newDomainVerificationToken(),
+        domainStatus: verified
+          ? 'verified'
+          : cur.domainStatus === 'verified'
+            ? 'verified'
+            : 'pending',
+        domainVerifiedAt: verified ? (cur.domainVerifiedAt ?? now) : cur.domainVerifiedAt,
+        domainLastCheckedAt: now,
+        updatedAt: now,
+      };
+      d.prepare(
+        `UPDATE storefronts SET domainVerificationToken=?, domainStatus=?, domainVerifiedAt=?,
+           domainLastCheckedAt=?, updatedAt=? WHERE id=?`,
+      ).run(
+        next.domainVerificationToken,
+        next.domainStatus,
+        next.domainVerifiedAt,
+        next.domainLastCheckedAt,
+        next.updatedAt,
+        next.id,
+      );
+      return {
+        result: next,
+        outbox: [{ op: 'upsert', collection: 'Storefront', docId: next.id, payload: next }],
+      };
+    });
+  },
+
+  /** Mark a paid order fulfilled and attach manual tracking details. */
+  fulfillOrder(
+    storeId: string,
+    orderId: string,
+    input: { trackingNumber?: string; trackingUrl?: string },
+  ): StorefrontOrder {
+    return writeTx((d) => {
+      const order = d
+        .prepare<[string, string], StorefrontOrder>(
+          'SELECT * FROM storefront_orders WHERE storeId=? AND id=?',
+        )
+        .get(storeId, orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.status !== 'paid') throw new Error('Only paid orders can be fulfilled.');
+      const now = nowISO();
+      const next: StorefrontOrder = {
+        ...order,
+        fulfilledAt: order.fulfilledAt ?? now,
+        trackingNumber: (input.trackingNumber ?? '').trim() || order.trackingNumber,
+        trackingUrl: (input.trackingUrl ?? '').trim() || order.trackingUrl,
+        updatedAt: now,
+      };
+      d.prepare(
+        'UPDATE storefront_orders SET fulfilledAt=?, trackingNumber=?, trackingUrl=?, updatedAt=? WHERE id=?',
+      ).run(next.fulfilledAt, next.trackingNumber, next.trackingUrl, next.updatedAt, next.id);
+      return { result: next, outbox: [orderOutbox(next)] };
+    });
+  },
+
+  /** Live storefronts, used by the sitemap. */
+  listLive(): Storefront[] {
+    return getDB()
+      .prepare<[], Storefront>("SELECT * FROM storefronts WHERE status='live' ORDER BY createdAt ASC")
+      .all();
+  },
+
+  /** Active holds for an order (used by operations tooling and tests). */
+  activeReservations(orderId: string): Array<{ productId: string; qty: number; expiresAt: string; status: string }> {
+    return getDB()
+      .prepare<[string], { productId: string; qty: number; expiresAt: string; status: string }>(
+        `SELECT productId, qty, expiresAt, status FROM storefront_stock_reservations
+         WHERE orderId=? ORDER BY createdAt ASC`,
+      )
+      .all(orderId);
   },
 
   listOrders(storeId: string, limit = 50): StorefrontOrder[] {
