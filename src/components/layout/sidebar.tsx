@@ -27,6 +27,7 @@ import {
   CreditCard,
   MessageSquare,
   Megaphone,
+  Globe,
 } from 'lucide-react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -82,6 +83,7 @@ const NAV: Item[] = [
   { href: '/reports/profit', label: 'Profit report', icon: Wallet, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER'] },
   { href: '/finance', label: 'Finance & accounts', icon: Landmark, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.FinanceRead },
   { href: '/users', label: 'Staff & roles', icon: ShoppingCart, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
+  { href: '/storefront', label: 'Online storefront', icon: Globe, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.StorefrontRead },
   { href: '/settings/brand', label: 'Store branding', icon: Palette, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
   { href: '/settings/audit', label: 'Audit log', icon: ShieldCheck, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
   { href: '/stores', label: 'Switch store', icon: Home, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },

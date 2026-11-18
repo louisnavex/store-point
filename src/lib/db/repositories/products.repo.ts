@@ -87,13 +87,14 @@ export const productsRepo = {
         lowStockThreshold: input.lowStockThreshold ?? 5,
         active: input.active === false ? 0 : 1,
         trackStock: input.trackStock === false ? 0 : 1,
+        onlinePublished: 1,
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
       };
       d.prepare(
-        `INSERT INTO products(id,storeId,sku,name,description,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO products(id,storeId,sku,name,description,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,onlinePublished,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         p.id,
         p.storeId,
@@ -106,6 +107,7 @@ export const productsRepo = {
         p.lowStockThreshold,
         p.active,
         p.trackStock,
+        p.onlinePublished,
         p.createdAt,
         p.updatedAt,
       );
@@ -220,6 +222,29 @@ export const productsRepo = {
       : getDB().prepare<[string, number], InventoryAudit>(
           'SELECT * FROM inventory_audit WHERE storeId=? ORDER BY createdAt DESC LIMIT ?',
         ).all(storeId, capped);
+  },
+
+  /** Publish or hide a product on the store's public storefront. */
+  setOnlinePublished(storeId: string, id: string, published: boolean): Product | undefined {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string, string], Product>(
+          'SELECT * FROM products WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, id);
+      if (!cur) return { result: undefined, outbox: [] };
+      const next: Product = { ...cur, onlinePublished: published ? 1 : 0, updatedAt: nowISO() };
+      d.prepare('UPDATE products SET onlinePublished=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        next.onlinePublished,
+        next.updatedAt,
+        storeId,
+        id,
+      );
+      return {
+        result: next,
+        outbox: [{ op: 'upsert', collection: 'Product', docId: id, payload: next }],
+      };
+    });
   },
 
   softDelete(storeId: string, id: string): void {

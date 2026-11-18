@@ -48,6 +48,10 @@ export const Permission = {
   ProcurementReceive: 'procurement:receive',
   /** Pay a supplier from a finance account (also needs FinanceTransactionWrite). */
   ProcurementPay: 'procurement:pay',
+  /** View the public storefront configuration and online orders. */
+  StorefrontRead: 'storefront:read',
+  /** Configure domain, theme, white-label, payments, and publish products. */
+  StorefrontManage: 'storefront:manage',
   SyncStatus: 'sync:status',
   MessagingRead: 'messaging:read',
   MessagingWrite: 'messaging:write',
@@ -89,6 +93,8 @@ export const ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     Permission.ProcurementManage,
     Permission.ProcurementReceive,
     Permission.ProcurementPay,
+    Permission.StorefrontRead,
+    Permission.StorefrontManage,
     Permission.MessagingRead,
     Permission.MessagingWrite,
     Permission.MessagingDirect,

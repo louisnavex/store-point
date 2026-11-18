@@ -936,6 +936,105 @@ export const MIGRATIONS: Migration[] = [
       END;
     `,
   },
+  {
+    // Storefront: one public, customer-facing channel per store. Products are
+    // listed online (`products.onlinePublished`), customers place orders with
+    // server-calculated prices, and a paid order becomes a normal sale (stock
+    // decrement + finance ledger posting) in the same transaction.
+    id: '0016_storefronts',
+    check: (d) => hasTable(d, 'storefronts')
+      && hasTable(d, 'storefront_orders')
+      && hasTable(d, 'storefront_order_items')
+      && hasColumn(d, 'products', 'onlinePublished')
+      && hasIndex(d, 'idx_storefronts_slug')
+      && hasIndex(d, 'idx_storefronts_domain')
+      && hasIndex(d, 'idx_storefront_orders_store_created')
+      && hasIndex(d, 'idx_storefront_orders_number')
+      && hasIndex(d, 'idx_storefront_order_items_order'),
+    sql: `
+      ALTER TABLE products ADD COLUMN onlinePublished INTEGER NOT NULL DEFAULT 1;
+
+      CREATE TABLE IF NOT EXISTS storefronts (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL UNIQUE,
+        slug TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'draft',
+        domain TEXT,
+        domainStatus TEXT NOT NULL DEFAULT 'unverified',
+        themeJson TEXT NOT NULL DEFAULT '{}',
+        brandingJson TEXT NOT NULL DEFAULT '{}',
+        paymentJson TEXT NOT NULL DEFAULT '{}',
+        shippingJson TEXT NOT NULL DEFAULT '{}',
+        seoJson TEXT NOT NULL DEFAULT '{}',
+        createdBy TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(createdBy) REFERENCES users(id)
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_storefronts_slug
+        ON storefronts(slug COLLATE NOCASE);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_storefronts_domain
+        ON storefronts(domain COLLATE NOCASE) WHERE domain IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS storefront_orders (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        storefrontId TEXT NOT NULL,
+        number TEXT NOT NULL,
+        customerName TEXT NOT NULL,
+        customerEmail TEXT NOT NULL,
+        customerPhone TEXT NOT NULL DEFAULT '',
+        fulfillment TEXT NOT NULL DEFAULT 'pickup',
+        shippingAddress TEXT NOT NULL DEFAULT '',
+        note TEXT NOT NULL DEFAULT '',
+        subtotalCents INTEGER NOT NULL,
+        shippingCents INTEGER NOT NULL DEFAULT 0,
+        totalCents INTEGER NOT NULL,
+        currency TEXT NOT NULL,
+        paymentMode TEXT NOT NULL DEFAULT 'manual',
+        paymentStatus TEXT NOT NULL DEFAULT 'pending',
+        paymentProvider TEXT NOT NULL DEFAULT '',
+        paymentReference TEXT NOT NULL DEFAULT '',
+        paymentUrl TEXT NOT NULL DEFAULT '',
+        saleId TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        idempotencyKey TEXT,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        paidAt TEXT,
+        cancelledAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(storefrontId) REFERENCES storefronts(id) ON DELETE CASCADE,
+        FOREIGN KEY(saleId) REFERENCES sales(id),
+        UNIQUE(storefrontId, number)
+      );
+      CREATE INDEX IF NOT EXISTS idx_storefront_orders_store_created
+        ON storefront_orders(storeId, createdAt);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_storefront_orders_number
+        ON storefront_orders(storefrontId, number);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_storefront_orders_idempotency
+        ON storefront_orders(storefrontId, idempotencyKey)
+        WHERE idempotencyKey IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS storefront_order_items (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        orderId TEXT NOT NULL,
+        productId TEXT NOT NULL,
+        productName TEXT NOT NULL,
+        productSku TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        unitPriceCents INTEGER NOT NULL,
+        lineTotalCents INTEGER NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(orderId) REFERENCES storefront_orders(id) ON DELETE CASCADE,
+        FOREIGN KEY(productId) REFERENCES products(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_storefront_order_items_order
+        ON storefront_order_items(orderId);
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

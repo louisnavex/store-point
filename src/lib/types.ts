@@ -81,7 +81,13 @@ export type AuditAction =
   | 'procurement.order_place'
   | 'procurement.order_cancel'
   | 'procurement.receive'
-  | 'procurement.payment';
+  | 'procurement.payment'
+  | 'storefront.create'
+  | 'storefront.settings'
+  | 'storefront.status'
+  | 'storefront.product_publish'
+  | 'storefront.order_paid'
+  | 'storefront.order_cancel';
 
 export interface AuditEvent {
   id: string;
@@ -487,6 +493,8 @@ export interface Product {
   active: 0 | 1;
   /** 1 = inventoried physical item; 0 = service (no stock tracking). */
   trackStock: 0 | 1;
+  /** 1 = listed on this store's public storefront (defaults to on). */
+  onlinePublished: 0 | 1;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -555,6 +563,132 @@ export interface RefundItem {
   saleItemId: string;
   qty: number;
   refundCents: number;
+}
+
+// ---------------------------------------------------------------------------
+// Storefront: the public, customer-facing channel for one store
+// ---------------------------------------------------------------------------
+
+export type StorefrontStatus = 'draft' | 'live' | 'paused';
+export type StorefrontDomainStatus = 'unverified' | 'pending' | 'verified';
+export type StorefrontPaymentMode = 'online' | 'manual';
+export type StorefrontFulfillment = 'pickup' | 'delivery';
+export type StorefrontOrderStatus = 'pending' | 'paid' | 'cancelled';
+export type StorefrontPaymentStatus = 'pending' | 'paid' | 'failed' | 'cancelled';
+
+/** Visual configuration of the public storefront. */
+export interface StorefrontTheme {
+  mode: 'light' | 'dark';
+  accent: string;
+  font: 'sans' | 'serif' | 'mono';
+  layout: 'grid' | 'list';
+  heroHeadline: string;
+  heroSubhead: string;
+  bannerText: string;
+}
+
+/** Customer-facing identity, including white-label controls. */
+export interface StorefrontBranding {
+  displayName: string;
+  tagline: string;
+  logoDataUrl: string;
+  /** 1 = hide all "powered by" platform branding on the storefront. */
+  whiteLabel: 0 | 1;
+  footerText: string;
+  supportEmail: string;
+  supportPhone: string;
+}
+
+/** Checkout / payment settings. Secrets stay in env, never in this row. */
+export interface StorefrontPayment {
+  mode: StorefrontPaymentMode;
+  currency: string;
+  merchantId: string;
+  publicKey: string;
+  providerPreference: '' | 'paystack' | 'flutterwave' | 'korapay' | 'hyperswitch';
+}
+
+export interface StorefrontShipping {
+  deliveryEnabled: 0 | 1;
+  pickupEnabled: 0 | 1;
+  flatRateCents: number;
+  freeDeliveryOverCents: number;
+  note: string;
+}
+
+export interface StorefrontSeo {
+  title: string;
+  description: string;
+}
+
+/** One storefront per store; null domain means it is only served at /s/<slug>. */
+export interface Storefront {
+  id: string;
+  storeId: string;
+  slug: string;
+  status: StorefrontStatus;
+  domain: string | null;
+  domainStatus: StorefrontDomainStatus;
+  themeJson: string;
+  brandingJson: string;
+  paymentJson: string;
+  shippingJson: string;
+  seoJson: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StorefrontOrder {
+  id: string;
+  storeId: string;
+  storefrontId: string;
+  number: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  fulfillment: StorefrontFulfillment;
+  shippingAddress: string;
+  note: string;
+  subtotalCents: number;
+  shippingCents: number;
+  totalCents: number;
+  currency: string;
+  paymentMode: StorefrontPaymentMode;
+  paymentStatus: StorefrontPaymentStatus;
+  paymentProvider: string;
+  paymentReference: string;
+  paymentUrl: string;
+  saleId: string | null;
+  status: StorefrontOrderStatus;
+  idempotencyKey: string | null;
+  createdAt: string;
+  updatedAt: string;
+  paidAt: string | null;
+  cancelledAt: string | null;
+}
+
+export interface StorefrontOrderItem {
+  id: string;
+  storeId: string;
+  orderId: string;
+  productId: string;
+  productName: string;
+  productSku: string;
+  qty: number;
+  unitPriceCents: number;
+  lineTotalCents: number;
+}
+
+/** Product shape safe to render on the public storefront (never includes cost). */
+export interface PublicStorefrontProduct {
+  id: string;
+  sku: string;
+  name: string;
+  description: string;
+  sellCents: number;
+  stockQty: number;
+  trackStock: 0 | 1;
 }
 
 export interface OutboxRow {

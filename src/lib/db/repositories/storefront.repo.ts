@@ -1,0 +1,820 @@
+// Storefront repo — the public, customer-facing channel for one store.
+//
+// One storefront per store. It owns the storefront's identity (slug, custom
+// domain, theme, white-label branding), its payment/shipping settings, the
+// online product listing, and customer orders. Customer-facing reads return
+// only public product fields: cost prices never leave the tenant boundary.
+//
+// A paid order becomes a normal sale through salesRepo.checkout in the SAME
+// transaction, so stock and the finance ledger stay consistent with in-store
+// sales. Payment confirmation itself is idempotent per order.
+
+import type { Database as DB } from 'better-sqlite3';
+import { getDB } from '../sqlite';
+import {
+  nowISO,
+  type PaymentMethod,
+  type Product,
+  type PublicStorefrontProduct,
+  type Storefront,
+  type StorefrontBranding,
+  type StorefrontOrder,
+  type StorefrontOrderItem,
+  type StorefrontPayment,
+  type StorefrontSeo,
+  type StorefrontShipping,
+  type StorefrontTheme,
+} from '../../types';
+import { newId } from '../../ids';
+import { writeTx } from './_tx';
+import { salesRepo } from './sales.repo';
+import { productsRepo } from './products.repo';
+
+export interface StorefrontConfig {
+  theme: StorefrontTheme;
+  branding: StorefrontBranding;
+  payment: StorefrontPayment;
+  shipping: StorefrontShipping;
+  seo: StorefrontSeo;
+}
+
+function slugify(value: string): string {
+  return value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+}
+
+/** Accepts a hostname (optionally with a URL) and returns a bare lowercase host. */
+export function normalizeDomain(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const raw = value.trim().toLowerCase();
+  if (!raw) return null;
+  let host = raw;
+  try {
+    if (host.includes('://')) host = new URL(host).host;
+  } catch {
+    return null;
+  }
+  host = host.split('/')[0]?.split(':')[0] ?? '';
+  host = host.replace(/\.$/, '');
+  if (!host) return null;
+  // Hostnames only — no wildcards, paths, spaces, or credentials.
+  if (!/^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(host)) {
+    return null;
+  }
+  return host;
+}
+
+export function defaultTheme(storeName: string, accent = '#0ea5e9'): StorefrontTheme {
+  return {
+    mode: 'light',
+    accent,
+    font: 'sans',
+    layout: 'grid',
+    heroHeadline: `${storeName} — shop online`,
+    heroSubhead: 'Order for pickup or delivery. Secure checkout, same stock as the shop.',
+    bannerText: '',
+  };
+}
+
+export function defaultBranding(storeName: string, tagline = '', logoDataUrl = ''): StorefrontBranding {
+  return {
+    displayName: storeName,
+    tagline,
+    logoDataUrl,
+    whiteLabel: 0,
+    footerText: '',
+    supportEmail: '',
+    supportPhone: '',
+  };
+}
+
+export function defaultPayment(currency: string): StorefrontPayment {
+  return {
+    // Manual mode works without any payment keys: staff collect on delivery or
+    // in store and mark the order paid from the storefront admin screen.
+    mode: 'manual',
+    currency,
+    merchantId: '',
+    publicKey: '',
+    providerPreference: '',
+  };
+}
+
+export function defaultShipping(): StorefrontShipping {
+  return {
+    deliveryEnabled: 1,
+    pickupEnabled: 1,
+    flatRateCents: 0,
+    freeDeliveryOverCents: 0,
+    note: '',
+  };
+}
+
+export function defaultSeo(storeName: string): StorefrontSeo {
+  return {
+    title: `${storeName} — online store`,
+    description: `Shop ${storeName} online.`,
+  };
+}
+
+function parseJson<T>(raw: string, fallback: T): T {
+  try {
+    const parsed = JSON.parse(raw) as Partial<T>;
+    return { ...fallback, ...parsed };
+  } catch {
+    return fallback;
+  }
+}
+
+/** Parse the JSON settings columns with defaults filled in. */
+export function storefrontConfig(storefront: Storefront, storeName = 'Store'): StorefrontConfig {
+  return {
+    theme: parseJson(storefront.themeJson, defaultTheme(storeName)),
+    branding: parseJson(storefront.brandingJson, defaultBranding(storeName)),
+    payment: parseJson(storefront.paymentJson, defaultPayment('USD')),
+    shipping: parseJson(storefront.shippingJson, defaultShipping()),
+    seo: parseJson(storefront.seoJson, defaultSeo(storeName)),
+  };
+}
+
+export interface UpdateStorefrontInput {
+  slug?: string;
+  status?: Storefront['status'];
+  domain?: string | null;
+  domainStatus?: Storefront['domainStatus'];
+  theme?: Partial<StorefrontTheme>;
+  branding?: Partial<StorefrontBranding>;
+  payment?: Partial<StorefrontPayment>;
+  shipping?: Partial<StorefrontShipping>;
+  seo?: Partial<StorefrontSeo>;
+}
+
+export interface CreateStorefrontOrderInput {
+  storefrontId: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone?: string;
+  fulfillment: StorefrontOrder['fulfillment'];
+  shippingAddress?: string;
+  note?: string;
+  lines: Array<{ productId: string; qty: number }>;
+  idempotencyKey?: string | null;
+}
+
+export interface CreateStorefrontOrderResult {
+  order: StorefrontOrder;
+  items: StorefrontOrderItem[];
+}
+
+function orderOutbox(order: StorefrontOrder) {
+  return { op: 'upsert' as const, collection: 'StorefrontOrder', docId: order.id, payload: order };
+}
+
+function itemsOutbox(items: StorefrontOrderItem[]) {
+  return items.map((item) => ({
+    op: 'upsert' as const,
+    collection: 'StorefrontOrderItem',
+    docId: item.id,
+    payload: item,
+  }));
+}
+
+function orderItemsInTx(d: DB, orderId: string): StorefrontOrderItem[] {
+  return d
+    .prepare<[string], StorefrontOrderItem>(
+      'SELECT * FROM storefront_order_items WHERE orderId=? ORDER BY rowid ASC',
+    )
+    .all(orderId);
+}
+
+/** Generate a customer-facing order number that is unique per storefront. */
+function orderNumber(now: string, id: string): string {
+  return `SO-${now.replace(/\D/g, '').slice(0, 12)}-${id.slice(-4).toUpperCase()}`;
+}
+
+export const storefrontRepo = {
+  ensureForStore(storeId: string, actorId: string): Storefront {
+    return writeTx((d) => {
+      const existing = d
+        .prepare<[string], Storefront>('SELECT * FROM storefronts WHERE storeId=?')
+        .get(storeId);
+      if (existing) return { result: existing, outbox: [] };
+
+      const store = d
+        .prepare<[string], { name: string; slug: string; currency: string; brandJson: string }>(
+          'SELECT name, slug, currency, brandJson FROM stores WHERE id=? AND deletedAt IS NULL',
+        )
+        .get(storeId);
+      if (!store) throw new Error('Store not found.');
+
+      let brand: { accent?: string; tagline?: string; logoDataUrl?: string } = {};
+      try {
+        brand = JSON.parse(store.brandJson) as typeof brand;
+      } catch {
+        brand = {};
+      }
+
+      // A store's public slug is derived from its store slug, then made unique
+      // across the platform because storefronts are addressed by slug globally.
+      const base = slugify(store.slug || store.name) || 'store';
+      let slug = base;
+      let suffix = 1;
+      const taken = d.prepare<[string], { id: string }>(
+        'SELECT id FROM storefronts WHERE slug = ? COLLATE NOCASE',
+      );
+      // `by-domain` is the proxy's internal custom-domain resolver route.
+      while (slug === 'by-domain' || taken.get(slug)) {
+        suffix += 1;
+        slug = `${base}-${suffix}`;
+      }
+
+      const now = nowISO();
+      const storefront: Storefront = {
+        id: newId(),
+        storeId,
+        slug,
+        status: 'draft',
+        domain: null,
+        domainStatus: 'unverified',
+        themeJson: JSON.stringify(defaultTheme(store.name, brand.accent ?? '#0ea5e9')),
+        brandingJson: JSON.stringify(
+          defaultBranding(store.name, brand.tagline ?? '', brand.logoDataUrl ?? ''),
+        ),
+        paymentJson: JSON.stringify(defaultPayment(store.currency)),
+        shippingJson: JSON.stringify(defaultShipping()),
+        seoJson: JSON.stringify(defaultSeo(store.name)),
+        createdBy: actorId,
+        createdAt: now,
+        updatedAt: now,
+      };
+      d.prepare(
+        `INSERT INTO storefronts(id,storeId,slug,status,domain,domainStatus,themeJson,brandingJson,paymentJson,shippingJson,seoJson,createdBy,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        storefront.id,
+        storefront.storeId,
+        storefront.slug,
+        storefront.status,
+        storefront.domain,
+        storefront.domainStatus,
+        storefront.themeJson,
+        storefront.brandingJson,
+        storefront.paymentJson,
+        storefront.shippingJson,
+        storefront.seoJson,
+        storefront.createdBy,
+        storefront.createdAt,
+        storefront.updatedAt,
+      );
+      return {
+        result: storefront,
+        outbox: [
+          { op: 'upsert', collection: 'Storefront', docId: storefront.id, payload: storefront },
+        ],
+      };
+    });
+  },
+
+  byStoreId(storeId: string): Storefront | undefined {
+    return getDB()
+      .prepare<[string], Storefront>('SELECT * FROM storefronts WHERE storeId=?')
+      .get(storeId);
+  },
+
+  bySlug(slug: string): Storefront | undefined {
+    return getDB()
+      .prepare<[string], Storefront>('SELECT * FROM storefronts WHERE slug = ? COLLATE NOCASE')
+      .get(slug.trim());
+  },
+
+  /** Only a live storefront is publicly addressable by slug. */
+  publicBySlug(slug: string): Storefront | undefined {
+    return getDB()
+      .prepare<[string], Storefront>(
+        "SELECT * FROM storefronts WHERE slug = ? COLLATE NOCASE AND status='live'",
+      )
+      .get(slug.trim());
+  },
+
+  /**
+   * Resolve a custom domain. Serving requires both a live storefront and a
+   * verified domain so an unverified hostname can never impersonate a store.
+   */
+  publicByDomain(domain: string): Storefront | undefined {
+    const host = normalizeDomain(domain);
+    if (!host) return undefined;
+    return getDB()
+      .prepare<[string], Storefront>(
+        `SELECT * FROM storefronts
+         WHERE domain = ? COLLATE NOCASE AND domainStatus='verified' AND status='live'`,
+      )
+      .get(host);
+  },
+
+  update(storeId: string, input: UpdateStorefrontInput): Storefront {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string], Storefront>('SELECT * FROM storefronts WHERE storeId=?')
+        .get(storeId);
+      if (!cur) throw new Error('Storefront not found.');
+      const now = nowISO();
+
+      let slug = cur.slug;
+      if (input.slug !== undefined) {
+        slug = slugify(input.slug);
+        if (slug.length < 2) throw new Error('Storefront address must be at least 2 characters.');
+        if (slug === 'by-domain') throw new Error('That storefront address is reserved.');
+        const conflict = d
+          .prepare<[string, string], { id: string }>(
+            'SELECT id FROM storefronts WHERE slug = ? COLLATE NOCASE AND id != ?',
+          )
+          .get(slug, cur.id);
+        if (conflict) throw new Error('That storefront address is already taken.');
+      }
+
+      let domain = cur.domain;
+      let domainStatus = input.domainStatus ?? cur.domainStatus;
+      if (input.domain !== undefined) {
+        domain = normalizeDomain(input.domain);
+        if (input.domain && !domain) {
+          throw new Error('Enter a valid domain like shop.example.com.');
+        }
+        // A changed hostname must be re-verified before it can serve traffic.
+        if (domain !== cur.domain) domainStatus = 'unverified';
+      }
+      if (!domain) domainStatus = 'unverified';
+      if (domain && input.domain === undefined && input.domainStatus === undefined) {
+        domainStatus = cur.domainStatus;
+      }
+
+      const config = storefrontConfig(cur);
+      const theme = { ...config.theme, ...(input.theme ?? {}) };
+      const branding = { ...config.branding, ...(input.branding ?? {}) };
+      const payment = { ...config.payment, ...(input.payment ?? {}) };
+      const shipping = { ...config.shipping, ...(input.shipping ?? {}) };
+      const seo = { ...config.seo, ...(input.seo ?? {}) };
+      if (input.theme?.accent !== undefined) theme.accent = input.theme.accent;
+      if (input.branding?.whiteLabel !== undefined) {
+        branding.whiteLabel = input.branding.whiteLabel === 1 ? 1 : 0;
+      }
+      if (input.shipping?.deliveryEnabled !== undefined) {
+        shipping.deliveryEnabled = input.shipping.deliveryEnabled === 1 ? 1 : 0;
+      }
+      if (input.shipping?.pickupEnabled !== undefined) {
+        shipping.pickupEnabled = input.shipping.pickupEnabled === 1 ? 1 : 0;
+      }
+
+      const next: Storefront = {
+        ...cur,
+        slug,
+        status: input.status ?? cur.status,
+        domain,
+        domainStatus,
+        themeJson: JSON.stringify(theme),
+        brandingJson: JSON.stringify(branding),
+        paymentJson: JSON.stringify(payment),
+        shippingJson: JSON.stringify(shipping),
+        seoJson: JSON.stringify(seo),
+        updatedAt: now,
+      };
+      d.prepare(
+        `UPDATE storefronts SET slug=?, status=?, domain=?, domainStatus=?, themeJson=?,
+           brandingJson=?, paymentJson=?, shippingJson=?, seoJson=?, updatedAt=?
+         WHERE id=?`,
+      ).run(
+        next.slug,
+        next.status,
+        next.domain,
+        next.domainStatus,
+        next.themeJson,
+        next.brandingJson,
+        next.paymentJson,
+        next.shippingJson,
+        next.seoJson,
+        next.updatedAt,
+        next.id,
+      );
+      return {
+        result: next,
+        outbox: [{ op: 'upsert', collection: 'Storefront', docId: next.id, payload: next }],
+      };
+    });
+  },
+
+  /** Products listed publicly: active, published, and never cost fields. */
+  publicProducts(storeId: string): PublicStorefrontProduct[] {
+    return getDB()
+      .prepare<[string], PublicStorefrontProduct>(
+        `SELECT id, sku, name, description, sellCents, stockQty, trackStock
+         FROM products
+         WHERE storeId=? AND deletedAt IS NULL AND active=1 AND onlinePublished=1
+         ORDER BY name COLLATE NOCASE ASC`,
+      )
+      .all(storeId);
+  },
+
+  setProductPublished(storeId: string, productId: string, published: boolean): Product | undefined {
+    return productsRepo.setOnlinePublished(storeId, productId, published);
+  },
+
+  /**
+   * Create a pending customer order. Prices, shipping, and stock are computed
+   * server-side from the published catalog — the request only supplies
+   * product ids and quantities.
+   */
+  createOrder(input: CreateStorefrontOrderInput): CreateStorefrontOrderResult {
+    if (input.lines.length === 0) throw new Error('Your cart is empty.');
+    if (input.lines.length > 50) throw new Error('Too many different products in one order.');
+
+    if (input.idempotencyKey) {
+      const existing = getDB()
+        .prepare<[string, string], StorefrontOrder>(
+          'SELECT * FROM storefront_orders WHERE storefrontId=? AND idempotencyKey=?',
+        )
+        .get(input.storefrontId, input.idempotencyKey);
+      if (existing) {
+        return { order: existing, items: orderItemsInTx(getDB(), existing.id) };
+      }
+    }
+
+    const orderId = newId();
+    const now = nowISO();
+
+    return writeTx((d) => {
+      const storefront = d
+        .prepare<[string], Storefront>(
+          "SELECT * FROM storefronts WHERE id=? AND status='live'",
+        )
+        .get(input.storefrontId);
+      if (!storefront) throw new Error('This storefront is not open right now.');
+
+      const store = d
+        .prepare<[string], { id: string; currency: string; name: string }>(
+          'SELECT id, currency, name FROM stores WHERE id=? AND deletedAt IS NULL',
+        )
+        .get(storefront.storeId);
+      if (!store) throw new Error('Store not found.');
+
+      const config = storefrontConfig(storefront, store.name);        let subtotalCents = 0;
+      const items: StorefrontOrderItem[] = [];
+
+      for (const line of input.lines) {
+        if (!Number.isInteger(line.qty) || line.qty <= 0) {
+          throw new Error('Quantities must be whole numbers greater than zero.');
+        }
+        if (line.qty > 25) throw new Error('Maximum quantity per product is 25.');
+        const product = d
+          .prepare<[string, string], Product>(
+            `SELECT * FROM products
+             WHERE storeId=? AND id=? AND deletedAt IS NULL AND active=1 AND onlinePublished=1`,
+          )
+          .get(storefront.storeId, line.productId);
+        if (!product) throw new Error('One of the products is no longer available.');
+        if (product.trackStock === 1 && product.stockQty < line.qty) {
+          throw new Error(`Only ${product.stockQty} of ${product.name} left in stock.`);
+        }
+        const lineTotal = product.sellCents * line.qty;
+        subtotalCents += lineTotal;
+        items.push({
+          id: newId(),
+          storeId: storefront.storeId,
+          orderId,
+          productId: product.id,
+          productName: product.name,
+          productSku: product.sku,
+          qty: line.qty,
+          unitPriceCents: product.sellCents,
+          lineTotalCents: lineTotal,
+        });
+      }
+
+      if (input.fulfillment === 'delivery' && config.shipping.deliveryEnabled !== 1) {
+        throw new Error('This store does not offer delivery.');
+      }
+      if (input.fulfillment === 'pickup' && config.shipping.pickupEnabled !== 1) {
+        throw new Error('This store does not offer pickup.');
+      }
+      if (input.fulfillment === 'delivery' && (input.shippingAddress ?? '').trim().length < 6) {
+        throw new Error('Add a delivery address.');
+      }
+
+      let shippingCents = 0;
+      if (input.fulfillment === 'delivery') {
+        const freeOver = config.shipping.freeDeliveryOverCents;
+        const qualifiesFree = freeOver > 0 && subtotalCents >= freeOver;
+        shippingCents = qualifiesFree ? 0 : Math.max(0, config.shipping.flatRateCents);
+      }
+      const total = subtotalCents + shippingCents;
+      if (total <= 0) throw new Error('Order total must be greater than zero.');
+
+      const order: StorefrontOrder = {
+        id: orderId,
+        storeId: storefront.storeId,
+        storefrontId: storefront.id,
+        number: orderNumber(now, orderId),
+        customerName: input.customerName.trim(),
+        customerEmail: input.customerEmail.trim().toLowerCase(),
+        customerPhone: (input.customerPhone ?? '').trim(),
+        fulfillment: input.fulfillment,
+        shippingAddress: input.fulfillment === 'delivery' ? (input.shippingAddress ?? '').trim() : '',
+        note: (input.note ?? '').trim(),
+        subtotalCents,
+        shippingCents,
+        totalCents: total,
+        currency: store.currency,
+        paymentMode: config.payment.mode,
+        paymentStatus: 'pending',
+        paymentProvider: '',
+        paymentReference: '',
+        paymentUrl: '',
+        saleId: null,
+        status: 'pending',
+        idempotencyKey: input.idempotencyKey ?? null,
+        createdAt: now,
+        updatedAt: now,
+        paidAt: null,
+        cancelledAt: null,
+      };
+
+      d.prepare(
+        `INSERT INTO storefront_orders(id,storeId,storefrontId,number,customerName,customerEmail,
+           customerPhone,fulfillment,shippingAddress,note,subtotalCents,shippingCents,totalCents,
+           currency,paymentMode,paymentStatus,paymentProvider,paymentReference,paymentUrl,saleId,
+           status,idempotencyKey,createdAt,updatedAt,paidAt,cancelledAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        order.id,
+        order.storeId,
+        order.storefrontId,
+        order.number,
+        order.customerName,
+        order.customerEmail,
+        order.customerPhone,
+        order.fulfillment,
+        order.shippingAddress,
+        order.note,
+        order.subtotalCents,
+        order.shippingCents,
+        order.totalCents,
+        order.currency,
+        order.paymentMode,
+        order.paymentStatus,
+        order.paymentProvider,
+        order.paymentReference,
+        order.paymentUrl,
+        order.saleId,
+        order.status,
+        order.idempotencyKey,
+        order.createdAt,
+        order.updatedAt,
+        order.paidAt,
+        order.cancelledAt,
+      );
+
+      const itemStmt = d.prepare(
+        `INSERT INTO storefront_order_items(id,storeId,orderId,productId,productName,productSku,
+           qty,unitPriceCents,lineTotalCents)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      );
+      for (const item of items) {
+        itemStmt.run(
+          item.id,
+          item.storeId,
+          item.orderId,
+          item.productId,
+          item.productName,
+          item.productSku,
+          item.qty,
+          item.unitPriceCents,
+          item.lineTotalCents,
+        );
+      }
+
+      return {
+        result: { order, items },
+        outbox: [
+          orderOutbox(order),
+          ...itemsOutbox(items),
+        ],
+      };
+    });
+  },
+
+  /** Attach the OpenPay charge reference / redirect URL to a pending order. */
+  setPaymentIntent(
+    orderId: string,
+    input: { reference: string; url: string; provider: string },
+  ): StorefrontOrder {
+    return writeTx((d) => {
+      const order = d
+        .prepare<[string], StorefrontOrder>('SELECT * FROM storefront_orders WHERE id=?')
+        .get(orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.status !== 'pending') return { result: order, outbox: [] };
+      const next: StorefrontOrder = {
+        ...order,
+        paymentReference: input.reference,
+        paymentUrl: input.url,
+        paymentProvider: input.provider,
+        updatedAt: nowISO(),
+      };
+      d.prepare(
+        'UPDATE storefront_orders SET paymentReference=?, paymentUrl=?, paymentProvider=?, updatedAt=? WHERE id=?',
+      ).run(next.paymentReference, next.paymentUrl, next.paymentProvider, next.updatedAt, next.id);
+      return { result: next, outbox: [orderOutbox(next)] };
+    });
+  },
+
+  /**
+   * Confirm payment and turn the order into a real sale.
+   *
+   * The sale is created in a nested transaction inside this write, so the order
+   * status, stock decrement, sale record, and finance posting either all commit
+   * or all roll back. Confirmation is idempotent per order.
+   */
+  markPaid(input: {
+    orderId: string;
+    actorId?: string | null;
+    paymentReference?: string;
+    paymentProvider?: string;
+  }): StorefrontOrder {
+    return writeTx((d) => {
+      const order = d
+        .prepare<[string], StorefrontOrder>('SELECT * FROM storefront_orders WHERE id=?')
+        .get(input.orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.status === 'paid') return { result: order, outbox: [] };
+      if (order.status === 'cancelled') {
+        throw new Error('This order was cancelled and can no longer be paid.');
+      }
+
+      const items = orderItemsInTx(d, order.id);
+      if (items.length === 0) throw new Error('This order has no items.');
+
+      const storefront = d
+        .prepare<[string], Storefront>('SELECT * FROM storefronts WHERE id=?')
+        .get(order.storefrontId);
+      if (!storefront) throw new Error('Storefront not found.');
+
+      const method: PaymentMethod = order.paymentMode === 'online' ? 'mobile' : 'cash';
+      // salesRepo.checkout re-validates stock, decrements inventory, writes the
+      // sale + items, and posts the finance credit in one atomic nested write.
+      const checkout = salesRepo.checkout({
+        storeId: order.storeId,
+        cashierId: input.actorId ?? storefront.createdBy,
+        customerId: null,
+        lines: items.map((item) => ({ productId: item.productId, qty: item.qty })),
+        paymentMethod: method,
+        note: `Storefront order ${order.number}`,
+        idempotencyKey: `storefront:${order.id}`,
+      });
+
+      const now = nowISO();
+      const next: StorefrontOrder = {
+        ...order,
+        status: 'paid',
+        paymentStatus: 'paid',
+        paymentReference: input.paymentReference || order.paymentReference,
+        paymentProvider: input.paymentProvider || order.paymentProvider,
+        saleId: checkout.sale.id,
+        paidAt: now,
+        updatedAt: now,
+      };
+      d.prepare(
+        `UPDATE storefront_orders SET status=?, paymentStatus=?, paymentReference=?,
+           paymentProvider=?, saleId=?, paidAt=?, updatedAt=? WHERE id=?`,
+      ).run(
+        next.status,
+        next.paymentStatus,
+        next.paymentReference,
+        next.paymentProvider,
+        next.saleId,
+        next.paidAt,
+        next.updatedAt,
+        next.id,
+      );
+      return { result: next, outbox: [orderOutbox(next)] };
+    });
+  },
+
+  /** A rejected/expired payment fails the order without touching stock. */
+  markPaymentFailed(orderId: string, reason = ''): StorefrontOrder {
+    return writeTx((d) => {
+      const order = d
+        .prepare<[string], StorefrontOrder>('SELECT * FROM storefront_orders WHERE id=?')
+        .get(orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.status !== 'pending') return { result: order, outbox: [] };
+      const now = nowISO();
+      const next: StorefrontOrder = {
+        ...order,
+        status: 'cancelled',
+        paymentStatus: 'failed',
+        cancelledAt: now,
+        updatedAt: now,
+        note: reason ? `${order.note}${order.note ? ' · ' : ''}${reason}`.slice(0, 500) : order.note,
+      };
+      d.prepare(
+        'UPDATE storefront_orders SET status=?, paymentStatus=?, cancelledAt=?, updatedAt=?, note=? WHERE id=?',
+      ).run(next.status, next.paymentStatus, next.cancelledAt, next.updatedAt, next.note, next.id);
+      return { result: next, outbox: [orderOutbox(next)] };
+    });
+  },
+
+  cancelOrder(storeId: string, orderId: string): StorefrontOrder {
+    return writeTx((d) => {
+      const order = d
+        .prepare<[string, string], StorefrontOrder>(
+          'SELECT * FROM storefront_orders WHERE storeId=? AND id=?',
+        )
+        .get(storeId, orderId);
+      if (!order) throw new Error('Order not found.');
+      if (order.status !== 'pending') throw new Error('Only unpaid orders can be cancelled.');
+      const now = nowISO();
+      const next: StorefrontOrder = {
+        ...order,
+        status: 'cancelled',
+        paymentStatus: 'cancelled',
+        cancelledAt: now,
+        updatedAt: now,
+      };
+      d.prepare(
+        'UPDATE storefront_orders SET status=?, paymentStatus=?, cancelledAt=?, updatedAt=? WHERE id=?',
+      ).run(next.status, next.paymentStatus, next.cancelledAt, next.updatedAt, next.id);
+      return { result: next, outbox: [orderOutbox(next)] };
+    });
+  },
+
+  listOrders(storeId: string, limit = 50): StorefrontOrder[] {
+    const capped = Math.min(Math.max(limit, 1), 200);
+    return getDB()
+      .prepare<[string, number], StorefrontOrder>(
+        'SELECT * FROM storefront_orders WHERE storeId=? ORDER BY createdAt DESC LIMIT ?',
+      )
+      .all(storeId, capped);
+  },
+
+  orderItems(orderId: string): StorefrontOrderItem[] {
+    return orderItemsInTx(getDB(), orderId);
+  },
+
+  orderById(storeId: string, orderId: string): StorefrontOrder | undefined {
+    return getDB()
+      .prepare<[string, string], StorefrontOrder>(
+        'SELECT * FROM storefront_orders WHERE storeId=? AND id=?',
+      )
+      .get(storeId, orderId);
+  },
+
+  /** Public order lookup, scoped to the storefront it was placed on. */
+  orderByNumber(storefrontId: string, number: string): StorefrontOrder | undefined {
+    return getDB()
+      .prepare<[string, string], StorefrontOrder>(
+        'SELECT * FROM storefront_orders WHERE storefrontId=? AND number=?',
+      )
+      .get(storefrontId, number.trim());
+  },
+
+  orderByPaymentReference(storefrontId: string, reference: string): StorefrontOrder | undefined {
+    if (!reference) return undefined;
+    return getDB()
+      .prepare<[string, string], StorefrontOrder>(
+        'SELECT * FROM storefront_orders WHERE storefrontId=? AND paymentReference=?',
+      )
+      .get(storefrontId, reference);
+  },
+
+  /** Webhook lookup: an order id is globally unique across storefronts. */
+  orderByIdAny(orderId: string): StorefrontOrder | undefined {
+    if (!orderId) return undefined;
+    return getDB()
+      .prepare<[string], StorefrontOrder>('SELECT * FROM storefront_orders WHERE id=?')
+      .get(orderId);
+  },
+
+  /** Map an OpenPay charge reference to its order across every storefront. */
+  orderByAnyPaymentReference(reference: string): StorefrontOrder | undefined {
+    if (!reference) return undefined;
+    return getDB()
+      .prepare<[string], StorefrontOrder>(
+        'SELECT * FROM storefront_orders WHERE paymentReference=? ORDER BY createdAt DESC LIMIT 1',
+      )
+      .get(reference);
+  },
+
+  counts(storeId: string): { pending: number; paid: number } {
+    const row = getDB()
+      .prepare<[string], { pending: number; paid: number }>(
+        `SELECT
+           COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 0) AS pending,
+           COALESCE(SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END), 0) AS paid
+         FROM storefront_orders WHERE storeId=?`,
+      )
+      .get(storeId);
+    return { pending: Number(row?.pending ?? 0), paid: Number(row?.paid ?? 0) };
+  },
+};

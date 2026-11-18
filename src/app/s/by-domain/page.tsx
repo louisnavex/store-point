@@ -1,0 +1,35 @@
+import type { Metadata } from 'next';
+import { headers } from 'next/headers';
+import { notFound } from 'next/navigation';
+import { storefrontRepo, storefrontConfig } from '@/lib/db/repositories/storefront.repo';
+import { storesRepo } from '@/lib/db/repositories/stores.repo';
+import { StorefrontView } from '@/components/storefront/storefront-view';
+
+export const dynamic = 'force-dynamic';
+
+async function resolveStorefront() {
+  const host = (await headers()).get('host')?.split(':')[0] ?? '';
+  return host ? storefrontRepo.publicByDomain(host) : undefined;
+}
+
+export async function generateMetadata(): Promise<Metadata> {
+  const storefront = await resolveStorefront();
+  if (!storefront) return { title: 'Store not found' };
+  const store = storesRepo.byId(storefront.storeId);
+  const config = storefrontConfig(storefront, store?.name ?? 'Store');
+  return {
+    title: config.seo.title || config.branding.displayName,
+    description: config.seo.description,
+  };
+}
+
+/**
+ * Custom-domain entry point. The proxy rewrites requests on a configured host
+ * here; the storefront is resolved from the Host header only when its domain is
+ * verified and live.
+ */
+export default async function DomainStorefrontPage() {
+  const storefront = await resolveStorefront();
+  if (!storefront) notFound();
+  return <StorefrontView storefront={storefront} />;
+}

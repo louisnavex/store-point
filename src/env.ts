@@ -34,6 +34,11 @@ const schema = z.object({
   SYNC_BACKOFF_MAX_MS: z.coerce.number().int().positive().default(60000),
   // Comma-separated list of allowed origins for Server Actions (Codespaces, proxies, etc.)
   ALLOWED_ORIGINS: z.string().optional().default('localhost:3000'),
+  // OpenPay (storefront checkout). Optional: without a secret key the public
+  // storefront still runs in manual (pay on delivery / in store) mode.
+  OPENPAY_SECRET_KEY: z.string().optional().default(''),
+  OPENPAY_BASE_URL: z.string().optional().default(''),
+  OPENPAY_WEBHOOK_SECRET: z.string().optional().default(''),
 });
 
 export type Env = z.infer<typeof schema>;
