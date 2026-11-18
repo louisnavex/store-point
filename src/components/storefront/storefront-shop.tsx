@@ -160,7 +160,7 @@ function ProductCard({
 
       <div className="flex min-w-0 flex-1 flex-col p-4 sm:p-5">
         <p className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${muted}`}>
-          {product.sku}
+          {product.categoryName || product.sku}
         </p>
         <h3 className="mt-1 line-clamp-2 text-[15px] font-semibold leading-snug tracking-tight">
           {product.name}
@@ -208,6 +208,7 @@ export function StorefrontShop({
   const [query, setQuery] = React.useState('');
   const [sort, setSort] = React.useState<Sort>('featured');
   const [filter, setFilter] = React.useState<Filter>('all');
+  const [category, setCategory] = React.useState('all');
   const [form, setForm] = React.useState({
     customerName: '',
     customerEmail: '',
@@ -250,16 +251,28 @@ export function StorefrontShop({
 
   const featured = products.filter((product) => product.featured === 1);
   const hasFeatured = featured.length > 0;
+  const categories = React.useMemo(() => {
+    const counts = new Map<string, { id: string; name: string; count: number }>();
+    for (const product of products) {
+      if (!product.categoryId || !product.categoryName) continue;
+      const existing = counts.get(product.categoryId);
+      if (existing) existing.count += 1;
+      else counts.set(product.categoryId, { id: product.categoryId, name: product.categoryName, count: 1 });
+    }
+    return Array.from(counts.values()).sort((a, b) => a.name.localeCompare(b.name));
+  }, [products]);
+  const activeCategory = categories.find((item) => item.id === category);
 
   const searched = React.useMemo(() => searchProducts(products, query), [products, query]);
   const filtered = React.useMemo(
     () =>
       searched.filter((product) => {
+        if (category !== 'all' && product.categoryId !== category) return false;
         if (filter === 'featured') return product.featured === 1;
         if (filter === 'in-stock') return !(product.trackStock === 1 && product.availableQty <= 0);
         return true;
       }),
-    [searched, filter],
+    [searched, filter, category],
   );
   const sorted = React.useMemo(() => {
     const rows = filtered.slice();
@@ -270,7 +283,7 @@ export function StorefrontShop({
     return rows;
   }, [filtered, sort]);
 
-  const browsing = query.trim().length > 0 || filter !== 'all';
+  const browsing = query.trim().length > 0 || filter !== 'all' || category !== 'all';
   const availableCount = products.filter(
     (product) => !(product.trackStock === 1 && product.availableQty <= 0),
   ).length;
@@ -487,6 +500,7 @@ export function StorefrontShop({
   function clearFilters() {
     setQuery('');
     setFilter('all');
+    setCategory('all');
     setSort('featured');
   }
 
@@ -908,11 +922,13 @@ export function StorefrontShop({
               <h2 className="mt-1.5 text-2xl font-semibold tracking-tight sm:text-3xl">
                 {query.trim()
                   ? `Results for “${query.trim()}”`
-                  : filter === 'in-stock'
-                    ? 'Available now'
-                    : filter === 'featured'
-                      ? 'Featured products'
-                      : 'Shop all products'}
+                  : activeCategory
+                    ? activeCategory.name
+                    : filter === 'in-stock'
+                      ? 'Available now'
+                      : filter === 'featured'
+                        ? 'Featured products'
+                        : 'Shop all products'}
               </h2>
             </div>
             <div className="flex items-center gap-2">
@@ -951,11 +967,14 @@ export function StorefrontShop({
             <div className="storefront-scroll flex items-center gap-2 overflow-x-auto pb-0.5">
               <button
                 type="button"
-                onClick={() => setFilter('all')}
-                aria-pressed={filter === 'all'}
-                className={`${chipBase} ${filter === 'all' ? chipActive : chipIdle}`}
+                onClick={() => {
+                  setFilter('all');
+                  setCategory('all');
+                }}
+                aria-pressed={filter === 'all' && category === 'all'}
+                className={`${chipBase} ${filter === 'all' && category === 'all' ? chipActive : chipIdle}`}
                 style={
-                  filter === 'all'
+                  filter === 'all' && category === 'all'
                     ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
                     : undefined
                 }
@@ -975,6 +994,22 @@ export function StorefrontShop({
               >
                 In stock <span className="opacity-70">{availableCount}</span>
               </button>
+              {categories.map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setCategory(item.id)}
+                  aria-pressed={category === item.id}
+                  className={`${chipBase} ${category === item.id ? chipActive : chipIdle}`}
+                  style={
+                    category === item.id
+                      ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                      : undefined
+                  }
+                >
+                  {item.name} <span className="opacity-70">{item.count}</span>
+                </button>
+              ))}
               {hasFeatured ? (
                 <button
                   type="button"

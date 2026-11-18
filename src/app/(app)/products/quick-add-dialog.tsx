@@ -14,9 +14,11 @@ import { Plus } from 'lucide-react';
 
 export function QuickAddProductDialog({
   storeId,
+  categories,
   isManagerPlus,
 }: {
   storeId: string;
+  categories: Array<{ id: string; name: string }>;
   isManagerPlus: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -39,6 +41,7 @@ export function QuickAddProductDialog({
         <ProductForm
           storeId={storeId}
           mode="create"
+          categories={categories}
           isManagerPlus={isManagerPlus}
           onClose={() => setOpen(false)}
         />

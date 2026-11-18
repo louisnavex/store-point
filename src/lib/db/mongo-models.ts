@@ -304,6 +304,20 @@ const FinanceReconciliationSchema = new Schema(
   { _id: false, versionKey: false, strict: false },
 );
 
+const ProductCategorySchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    name: { type: String, required: true },
+    description: { type: String, default: '' },
+    position: { type: Number, default: 0 },
+    createdAt: ts,
+    updatedAt: ts,
+    deletedAt: String,
+  },
+  { _id: false, versionKey: false, strict: false, indexes: [{ key: { storeId: 1, name: 1 }, unique: true }] },
+);
+
 const ProductSchema = new Schema(
   {
     _id: { type: String, required: true },
@@ -311,6 +325,7 @@ const ProductSchema = new Schema(
     sku: { type: String, required: true, index: true },
     name: { type: String, required: true },
     description: { type: String, default: '' },
+    categoryId: { type: String, default: null, index: true },
     costCents: { type: Number, default: 0 },
     sellCents: { type: Number, default: 0 },
     stockQty: { type: Number, default: 0 },
@@ -591,6 +606,7 @@ export const M = {
   FinanceTransaction: mongoose.models.FinanceTransaction || mongoose.model('FinanceTransaction', FinanceTransactionSchema),
   FinanceEntry: mongoose.models.FinanceEntry || mongoose.model('FinanceEntry', FinanceEntrySchema),
   FinanceReconciliation: mongoose.models.FinanceReconciliation || mongoose.model('FinanceReconciliation', FinanceReconciliationSchema),
+  ProductCategory: mongoose.models.ProductCategory || mongoose.model('ProductCategory', ProductCategorySchema),
   Product: mongoose.models.Product || mongoose.model('Product', ProductSchema),
   Storefront: mongoose.models.Storefront || mongoose.model('Storefront', StorefrontSchema),
   StorefrontOrder: mongoose.models.StorefrontOrder || mongoose.model('StorefrontOrder', StorefrontOrderSchema),

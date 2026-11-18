@@ -8,6 +8,7 @@ export interface CreateProductInput {
   sku: string;
   name: string;
   description?: string;
+  categoryId?: string | null;
   costCents: number;
   sellCents: number;
   stockQty: number;
@@ -21,6 +22,7 @@ export interface UpdateProductInput {
   sku?: string;
   name?: string;
   description?: string;
+  categoryId?: string | null;
   costCents?: number;
   sellCents?: number;
   stockQty?: number;
@@ -81,6 +83,7 @@ export const productsRepo = {
         sku: input.sku.trim(),
         name: input.name.trim(),
         description: input.description ?? '',
+        categoryId: input.categoryId ?? null,
         costCents: input.costCents,
         sellCents: input.sellCents,
         stockQty: input.stockQty,
@@ -96,14 +99,15 @@ export const productsRepo = {
         deletedAt: null,
       };
       d.prepare(
-        `INSERT INTO products(id,storeId,sku,name,description,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,onlinePublished,onlineFeatured,onlinePriceCents,onlineImagesJson,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO products(id,storeId,sku,name,description,categoryId,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,onlinePublished,onlineFeatured,onlinePriceCents,onlineImagesJson,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         p.id,
         p.storeId,
         p.sku,
         p.name,
         p.description,
+        p.categoryId,
         p.costCents,
         p.sellCents,
         p.stockQty,
@@ -137,6 +141,7 @@ export const productsRepo = {
         sku: patch.sku ?? cur.sku,
         name: patch.name ?? cur.name,
         description: patch.description ?? cur.description,
+        categoryId: patch.categoryId === undefined ? cur.categoryId : patch.categoryId,
         costCents: patch.costCents ?? cur.costCents,
         sellCents: patch.sellCents ?? cur.sellCents,
         // Stock is intentionally excluded: inventory movements must use adjustStock().
@@ -147,12 +152,13 @@ export const productsRepo = {
       };
       d.prepare(
         `UPDATE products
-         SET sku=?, name=?, description=?, costCents=?, sellCents=?, stockQty=?, lowStockThreshold=?, active=?, trackStock=?, updatedAt=?
+         SET sku=?, name=?, description=?, categoryId=?, costCents=?, sellCents=?, stockQty=?, lowStockThreshold=?, active=?, trackStock=?, updatedAt=?
          WHERE id=?`,
       ).run(
         next.sku,
         next.name,
         next.description,
+        next.categoryId,
         next.costCents,
         next.sellCents,
         next.stockQty,

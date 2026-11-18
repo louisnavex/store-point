@@ -26,7 +26,7 @@ single-store owner without adding an external hosting dependency:
 | Themes | Theme editor with accent, layout, typography | Per-storefront theme JSON: accent, light/dark, font, grid/list, hero copy, announcement banner |
 | White labelling | Remove platform branding, add own logo/footer/contacts | Logo, footer, support contacts, and a `whiteLabel` switch that removes the platform line |
 | Product listing | Per-channel publication, prices, and media | `products.onlinePublished`, `onlineFeatured`, `onlinePriceCents` override, and up to 3 small images per product (cost is never exposed) |
-| Merchandising & search | Featured collections, on-site search, filters, sorting | Per-product featured flag with a homepage rail; instant typo-tolerant search across name, SKU, and description; in-stock/featured filters; price and name sorting |
+| Merchandising & search | Featured collections, categories, on-site search, filters, sorting | Per-product featured flag with a homepage rail; store-scoped product categories with shop filters; instant typo-tolerant search across name, SKU, and description; in-stock/featured filters; price and name sorting |
 | Checkout | Hosted, provider-orchestrated payment | OpenPay (`@fiatden/openpay`) hosted charge, created server-side with an idempotency key |
 | Payment confirmation | Signed webhooks, retries, idempotent fulfilment | Signed webhook verified with the SDK, order confirmation idempotent per order |
 | Orders | Separate online-order queue with fulfilment and tracking | `storefront_orders` + items; a paid order creates a normal `sale` atomically; staff mark fulfilment and attach tracking |
@@ -154,7 +154,8 @@ storefront is live — an unverified hostname can never impersonate a store.
 
 Migration `0016_storefronts` adds the storefront tables; `0017_storefront_operations`
 adds holds, domain verification, media/pricing, and fulfilment; `0018_storefront_featured`
-adds the featured merchandising flag.
+adds the featured merchandising flag; `0019_product_categories` and
+`0020_product_category_assignment` add store-scoped categories and product assignment.
 
 | Table / column | Purpose |
 |---|---|
@@ -162,14 +163,17 @@ adds the featured merchandising flag.
 | `storefront_orders` | Customer orders with server-calculated totals, payment references, sale link, status, fulfilment and tracking |
 | `storefront_order_items` | Immutable price/quantity snapshot per order line |
 | `storefront_stock_reservations` | Expiring holds per order line (`active` → `consumed` / `released` / `expired`) |
+| `product_categories` | Store-scoped product categories; names are unique per store and soft-deleted |
+| `products.categoryId` | Optional category assignment for a product |
 | `products.onlinePublished` | Per-product publication switch for the storefront |
 | `products.onlineFeatured` | Per-product switch for the public featured collection |
 | `products.onlinePriceCents` | Optional storefront price override (null = catalogue price) |
 | `products.onlineImagesJson` | Up to three small data-URL images for the public listing |
 
-Storefront, order, and order-item writes are queued through the existing Mongo
-outbox (`Storefront`, `StorefrontOrder`, `StorefrontOrderItem`), so the cloud
-view stays in step even after an offline period. Stock reservations are
+Storefront, category, product, order, and order-item writes are queued through
+the existing Mongo outbox (`Storefront`, `ProductCategory`, `Product`,
+`StorefrontOrder`, `StorefrontOrderItem`), so the cloud view stays in step even
+after an offline period. Stock reservations are
 operational state local to SQLite (like rate limits): they expire quickly and
 are swept lazily and by the sync worker.
 
@@ -178,8 +182,8 @@ are swept lazily and by the sync worker.
 ## Security notes
 
 - Public product reads select only public catalogue fields (identity, name,
-  description, effective online price, stock, media, featured flag). Cost price
-  and margins are never returned.
+  description, category name, effective online price, stock, media, featured
+  flag). Cost price and margins are never returned.
 - Totals are always recomputed from the catalogue; the client sends only product
   ids and quantities.
 - Public checkout is rate-limited per storefront + client IP.
@@ -201,8 +205,9 @@ npm run typecheck:scripts
 
 The storefront test covers storefront provisioning and slug uniqueness, domain
 normalisation and TXT verification (matching, mismatching, and missing records),
-public product filtering (no cost leak), featured merchandising, typo-tolerant
-search ranking, online price overrides and media,
+public product filtering (no cost leak), category creation, assignment, counts
+and public names, featured merchandising, typo-tolerant search ranking, online
+price overrides and media,
 server-side pricing and shipping, expiring holds and release on cancellation,
 oversell prevention, manual and online payment fulfilment (including that the
 sale total matches the channel price), fulfilment/tracking, idempotency, tenant

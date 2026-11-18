@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
+import { categoriesRepo } from '@/lib/db/repositories/categories.repo';
 import { auditRepo } from '@/lib/db/repositories/audit.repo';
 import { activeRolesFor, requireUser } from '@/lib/auth/guards';
 import { can } from '@/lib/rbac';
@@ -11,6 +12,7 @@ const baseSchema = {
   sku: z.string().min(1).max(40),
   name: z.string().min(1).max(120),
   description: z.string().max(500).optional().default(''),
+  categoryId: z.string().trim().max(60).nullish().transform((value) => value || null),
   costCents: z.coerce.number().int().nonnegative(),
   sellCents: z.coerce.number().int().nonnegative(),
   stockQty: z.coerce.number().int().nonnegative(),
@@ -25,6 +27,47 @@ const baseSchema = {
     .transform((v) => v === 'true' || v === 'on'),
 };
 
+function resolveCategoryId(storeId: string, raw: string | null): string | null {
+  if (!raw) return null;
+  const category = categoriesRepo.byId(storeId, raw);
+  if (!category) throw new Error('Choose a category that belongs to this store.');
+  return category.id;
+}
+
+export async function createCategory(storeId: string, fd: FormData) {
+  const session = await requireUser();
+  if (!session.userId || !session.activeStoreId) return { error: 'Unauthorized' };
+  if (session.activeStoreId !== storeId) return { error: 'Not allowed' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.ProductsWrite)) return { error: 'Not allowed' };
+
+  const parsed = z.object({
+    name: z.string().trim().min(1, 'Category name is required.').max(60),
+    description: z.string().trim().max(200).optional().default(''),
+  }).safeParse({
+    name: fd.get('name'),
+    description: fd.get('description') ?? '',
+  });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  try {
+    const category = categoriesRepo.create(storeId, parsed.data);
+    auditRepo.record({
+      storeId,
+      actorId: session.userId,
+      actorEmail: session.email ?? null,
+      action: 'product.category_create',
+      entityType: 'ProductCategory',
+      entityId: category.id,
+      metadata: { name: category.name },
+    });
+    revalidatePath('/products');
+    return { ok: true, id: category.id, name: category.name };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 export async function createProduct(storeId: string, fd: FormData) {
   const session = await requireUser();
   if (!session.userId || !session.activeStoreId) return { error: 'Unauthorized' };
@@ -37,6 +80,7 @@ export async function createProduct(storeId: string, fd: FormData) {
     sku: fd.get('sku'),
     name: fd.get('name'),
     description: fd.get('description') ?? '',
+    categoryId: fd.get('categoryId'),
     costCents: fd.get('costCents'),
     sellCents: fd.get('sellCents'),
     stockQty: fd.get('stockQty'),
@@ -50,6 +94,7 @@ export async function createProduct(storeId: string, fd: FormData) {
       sku: parsed.data.sku,
       name: parsed.data.name,
       description: parsed.data.description,
+      categoryId: resolveCategoryId(storeId, parsed.data.categoryId),
       costCents: can(roles, Permission.ProductsReadCost) ? parsed.data.costCents : 0,
       sellCents: parsed.data.sellCents,
       stockQty: parsed.data.trackStock ? parsed.data.stockQty : 0,
@@ -64,7 +109,13 @@ export async function createProduct(storeId: string, fd: FormData) {
       action: 'product.create',
       entityType: 'Product',
       entityId: p.id,
-      metadata: { sku: p.sku, name: p.name, costCents: p.costCents, sellCents: p.sellCents },
+      metadata: {
+        sku: p.sku,
+        name: p.name,
+        categoryId: p.categoryId,
+        costCents: p.costCents,
+        sellCents: p.sellCents,
+      },
     });
     revalidatePath('/products');
     return { ok: true, id: p.id };
@@ -86,6 +137,7 @@ export async function updateProduct(storeId: string, fd: FormData) {
     sku: fd.get('sku'),
     name: fd.get('name'),
     description: fd.get('description') ?? '',
+    categoryId: fd.get('categoryId'),
     costCents: fd.get('costCents'),
     sellCents: fd.get('sellCents'),
     stockQty: fd.get('stockQty'),
@@ -102,6 +154,7 @@ export async function updateProduct(storeId: string, fd: FormData) {
       sku: parsed.data.sku,
       name: parsed.data.name,
       description: parsed.data.description,
+      categoryId: resolveCategoryId(storeId, parsed.data.categoryId),
       costCents: nextCostCents,
       sellCents: parsed.data.sellCents,
       // Stock is changed only through adjustStock so every movement has a reason and audit record.
@@ -119,6 +172,8 @@ export async function updateProduct(storeId: string, fd: FormData) {
       metadata: {
         sku: parsed.data.sku,
         name: parsed.data.name,
+        categoryId: p?.categoryId ?? null,
+        previousCategoryId: before?.categoryId ?? null,
         costBefore: before?.costCents ?? null,
         costAfter: p?.costCents ?? nextCostCents,
         sellBefore: before?.sellCents ?? null,

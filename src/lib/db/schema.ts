@@ -1099,6 +1099,43 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE products ADD COLUMN onlineFeatured INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    // Store-scoped product categories. Names are unique per store and
+    // soft-deleted so historic products never lose their grouping metadata.
+    id: '0019_product_categories',
+    check: (d) => hasTable(d, 'product_categories')
+      && hasIndex(d, 'idx_product_categories_store')
+      && hasIndex(d, 'idx_product_categories_unique_name'),
+    sql: `
+      CREATE TABLE IF NOT EXISTS product_categories (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        position INTEGER NOT NULL DEFAULT 0,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        deletedAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_product_categories_store
+        ON product_categories(storeId, position, name COLLATE NOCASE);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_product_categories_unique_name
+        ON product_categories(storeId, name COLLATE NOCASE)
+        WHERE deletedAt IS NULL;
+    `,
+  },
+  {
+    // Each product can belong to at most one category in its own store.
+    id: '0020_product_category_assignment',
+    check: (d) => hasColumn(d, 'products', 'categoryId')
+      && hasIndex(d, 'idx_products_category'),
+    sql: `
+      ALTER TABLE products ADD COLUMN categoryId TEXT REFERENCES product_categories(id);
+      CREATE INDEX IF NOT EXISTS idx_products_category
+        ON products(storeId, categoryId);
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

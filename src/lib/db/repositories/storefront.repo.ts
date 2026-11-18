@@ -527,6 +527,8 @@ export const storefrontRepo = {
         sku: string;
         name: string;
         description: string;
+        categoryId: string | null;
+        categoryName: string | null;
         priceCents: number;
         stockQty: number;
         trackStock: 0 | 1;
@@ -535,6 +537,7 @@ export const storefrontRepo = {
         onlineImagesJson: string;
       }>(
         `SELECT p.id, p.sku, p.name, p.description,
+                p.categoryId, c.name AS categoryName,
                 COALESCE(p.onlinePriceCents, p.sellCents) AS priceCents,
                 p.stockQty, p.trackStock, p.onlineFeatured, p.onlineImagesJson,
                 COALESCE((
@@ -543,6 +546,8 @@ export const storefrontRepo = {
                     AND r.status = 'active' AND r.expiresAt > ?
                 ), 0) AS reservedQty
          FROM products p
+         LEFT JOIN product_categories c
+           ON c.id = p.categoryId AND c.storeId = p.storeId AND c.deletedAt IS NULL
          WHERE p.storeId=? AND p.deletedAt IS NULL AND p.active=1 AND p.onlinePublished=1
          ORDER BY p.onlineFeatured DESC, p.name COLLATE NOCASE ASC`,
       )
@@ -552,6 +557,8 @@ export const storefrontRepo = {
       sku: row.sku,
       name: row.name,
       description: row.description,
+      categoryId: row.categoryId,
+      categoryName: row.categoryName ?? '',
       priceCents: Number(row.priceCents),
       stockQty: Number(row.stockQty),
       availableQty:

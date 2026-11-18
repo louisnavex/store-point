@@ -1,6 +1,8 @@
+import Link from 'next/link';
 import { requireActiveStore, can } from '@/lib/auth/guards';
 import { Permission } from '@/lib/rbac';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
+import { categoriesRepo } from '@/lib/db/repositories/categories.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
 import { PageHeader } from '@/components/ui/page-header';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
@@ -12,16 +14,42 @@ import { formatMoney, marginPct, getCurrencySymbol } from '@/lib/utils';
 import { QuickAddProductDialog } from './quick-add-dialog';
 import { EditProductDialog } from './edit-product-dialog';
 import { StockAdjustDialog } from './stock-adjust-dialog';
+import { CategoryManagerDialog } from './category-manager-dialog';
 
-export default async function ProductsPage() {
+export default async function ProductsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ category?: string }>;
+}) {
   const { storeId, roles } = await requireActiveStore();
   const store = storesRepo.byId(storeId)!;
-  const products = productsRepo.list(storeId);
+  const allProducts = productsRepo.list(storeId);
+  const categories = categoriesRepo.list(storeId);
+  const categoryById = new Map(categories.map((category) => [category.id, category]));
+  const sp = await searchParams;
+  const categoryFilter =
+    sp.category === 'uncategorized'
+      ? 'uncategorized'
+      : sp.category && categoryById.has(sp.category)
+        ? sp.category
+        : null;
+  const products = categoryFilter
+    ? categoryFilter === 'uncategorized'
+      ? allProducts.filter((product) => !product.categoryId)
+      : allProducts.filter((product) => product.categoryId === categoryFilter)
+    : allProducts;
+  const uncategorizedCount = allProducts.filter((product) => !product.categoryId).length;
+  const activeCategory = categoryFilter && categoryFilter !== 'uncategorized' ? categoryById.get(categoryFilter) : null;
   const sym = getCurrencySymbol(store.brandJson);
   const canSeeCost = can(roles, Permission.ProductsReadCost);
   const canEdit = can(roles, Permission.ProductsWrite);
   const canAdjust = can(roles, Permission.StockAdjust);
   const recentInventoryAudit = canAdjust ? productsRepo.inventoryAudit(storeId, undefined, 8) : [];
+
+  const chipBase =
+    'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors';
+  const chipActive = 'border-primary bg-primary text-primary-foreground';
+  const chipIdle = 'border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground';
 
   return (
     <div>
@@ -34,26 +62,77 @@ export default async function ProductsPage() {
         }
         actions={
           canEdit ? (
-            <QuickAddProductDialog storeId={storeId} isManagerPlus={canSeeCost} />
+            <>
+              <CategoryManagerDialog storeId={storeId} categories={categories} />
+              <QuickAddProductDialog
+                storeId={storeId}
+                categories={categories.map(({ id, name }) => ({ id, name }))}
+                isManagerPlus={canSeeCost}
+              />
+            </>
           ) : undefined
         }
       />
 
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Link href="/products" className={`${chipBase} ${categoryFilter ? chipIdle : chipActive}`}>
+          All products <span className="tabular-nums opacity-70">{allProducts.length}</span>
+        </Link>
+        {categories.map((category) => (
+          <Link
+            key={category.id}
+            href={`/products?category=${encodeURIComponent(category.id)}`}
+            className={`${chipBase} ${categoryFilter === category.id ? chipActive : chipIdle}`}
+          >
+            {category.name} <span className="tabular-nums opacity-70">{category.productCount}</span>
+          </Link>
+        ))}
+        {uncategorizedCount > 0 && (
+          <Link
+            href="/products?category=uncategorized"
+            className={`${chipBase} ${categoryFilter === 'uncategorized' ? chipActive : chipIdle}`}
+          >
+            Uncategorized <span className="tabular-nums opacity-70">{uncategorizedCount}</span>
+          </Link>
+        )}
+      </div>
+
       <Card>
         <CardHeader className="pb-3">
-          <CardTitle className="text-base">{products.length} product{products.length === 1 ? '' : 's'}</CardTitle>
-          <CardDescription>Active products appear first.</CardDescription>
+          <CardTitle className="text-base">
+            {activeCategory
+              ? `${activeCategory.name} · ${products.length}`
+              : categoryFilter === 'uncategorized'
+                ? `Uncategorized · ${products.length}`
+                : products.length}{' '}
+            product{products.length === 1 ? '' : 's'}
+          </CardTitle>
+          <CardDescription>
+            {categories.length > 0
+              ? 'Filter by category, then open a product to reassign it.'
+              : 'Active products appear first. Create a category to group similar items.'}
+          </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {products.length === 0 ? (
             <div className="p-6">
               <EmptyState
                 icon={<Boxes className="h-6 w-6" />}
-                title="No products yet"
-                description={canEdit ? 'Get started by adding your first product.' : 'When products are added by a manager they will appear here.'}
+                title={allProducts.length === 0 ? 'No products yet' : 'No products in this category'}
+                description={
+                  allProducts.length === 0
+                    ? canEdit
+                      ? 'Get started by adding your first product.'
+                      : 'When products are added by a manager they will appear here.'
+                    : 'Choose another category, or edit a product to move it here.'
+                }
                 action={
-                  canEdit ? (
-                    <QuickAddProductDialog storeId={storeId} isManagerPlus={canSeeCost} />
+                  canEdit && allProducts.length === 0 ? (
+                    <QuickAddProductDialog
+                      storeId={storeId}
+                      categories={categories.map(({ id, name }) => ({ id, name }))}
+                      isManagerPlus={canSeeCost}
+                    />
                   ) : undefined
                 }
               />
@@ -76,11 +155,21 @@ export default async function ProductsPage() {
                   const tracksStock = p.trackStock === 1;
                   const low = tracksStock && p.stockQty <= p.lowStockThreshold;
                   const out = tracksStock && p.stockQty <= 0;
+                  const category = p.categoryId ? categoryById.get(p.categoryId) : null;
                   return (
                     <TableRow key={p.id}>
                       <TableCell>
                         <div className="font-medium">{p.name}</div>
-                        <div className="text-xs text-muted-foreground">SKU · {p.sku}</div>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                          <span>SKU · {p.sku}</span>
+                          {category ? (
+                            <Badge variant="outline" className="px-2 py-0 text-[10px] font-medium">
+                              {category.name}
+                            </Badge>
+                          ) : (
+                            <span className="text-[10px] uppercase tracking-wide opacity-70">Uncategorized</span>
+                          )}
+                        </div>
                       </TableCell>
                       {canSeeCost && (
                         <TableCell className="hidden text-right tabular-nums sm:table-cell">{formatMoney(p.costCents, store.currency, sym)}</TableCell>
@@ -117,6 +206,7 @@ export default async function ProductsPage() {
                                 sku: p.sku,
                                 name: p.name,
                                 description: p.description,
+                                categoryId: p.categoryId ?? '',
                                 costCents: p.costCents,
                                 sellCents: p.sellCents,
                                 stockQty: p.stockQty,
@@ -125,6 +215,7 @@ export default async function ProductsPage() {
                                 trackStock: p.trackStock === 1,
                               }}
                               storeId={storeId}
+                              categories={categories.map(({ id, name }) => ({ id, name }))}
                               isManagerPlus={canSeeCost}
                             />}
                           </div>
@@ -148,7 +239,7 @@ export default async function ProductsPage() {
           <CardContent className="p-0">
             <div className="divide-y">
               {recentInventoryAudit.map((entry) => {
-                const product = products.find((item) => item.id === entry.productId);
+                const product = allProducts.find((item) => item.id === entry.productId);
                 return <div key={entry.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"><div className="min-w-0"><div className="font-medium">{product?.name ?? 'Former product'}</div><div className="truncate text-xs text-muted-foreground">{entry.reason} · {new Date(entry.createdAt).toLocaleString()}</div></div><Badge variant={entry.delta > 0 ? 'success' : 'warning'}>{entry.delta > 0 ? '+' : ''}{entry.delta} · {entry.afterQty} total</Badge></div>;
               })}
             </div>

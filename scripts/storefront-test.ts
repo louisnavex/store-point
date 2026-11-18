@@ -28,6 +28,7 @@ import { usersRepo } from '../src/lib/db/repositories/users.repo';
 import { storesRepo } from '../src/lib/db/repositories/stores.repo';
 import { membershipsRepo } from '../src/lib/db/repositories/memberships.repo';
 import { productsRepo } from '../src/lib/db/repositories/products.repo';
+import { categoriesRepo } from '../src/lib/db/repositories/categories.repo';
 import { salesRepo } from '../src/lib/db/repositories/sales.repo';
 import { financeRepo } from '../src/lib/db/repositories/finance.repo';
 import {
@@ -87,8 +88,18 @@ async function main() {
     membershipsRepo.upsert(manager.id, store.id, 'MANAGER');
     membershipsRepo.upsert(agent.id, store.id, 'SALES_AGENT');
 
+    const category = categoriesRepo.create(store.id, {
+      name: 'Widgets', description: 'Everything widget-shaped',
+    });
+    expectThrow(
+      () => categoriesRepo.create(store.id, { name: 'widgets' }),
+      'category names must be unique per store, ignoring case',
+    );
+    assert(categoriesRepo.byId(storeB.id, category.id) === undefined, 'categories must not leak across stores');
+
     const product = productsRepo.create(store.id, {
-      sku: 'SF-1', name: 'Storefront Widget', costCents: 400, sellCents: 1000, stockQty: 10,
+      sku: 'SF-1', name: 'Storefront Widget', categoryId: category.id,
+      costCents: 400, sellCents: 1000, stockQty: 10,
     });
     const hidden = productsRepo.create(store.id, {
       sku: 'SF-2', name: 'Hidden Widget', costCents: 100, sellCents: 500, stockQty: 5,
@@ -170,6 +181,12 @@ async function main() {
     assert(publicProducts[0]!.priceCents === 1000, 'public price should default to the catalogue price');
     assert(publicProducts[0]!.availableQty === 10, 'available stock should start at on-hand stock');
     assert(publicProducts[0]!.images.length === 0, 'products without media should have no images');
+    assert(publicProducts[0]!.categoryId === category.id, 'public products should expose their category id');
+    assert(publicProducts[0]!.categoryName === 'Widgets', 'public products should expose the category name');
+    assert(
+      categoriesRepo.list(store.id).find((row) => row.id === category.id)?.productCount === 1,
+      'category counts should include assigned products',
+    );
 
     // Per-product storefront price override + media gallery.
     const mediaProduct = productsRepo.create(store.id, {
@@ -484,7 +501,7 @@ async function main() {
       (getDB().prepare<[], { collection: string }>('SELECT DISTINCT collection FROM outbox').all() as Array<{ collection: string }>)
         .map((row) => row.collection),
     );
-    for (const collection of ['Storefront', 'StorefrontOrder', 'StorefrontOrderItem', 'Product']) {
+    for (const collection of ['Storefront', 'StorefrontOrder', 'StorefrontOrderItem', 'Product', 'ProductCategory']) {
       assert(collections.has(collection), `sync outbox should include ${collection}`);
     }
 

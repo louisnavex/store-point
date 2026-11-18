@@ -59,6 +59,7 @@ export type AuditAction =
   | 'product.create'
   | 'product.update'
   | 'product.delete'
+  | 'product.category_create'
   | 'store.switch'
   | 'announcement.create'
   | 'sale.purged'
@@ -481,12 +482,26 @@ export interface PurchaseReceiptLine {
   createdAt: string;
 }
 
+export interface ProductCategory {
+  id: string;
+  storeId: string;
+  name: string;
+  description: string;
+  /** Display order within the store's category list. */
+  position: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
 export interface Product {
   id: string;
   storeId: string;
   sku: string;
   name: string;
   description: string;
+  /** Store-scoped category this product belongs to, if any. */
+  categoryId: string | null;
   costCents: number;
   sellCents: number;
   stockQty: number;
@@ -702,6 +717,8 @@ export interface PublicStorefrontProduct {
   sku: string;
   name: string;
   description: string;
+  categoryId: string | null;
+  categoryName: string;
   /** 1 = shown in the storefront's featured collection. */
   featured: 0 | 1;
   /** Effective online price (storefront override, otherwise sellCents). */

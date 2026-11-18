@@ -17,6 +17,7 @@ interface ProductData {
   sku: string;
   name: string;
   description: string;
+  categoryId: string;
   costCents: number;
   sellCents: number;
   stockQty: number;
@@ -28,10 +29,12 @@ interface ProductData {
 export function EditProductDialog({
   product,
   storeId,
+  categories,
   isManagerPlus,
 }: {
   product: ProductData;
   storeId: string;
+  categories: Array<{ id: string; name: string }>;
   isManagerPlus: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -52,12 +55,14 @@ export function EditProductDialog({
         <ProductForm
           storeId={storeId}
           mode="edit"
+          categories={categories}
           isManagerPlus={isManagerPlus}
           initial={{
             id: product.id,
             sku: product.sku,
             name: product.name,
             description: product.description,
+            categoryId: product.categoryId,
             costCents: product.costCents,
             sellCents: product.sellCents,
             stockQty: product.stockQty,

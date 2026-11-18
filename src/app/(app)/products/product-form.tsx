@@ -15,6 +15,7 @@ const schema = z.object({
   sku: z.string().min(1).max(40),
   name: z.string().min(1).max(120),
   description: z.string().max(500).optional().default(''),
+  categoryId: z.string().max(60).optional().default(''),
   costCents: z.coerce.number().int().nonnegative().default(0),
   sellCents: z.coerce.number().int().nonnegative(),
   stockQty: z.coerce.number().int().nonnegative(),
@@ -29,6 +30,7 @@ interface Initial {
   sku: string;
   name: string;
   description: string;
+  categoryId: string;
   costCents: number;
   sellCents: number;
   stockQty: number;
@@ -41,12 +43,14 @@ export function ProductForm({
   storeId,
   mode,
   initial,
+  categories,
   isManagerPlus,
   onClose,
 }: {
   storeId: string;
   mode: 'create' | 'edit';
   initial?: Initial;
+  categories: Array<{ id: string; name: string }>;
   isManagerPlus: boolean;
   onClose?: () => void;
 }) {
@@ -63,6 +67,7 @@ export function ProductForm({
       sku: '',
       name: '',
       description: '',
+      categoryId: '',
       costCents: 0,
       sellCents: 0,
       stockQty: 0,
@@ -132,6 +137,26 @@ export function ProductForm({
       <div className="sm:col-span-2">
         <FormLabel hint="Brand, size, weight — helps staff identify the product">Description</FormLabel>
         <Textarea rows={3} placeholder="Brand, size, etc." {...register('description')} />
+      </div>
+
+      <div className="sm:col-span-2">
+        <FormLabel hint="Groups the product in the catalogue and public shop">Category</FormLabel>
+        <select
+          {...register('categoryId')}
+          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+        >
+          <option value="">No category</option>
+          {categories.map((category) => (
+            <option key={category.id} value={category.id}>
+              {category.name}
+            </option>
+          ))}
+        </select>
+        {categories.length === 0 && (
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Create categories from the Products page to organize the catalogue.
+          </p>
+        )}
       </div>
 
       <div className={isManagerPlus ? '' : 'sm:col-span-2'}>

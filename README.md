@@ -18,7 +18,7 @@ A **resilient, multi-tenant store-management web app** for small shops and their
 - **Stores never lose data** — even if MongoDB is unreachable for days.
 
 ### For Store Managers
-- Manage **products & pricing** (cost + sell + threshold alerts).
+- Manage **products & pricing** (cost + sell + threshold alerts), with store-scoped categories for organizing and filtering the catalogue.
 - **Refunds** with reason and restock.
 - **Daily cash-up** breakdown by payment method.
 - **Profit report**.
@@ -43,7 +43,7 @@ A **resilient, multi-tenant store-management web app** for small shops and their
 - **RBAC hardening** — The active database membership is authoritative at request time; stale session roles are not trusted for protected layouts, store switching, staff management, branding, or global publication. Membership-targeted mutations are checked against the active store.
 - **Append-only treasury ledger** — every sale credits its payment account, refunds debit it, and purged sales reverse the remaining net cash atomically. Balances are derived from signed journal entries, corrections are reversals, and physical counts record variances without moving money unless a root admin approves the correction. See [docs/finance-accounts.md](docs/finance-accounts.md).
 - **Supplier procurement** — suppliers, purchase orders, partial receipts into inventory, reorder suggestions, payables, and supplier payments. Receiving never edits stock directly: it writes an append-only receipt plus an inventory audit, and payment posts an immutable expense. See [docs/procurement.md](docs/procurement.md).
-- **Online storefront per store** — a public shop at `/s/<slug>` (or a verified custom domain) with its own theme, white-label branding, product listing, shipping rules, and checkout. Online payments run through OpenPay (`@fiatden/openpay`); a paid order becomes a normal sale, decrementing stock and crediting the finance ledger atomically. Checkout places expiring stock holds, custom domains are verified automatically via DNS TXT, products support storefront-only prices, images, and a featured flag, and paid orders can be fulfilled with tracking. The public shop has instant typo-tolerant search, in-stock/featured filters, sorting, and a modern responsive storefront, while the admin screen is split into deep-linkable tabs. See [docs/storefronts.md](docs/storefronts.md).
+- **Online storefront per store** — a public shop at `/s/<slug>` (or a verified custom domain) with its own theme, white-label branding, product listing, shipping rules, and checkout. Online payments run through OpenPay (`@fiatden/openpay`); a paid order becomes a normal sale, decrementing stock and crediting the finance ledger atomically. Checkout places expiring stock holds, custom domains are verified automatically via DNS TXT, products support storefront-only prices, images, categories, and a featured flag, and paid orders can be fulfilled with tracking. The public shop has category filters, instant typo-tolerant search, in-stock/featured filters, sorting, and a modern responsive storefront, while the admin screen is split into deep-linkable tabs. See [docs/storefronts.md](docs/storefronts.md).
 - **Cash-up time series chart** — last 14 days of sales.
 
 ### Global announcements
