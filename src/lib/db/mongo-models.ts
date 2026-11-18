@@ -318,6 +318,7 @@ const ProductSchema = new Schema(
     active: { type: Boolean, default: true },
     trackStock: { type: Boolean, default: true },
     onlinePublished: { type: Boolean, default: true },
+    onlineFeatured: { type: Boolean, default: false },
     onlinePriceCents: { type: Number, default: null },
     onlineImagesJson: { type: String, default: '[]' },
     createdAt: ts,

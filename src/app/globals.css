@@ -77,6 +77,15 @@
   background: hsl(var(--muted-foreground) / 0.5);
 }
 
+/* Public storefront: horizontal rails without a visible scrollbar */
+.storefront-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.storefront-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 /* Reaction rain: falling-emoji celebration over a message that gains a reaction */
 .reaction-rain {
   position: absolute;

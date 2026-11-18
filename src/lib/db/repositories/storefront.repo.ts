@@ -530,12 +530,13 @@ export const storefrontRepo = {
         priceCents: number;
         stockQty: number;
         trackStock: 0 | 1;
+        onlineFeatured: 0 | 1;
         reservedQty: number;
         onlineImagesJson: string;
       }>(
         `SELECT p.id, p.sku, p.name, p.description,
                 COALESCE(p.onlinePriceCents, p.sellCents) AS priceCents,
-                p.stockQty, p.trackStock, p.onlineImagesJson,
+                p.stockQty, p.trackStock, p.onlineFeatured, p.onlineImagesJson,
                 COALESCE((
                   SELECT SUM(r.qty) FROM storefront_stock_reservations r
                   WHERE r.storeId = p.storeId AND r.productId = p.id
@@ -543,7 +544,7 @@ export const storefrontRepo = {
                 ), 0) AS reservedQty
          FROM products p
          WHERE p.storeId=? AND p.deletedAt IS NULL AND p.active=1 AND p.onlinePublished=1
-         ORDER BY p.name COLLATE NOCASE ASC`,
+         ORDER BY p.onlineFeatured DESC, p.name COLLATE NOCASE ASC`,
       )
       .all(nowISO(), storeId);
     return rows.map((row) => ({
@@ -558,6 +559,7 @@ export const storefrontRepo = {
           ? Math.max(0, Number(row.stockQty) - Number(row.reservedQty))
           : Number(row.stockQty),
       trackStock: row.trackStock,
+      featured: row.onlineFeatured === 1 ? 1 : 0,
       images: parseImageList(row.onlineImagesJson),
     }));
   },
@@ -598,6 +600,10 @@ export const storefrontRepo = {
 
   setProductPublished(storeId: string, productId: string, published: boolean): Product | undefined {
     return productsRepo.setOnlinePublished(storeId, productId, published);
+  },
+
+  setProductFeatured(storeId: string, productId: string, featured: boolean): Product | undefined {
+    return productsRepo.setOnlineFeatured(storeId, productId, featured);
   },
 
   /**

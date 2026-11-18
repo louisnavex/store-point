@@ -331,6 +331,37 @@ export async function setProductOnline(
   }
 }
 
+export async function setProductFeatured(
+  storeId: string,
+  productId: string,
+  featured: boolean,
+): Promise<ActionResult> {
+  const auth = await authorize(storeId, Permission.StorefrontManage);
+  if ('error' in auth) return { error: auth.error };
+  const parsed = z
+    .object({ productId: z.string().min(1), featured: z.boolean() })
+    .safeParse({ productId, featured });
+  if (!parsed.success) return { error: 'Invalid product selection.' };
+  try {
+    const product = storefrontRepo.setProductFeatured(storeId, parsed.data.productId, parsed.data.featured);
+    if (!product) return { error: 'Product not found.' };
+    auditRepo.record({
+      storeId,
+      actorId: auth.session.userId,
+      actorEmail: auth.session.email ?? null,
+      action: 'storefront.product_publish',
+      entityType: 'Product',
+      entityId: product.id,
+      metadata: { sku: product.sku, featured: parsed.data.featured },
+    });
+    refreshStorefront();
+    revalidatePath('/products');
+    return { ok: true };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
 export async function markStorefrontOrderPaid(storeId: string, orderId: string): Promise<ActionResult> {
   const auth = await authorize(storeId, Permission.StorefrontManage);
   if ('error' in auth) return { error: auth.error };

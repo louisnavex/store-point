@@ -36,6 +36,7 @@ import {
   storefrontRepo,
 } from '../src/lib/db/repositories/storefront.repo';
 import { can, Permission } from '../src/lib/rbac';
+import { searchProducts } from '../src/lib/storefront/search';
 import { computeWebhookSignature } from '@fiatden/openpay';
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -181,6 +182,38 @@ async function main() {
     const mediaListing = storefrontRepo.publicProducts(store.id).find((row) => row.id === mediaProduct.id);
     assert(mediaListing?.priceCents === 900, 'online price overrides should be used on the storefront');
     assert(mediaListing?.images.length === 1, 'storefront images should be returned publicly');
+
+    // Featured merchandising is a public listing flag and does not affect stock.
+    storefrontRepo.setProductFeatured(store.id, mediaProduct.id, true);
+    const featuredListing = storefrontRepo.publicProducts(store.id).find((row) => row.id === mediaProduct.id);
+    assert(featuredListing?.featured === 1, 'featured products should be exposed to the storefront');
+    assert(
+      storefrontRepo.publicProducts(store.id)[0]?.id === mediaProduct.id,
+      'featured products should sort ahead of the rest of the catalogue',
+    );
+    storefrontRepo.setProductFeatured(store.id, mediaProduct.id, false);
+    assert(
+      storefrontRepo.publicProducts(store.id).find((row) => row.id === mediaProduct.id)?.featured === 0,
+      'featured products can be unfeatured',
+    );
+
+    // Typo-tolerant search across names, SKUs, and descriptions.
+    const catalogue = [
+      { name: 'Ceramic Mug', sku: 'MUG-1', description: 'Handmade stoneware' },
+      { name: 'Linen Apron', sku: 'APR-2', description: 'Washed linen for the kitchen' },
+      { name: 'Café Blend', sku: 'COF-3', description: 'Medium roast coffee' },
+    ];
+    assert(searchProducts(catalogue, 'mug')[0]!.sku === 'MUG-1', 'search should match product names');
+    assert(searchProducts(catalogue, 'mugg')[0]!.sku === 'MUG-1', 'search should tolerate small typos');
+    assert(searchProducts(catalogue, 'APR-2')[0]!.sku === 'APR-2', 'search should match SKUs');
+    assert(searchProducts(catalogue, 'stoneware')[0]!.sku === 'MUG-1', 'search should match descriptions');
+    assert(searchProducts(catalogue, 'cafe')[0]!.sku === 'COF-3', 'search should ignore accents');
+    assert(searchProducts(catalogue, '   ').length === 3, 'a blank search should return the catalogue');
+    assert(searchProducts(catalogue, 'zzzz').length === 0, 'unmatched searches should return nothing');
+    assert(
+      searchProducts(catalogue, 'blue mug').length === 0,
+      'every search word must match the same product',
+    );
 
     // --- Server-side totals + shipping ------------------------------------
     expectThrow(

@@ -6,8 +6,8 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FormLabel } from '@/components/ui/label';
-import { ImagePlus, Save, Trash2 } from 'lucide-react';
-import { saveStorefrontProduct } from './actions';
+import { ImagePlus, Save, Star, Trash2 } from 'lucide-react';
+import { saveStorefrontProduct, setProductFeatured } from './actions';
 
 export interface StorefrontProductRowData {
   id: string;
@@ -19,6 +19,7 @@ export interface StorefrontProductRowData {
   stockQty: number;
   active: 0 | 1;
   onlinePublished: 0 | 1;
+  onlineFeatured: 0 | 1;
 }
 
 function parseImages(raw: string): string[] {
@@ -40,6 +41,8 @@ export function StorefrontProductRow({ storeId, product }: { storeId: string; pr
     product.onlinePriceCents === null ? '' : (product.onlinePriceCents / 100).toFixed(2),
   );
   const [images, setImages] = React.useState<string[]>(() => parseImages(product.onlineImagesJson));
+  const [featured, setFeatured] = React.useState(product.onlineFeatured === 1);
+  const [featuring, setFeaturing] = React.useState(false);
 
   function addImage(file: File) {
     if (images.length >= 3) {
@@ -57,6 +60,21 @@ export function StorefrontProductRow({ storeId, product }: { storeId: string; pr
     const reader = new FileReader();
     reader.onload = () => setImages((current) => [...current, String(reader.result)].slice(0, 3));
     reader.readAsDataURL(file);
+  }
+
+  async function toggleFeatured() {
+    const next = !featured;
+    setFeaturing(true);
+    setFeatured(next);
+    const result = await setProductFeatured(storeId, product.id, next);
+    setFeaturing(false);
+    if ('error' in result) {
+      setFeatured(!next);
+      toast.error(result.error);
+      return;
+    }
+    toast.success(next ? 'Added to the featured collection' : 'Removed from featured');
+    router.refresh();
   }
 
   async function save() {
@@ -94,11 +112,24 @@ export function StorefrontProductRow({ storeId, product }: { storeId: string; pr
                 ? 'catalogue price'
                 : `online price ${(product.onlinePriceCents / 100).toFixed(2)}`}
               {images.length > 0 ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}
+              {product.onlineFeatured === 1 ? ' · featured' : ''}
               {product.active === 0 ? ' · inactive (hidden)' : ''}
             </div>
           </div>
         </div>
         <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant={featured ? 'default' : 'outline'}
+            aria-pressed={featured}
+            disabled={featuring}
+            onClick={toggleFeatured}
+            title="Highlight this product in the storefront's featured collection"
+          >
+            <Star className={`h-4 w-4 ${featured ? 'fill-current' : ''}`} />
+            {featured ? 'Featured' : 'Feature'}
+          </Button>
           <Button type="button" size="sm" variant="outline" onClick={() => setOpen((value) => !value)}>
             {open ? 'Close editor' : 'Edit listing'}
           </Button>

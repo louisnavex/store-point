@@ -1090,6 +1090,15 @@ export const MIGRATIONS: Migration[] = [
         ON storefront_stock_reservations(status, expiresAt);
     `,
   },
+  {
+    // Storefront merchandising: a product can be highlighted in the public
+    // shop's featured collection independently of being listed online.
+    id: '0018_storefront_featured',
+    check: (d) => hasColumn(d, 'products', 'onlineFeatured'),
+    sql: `
+      ALTER TABLE products ADD COLUMN onlineFeatured INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

@@ -1,7 +1,28 @@
 'use client';
 
 import * as React from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  Mail,
+  Minus,
+  Phone,
+  Plus,
+  Search,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Star,
+  Store,
+  Trash2,
+  Truck,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import { formatMoney } from '@/lib/utils';
+import { searchProducts } from '@/lib/storefront/search';
 import type {
   PublicStorefrontProduct,
   StorefrontBranding,
@@ -28,12 +49,142 @@ interface Props {
 }
 
 type Cart = Record<string, number>;
+type Sort = 'featured' | 'price-asc' | 'price-desc' | 'name';
+type Filter = 'all' | 'in-stock' | 'featured';
+type CheckoutStep = 'bag' | 'details';
 
 const FONT_CLASS: Record<StorefrontTheme['font'], string> = {
   sans: 'font-sans',
   serif: 'font-serif',
   mono: 'font-mono',
 };
+
+function money(cents: number, currency: string) {
+  return formatMoney(cents, currency);
+}
+
+function ProductCard({
+  product,
+  currency,
+  isDark,
+  list,
+  className = '',
+  controls,
+}: {
+  product: PublicStorefrontProduct;
+  currency: string;
+  isDark: boolean;
+  list: boolean;
+  className?: string;
+  controls: React.ReactNode;
+}) {
+  const soldOut = product.trackStock === 1 && product.availableQty <= 0;
+  const lowStock = product.trackStock === 1 && product.availableQty > 0 && product.availableQty <= 3;
+  const muted = isDark ? 'text-slate-400' : 'text-slate-500';
+  const border = isDark ? 'border-white/10' : 'border-slate-200/80';
+  const surface = isDark ? 'bg-white/[0.04]' : 'bg-white';
+  const stockLabel =
+    product.trackStock === 0
+      ? 'Service'
+      : soldOut
+        ? 'Sold out'
+        : lowStock
+          ? `Only ${product.availableQty} left`
+          : 'In stock';
+
+  return (
+    <article
+      className={`group flex overflow-hidden rounded-2xl border ${border} ${surface} ${
+        list ? 'sm:flex-row' : 'flex-col'
+      } transition duration-300 hover:-translate-y-1 hover:shadow-[0_24px_60px_-36px_rgba(15,23,42,0.55)] ${className}`}
+    >
+      <div
+        className={`relative shrink-0 overflow-hidden ${
+          list
+            ? 'aspect-[16/10] sm:aspect-auto sm:w-52 sm:self-stretch'
+            : 'aspect-[4/3]'
+        } ${soldOut ? 'opacity-70' : ''}`}
+      >
+        {product.images[0] ? (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={product.images[0]}
+              alt={product.name}
+              className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]"
+            />
+            {product.images[1] ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={product.images[1]}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 h-full w-full object-cover opacity-0 transition duration-500 group-hover:opacity-100"
+              />
+            ) : null}
+          </>
+        ) : (
+          <div
+            className="absolute inset-0 flex items-center justify-center"
+            style={{ background: 'var(--store-accent-soft)' }}
+          >
+            <span
+              className="text-5xl font-semibold tracking-tight opacity-70"
+              style={{ color: 'var(--store-accent)' }}
+            >
+              {(product.name.trim()[0] ?? '?').toUpperCase()}
+            </span>
+          </div>
+        )}
+
+        <div className="absolute left-3 top-3 flex flex-wrap gap-1.5">
+          {product.featured === 1 ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] shadow-sm"
+              style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+            >
+              <Star className="h-3 w-3 fill-current" /> Featured
+            </span>
+          ) : null}
+          {soldOut ? (
+            <span className="rounded-full bg-slate-950/80 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] text-white shadow-sm">
+              Sold out
+            </span>
+          ) : lowStock ? (
+            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] text-amber-800 shadow-sm">
+              Low stock
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col p-4 sm:p-5">
+        <p className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${muted}`}>
+          {product.sku}
+        </p>
+        <h3 className="mt-1 line-clamp-2 text-[15px] font-semibold leading-snug tracking-tight">
+          {product.name}
+        </h3>
+        {product.description ? (
+          <p className={`mt-1.5 line-clamp-2 text-sm leading-relaxed ${muted}`}>
+            {product.description}
+          </p>
+        ) : null}
+        <div className="mt-3 flex items-baseline justify-between gap-2">
+          <p className="text-lg font-semibold tracking-tight">{money(product.priceCents, currency)}</p>
+          <span
+            className={`text-[11px] font-medium ${
+              soldOut ? 'text-rose-500' : lowStock ? 'text-amber-600' : muted
+            }`}
+          >
+            {stockLabel}
+          </span>
+        </div>
+        <div className="mt-auto pt-4">{controls}</div>
+      </div>
+    </article>
+  );
+}
 
 export function StorefrontShop({
   storefrontSlug,
@@ -50,8 +201,13 @@ export function StorefrontShop({
   paymentMode,
   holdMinutes,
 }: Props) {
+  const isDark = theme.mode === 'dark';
   const [cart, setCart] = React.useState<Cart>({});
   const [cartOpen, setCartOpen] = React.useState(false);
+  const [step, setStep] = React.useState<CheckoutStep>('bag');
+  const [query, setQuery] = React.useState('');
+  const [sort, setSort] = React.useState<Sort>('featured');
+  const [filter, setFilter] = React.useState<Filter>('all');
   const [form, setForm] = React.useState({
     customerName: '',
     customerEmail: '',
@@ -62,13 +218,16 @@ export function StorefrontShop({
   });
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+
   const idempotencyKey = React.useRef<string | null>(null);
+  const searchRef = React.useRef<HTMLInputElement>(null);
+  const scrollRef = React.useRef<HTMLDivElement>(null);
 
   const lines = React.useMemo(
     () =>
       Object.entries(cart)
         .map(([id, qty]) => {
-          const product = products.find((p) => p.id === id);
+          const product = products.find((item) => item.id === id);
           return product ? { product, qty } : null;
         })
         .filter((line): line is { product: PublicStorefrontProduct; qty: number } => !!line),
@@ -84,29 +243,196 @@ export function StorefrontShop({
         : shipping.flatRateCents
       : 0;
   const total = subtotal + deliveryFee;
-  const itemCount = lines.reduce((total, line) => total + line.qty, 0);
-
+  const itemCount = lines.reduce((count, line) => count + line.qty, 0);
   const wouldExceedStock = lines.some(
     (line) => line.product.trackStock === 1 && line.qty > line.product.availableQty,
   );
 
+  const featured = products.filter((product) => product.featured === 1);
+  const hasFeatured = featured.length > 0;
+
+  const searched = React.useMemo(() => searchProducts(products, query), [products, query]);
+  const filtered = React.useMemo(
+    () =>
+      searched.filter((product) => {
+        if (filter === 'featured') return product.featured === 1;
+        if (filter === 'in-stock') return !(product.trackStock === 1 && product.availableQty <= 0);
+        return true;
+      }),
+    [searched, filter],
+  );
+  const sorted = React.useMemo(() => {
+    const rows = filtered.slice();
+    if (sort === 'price-asc') rows.sort((a, b) => a.priceCents - b.priceCents);
+    else if (sort === 'price-desc') rows.sort((a, b) => b.priceCents - a.priceCents);
+    else if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name));
+    else rows.sort((a, b) => b.featured - a.featured);
+    return rows;
+  }, [filtered, sort]);
+
+  const browsing = query.trim().length > 0 || filter !== 'all';
+  const availableCount = products.filter(
+    (product) => !(product.trackStock === 1 && product.availableQty <= 0),
+  ).length;
+
+  const announcement =
+    theme.bannerText ||
+    (shipping.deliveryEnabled === 1 && freeOver > 0
+      ? `Free delivery on orders over ${money(freeOver, currency)}`
+      : '');
+
+  const trustItems: Array<{ icon: LucideIcon; title: string; text: string }> = [];
+  if (shipping.pickupEnabled) {
+    trustItems.push({ icon: Store, title: 'Local pickup', text: 'Collect from the store' });
+  }
+  if (shipping.deliveryEnabled) {
+    trustItems.push({
+      icon: Truck,
+      title: 'Delivery',
+      text:
+        shipping.flatRateCents > 0
+          ? `${money(shipping.flatRateCents, currency)} flat${
+              freeOver > 0 ? `, free over ${money(freeOver, currency)}` : ''
+            }`
+          : 'Free delivery',
+    });
+  }
+  trustItems.push({
+    icon: ShieldCheck,
+    title: 'Secure checkout',
+    text: paymentMode === 'online' ? 'Processed by OpenPay' : 'Pay on collection',
+  });
+
+  const cartSignature = lines.map((line) => `${line.product.id}:${line.qty}`).join('|');
+
+  React.useEffect(() => {
+    idempotencyKey.current = null;
+  }, [cartSignature]);
+
+  React.useEffect(() => {
+    if (!cartOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setCartOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [cartOpen]);
+
+  React.useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      searchRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      searchRef.current?.focus({ preventScroll: true });
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  React.useEffect(() => {
+    scrollRef.current?.scrollTo({ top: 0 });
+  }, [step, cartOpen]);
+
   function add(product: PublicStorefrontProduct) {
-    setError(null);
     setCart((current) => {
-      const next = (current[product.id] ?? 0) + 1;
-      if (product.trackStock === 1 && next > product.availableQty) return current;
-      if (next > 25) return current;
-      return { ...current, [product.id]: next };
+      const qty = current[product.id] ?? 0;
+      const cap = product.trackStock === 1 ? Math.min(25, product.availableQty) : 25;
+      if (qty >= cap) return current;
+      return { ...current, [product.id]: qty + 1 };
     });
   }
 
   function setQty(productId: string, qty: number) {
     setCart((current) => {
       const next = { ...current };
-      if (qty <= 0) delete next[productId];
-      else next[productId] = Math.min(qty, 25);
+      const product = products.find((item) => item.id === productId);
+      const cap = product?.trackStock === 1 ? Math.min(25, product.availableQty) : 25;
+      if (qty <= 0 || cap <= 0) delete next[productId];
+      else next[productId] = Math.min(qty, cap);
       return next;
     });
+  }
+
+  function openCart(nextStep: CheckoutStep = 'bag') {
+    setStep(nextStep);
+    setError(null);
+    setCartOpen(true);
+  }
+
+  function renderControls(product: PublicStorefrontProduct) {
+    const qty = cart[product.id] ?? 0;
+    const soldOut = product.trackStock === 1 && product.availableQty <= 0;
+    const cap = product.trackStock === 1 ? Math.min(25, product.availableQty) : 25;
+    const muted = isDark ? 'text-slate-400' : 'text-slate-500';
+    const border = isDark ? 'border-white/15' : 'border-slate-200';
+
+    if (soldOut) {
+      return (
+        <button
+          type="button"
+          disabled
+          className={`flex h-10 w-full items-center justify-center rounded-full border ${border} text-sm font-semibold ${muted}`}
+        >
+          Sold out
+        </button>
+      );
+    }
+
+    if (qty > 0) {
+      return (
+        <div
+          className={`flex h-10 items-center justify-between rounded-full border px-1.5 ${border}`}
+          style={{ background: 'var(--store-accent-soft)' }}
+        >
+          <button
+            type="button"
+            onClick={() => setQty(product.id, qty - 1)}
+            aria-label={`Remove one ${product.name} from cart`}
+            className="flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <span className="text-sm font-semibold tabular-nums" aria-live="polite">
+            {qty} in cart
+          </span>
+          <button
+            type="button"
+            onClick={() => add(product)}
+            disabled={qty >= cap}
+            aria-label={`Add another ${product.name} to cart`}
+            className="flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <button
+        type="button"
+        onClick={() => add(product)}
+        className="flex h-10 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] focus-visible:ring-offset-2"
+        style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+      >
+        <Plus className="h-4 w-4" /> Add to cart
+      </button>
+    );
   }
 
   async function submit(event: React.FormEvent) {
@@ -116,8 +442,16 @@ export function StorefrontShop({
       setError('Add at least one product to your cart.');
       return;
     }
+    if (wouldExceedStock) {
+      setError('Some quantities exceed the stock currently available.');
+      return;
+    }
     if (!form.customerName.trim() || !form.customerEmail.trim()) {
-      setError('Enter your name and email so we can send the order confirmation.');
+      setError('Enter your name and email so we can confirm your order.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.customerEmail.trim())) {
+      setError('Enter a valid email address.');
       return;
     }
     if (form.fulfillment === 'delivery' && form.shippingAddress.trim().length < 6) {
@@ -150,320 +484,1175 @@ export function StorefrontShop({
     }
   }
 
+  function clearFilters() {
+    setQuery('');
+    setFilter('all');
+    setSort('featured');
+  }
+
   const accentStyle = {
     '--store-accent': `hsl(${accentHsl})`,
     '--store-accent-fg': `hsl(${accentFg})`,
+    '--store-accent-soft': `hsl(${accentHsl} / 0.12)`,
+    '--store-accent-border': `hsl(${accentHsl} / 0.3)`,
+    '--store-accent-glow': `hsl(${accentHsl} / 0.22)`,
   } as React.CSSProperties;
 
+  const pageClass = isDark ? 'bg-[#080b12] text-slate-100' : 'bg-[#f6f7fb] text-slate-900';
+  const muted = isDark ? 'text-slate-400' : 'text-slate-500';
+  const surface = isDark ? 'border-white/10 bg-white/[0.04]' : 'border-slate-200/80 bg-white';
+  const softSurface = isDark ? 'border-white/10 bg-white/[0.025]' : 'border-slate-200/70 bg-white/70';
+  const fieldClass = `h-11 w-full rounded-xl border px-3.5 text-sm outline-none transition focus:border-[var(--store-accent)] focus:ring-4 focus:ring-[var(--store-accent-soft)] ${
+    isDark
+      ? 'border-white/10 bg-white/5 text-slate-100 placeholder:text-slate-500'
+      : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'
+  }`;
+  const selectClass = `h-10 cursor-pointer appearance-none rounded-full border py-0 pl-4 pr-9 text-sm font-medium outline-none transition focus:border-[var(--store-accent)] ${
+    isDark ? 'border-white/10 bg-white/5 text-slate-100' : 'border-slate-200 bg-white text-slate-900'
+  }`;
+  const chipBase =
+    'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]';
+  const chipIdle = isDark
+    ? 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'
+    : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300';
+  const chipActive = 'border-transparent';
+  const heroProduct = featured[0];
+  const year = new Date().getFullYear();
+  const fulfillmentCopy =
+    shipping.pickupEnabled && shipping.deliveryEnabled
+      ? 'Pickup & delivery'
+      : shipping.pickupEnabled
+        ? 'Local pickup'
+        : 'Delivery';
+
+  const suggestions = (featured.length > 0 ? featured : products).slice(0, 3);
+
   return (
-    <div
-      style={accentStyle}
-      className={`${FONT_CLASS[theme.font]} min-h-screen ${
-        theme.mode === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-white text-slate-900'
-      }`}
-    >
-      {theme.bannerText ? (
+    <div style={accentStyle} className={`${FONT_CLASS[theme.font]} min-h-screen ${pageClass}`}>
+      {announcement ? (
         <div
-          className="px-4 py-2 text-center text-sm font-medium"
+          className="px-4 py-2 text-center text-[12px] font-semibold tracking-wide"
           style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
         >
-          {theme.bannerText}
+          {announcement}
         </div>
       ) : null}
 
-      <header className="border-b border-slate-200/70 dark:border-slate-800">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 py-4">
-          <div className="flex items-center gap-3">
+      <header
+        className={`sticky top-0 z-30 border-b backdrop-blur-xl ${
+          isDark ? 'border-white/10' : 'border-slate-200/70'
+        }`}
+        style={{ backgroundColor: isDark ? 'rgba(8, 11, 18, 0.82)' : 'rgba(246, 247, 251, 0.86)' }}
+      >
+        <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6">
+          <a href="#top" className="flex min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]">
             {branding.logoDataUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={branding.logoDataUrl} alt={branding.displayName} className="h-11 w-11 rounded-lg object-cover" />
+              <img
+                src={branding.logoDataUrl}
+                alt=""
+                className="h-9 w-9 rounded-xl object-cover ring-1 ring-black/5"
+              />
             ) : (
               <span
-                className="flex h-11 w-11 items-center justify-center rounded-lg text-lg font-bold"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-sm font-bold"
                 style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
               >
                 {(branding.displayName || storeName).slice(0, 1).toUpperCase()}
               </span>
             )}
-            <div>
-              <div className="text-lg font-semibold leading-tight">{branding.displayName || storeName}</div>
+            <span className="min-w-0">
+              <span className="block truncate text-sm font-semibold leading-tight tracking-tight">
+                {branding.displayName || storeName}
+              </span>
               {branding.tagline ? (
-                <div className="text-xs text-slate-500 dark:text-slate-400">{branding.tagline}</div>
+                <span className={`block truncate text-[11px] ${muted}`}>{branding.tagline}</span>
+              ) : null}
+            </span>
+          </a>
+
+          <nav className={`ml-4 hidden items-center gap-1 text-sm lg:flex ${muted}`}>
+            <a href="#shop" className="rounded-full px-3 py-2 transition hover:text-current">
+              Shop
+            </a>
+            {hasFeatured ? (
+              <a href="#featured" className="rounded-full px-3 py-2 transition hover:text-current">
+                Featured
+              </a>
+            ) : null}
+            <a href="#contact" className="rounded-full px-3 py-2 transition hover:text-current">
+              Contact
+            </a>
+          </nav>
+
+          <div className="ml-auto flex items-center gap-2">
+            <div className="relative hidden md:block">
+              <Search className={`pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 ${muted}`} />
+              <input
+                type="search"
+                aria-label="Search products"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search products"
+                className={`h-10 w-44 rounded-full border pl-9 pr-8 text-sm outline-none transition focus:w-56 focus:border-[var(--store-accent)] xl:w-56 xl:focus:w-64 ${
+                  isDark
+                    ? 'border-white/10 bg-white/5 text-slate-100 placeholder:text-slate-500'
+                    : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'
+                }`}
+              />
+              {query ? (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  aria-label="Clear search"
+                  className={`absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-full ${muted} hover:bg-black/5`}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
               ) : null}
             </div>
+
+            <button
+              type="button"
+              onClick={() => openCart()}
+              aria-label={`Open cart, ${itemCount} item${itemCount === 1 ? '' : 's'}`}
+              className={`inline-flex h-10 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition hover:border-[var(--store-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] ${
+                isDark ? 'border-white/10 bg-white/5' : 'border-slate-200 bg-white'
+              }`}
+            >
+              <ShoppingBag className="h-4 w-4" />
+              <span className="hidden sm:inline">Cart</span>
+              <span
+                className="flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-[11px] font-bold tabular-nums"
+                style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+              >
+                {itemCount}
+              </span>
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={() => setCartOpen((open) => !open)}
-            className="rounded-lg px-4 py-2 text-sm font-semibold shadow-sm"
-            style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
-          >
-            Cart · {itemCount}
-          </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-10">
-        <section className="mb-10">
-          <h1 className="max-w-3xl text-3xl font-bold tracking-tight sm:text-4xl">
-            {theme.heroHeadline || `Shop ${branding.displayName || storeName}`}
-          </h1>
-          {theme.heroSubhead ? (
-            <p className="mt-3 max-w-2xl text-slate-600 dark:text-slate-300">{theme.heroSubhead}</p>
-          ) : null}
-          <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-            {shipping.pickupEnabled ? 'Pickup available' : ''}
-            {shipping.pickupEnabled && shipping.deliveryEnabled ? ' · ' : ''}
-            {shipping.deliveryEnabled
-              ? `Delivery ${shipping.flatRateCents > 0 ? formatMoney(shipping.flatRateCents, currency) : 'available'}`
-              : ''}
-          </p>
-        </section>
+      <div id="top" />
 
-        {products.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-300 p-10 text-center text-slate-500 dark:border-slate-700 dark:text-slate-400">
-            This store has not published any products yet. Please check back soon.
-          </div>
-        ) : (
-          <section
-            className={
-              theme.layout === 'list'
-                ? 'flex flex-col gap-3'
-                : 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3'
-            }
-          >
-            {products.map((product) => {
-              const soldOut = product.trackStock === 1 && product.availableQty <= 0;
-              return (
-                <article
-                  key={product.id}
-                  className="flex flex-col justify-between rounded-xl border border-slate-200 p-4 shadow-sm dark:border-slate-800"
-                >
-                  <div>
-                    {product.images[0] ? (
-                      <div className="mb-3 overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={product.images[0]}
-                          alt={product.name}
-                          className="aspect-[4/3] w-full object-cover"
-                        />
-                      </div>
-                    ) : null}
-                    <div className="mb-2 flex items-start justify-between gap-2">
-                      <h2 className="font-semibold leading-snug">{product.name}</h2>
-                      <span className="whitespace-nowrap text-sm font-semibold">
-                        {formatMoney(product.priceCents, currency)}
-                      </span>
-                    </div>
-                    {product.description ? (
-                      <p className="line-clamp-3 text-sm text-slate-600 dark:text-slate-300">
-                        {product.description}
-                      </p>
-                    ) : null}
-                    <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                      {product.trackStock === 1
-                        ? soldOut
-                          ? 'Out of stock'
-                          : `${product.availableQty} available`
-                        : 'Service'}
-                    </p>
-                  </div>
+      <section className="relative isolate overflow-hidden">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10">
+          <div
+            className="absolute -right-24 -top-40 h-[34rem] w-[34rem] rounded-full blur-3xl"
+            style={{ background: 'var(--store-accent-glow)', opacity: 0.7 }}
+          />
+          <div
+            className="absolute -left-32 top-48 h-80 w-80 rounded-full blur-3xl"
+            style={{ background: 'var(--store-accent-soft)' }}
+          />
+        </div>
+
+        <div className="mx-auto max-w-7xl px-4 pb-12 pt-12 sm:px-6 sm:pt-16 lg:pb-16 lg:pt-20">
+          <div className="grid items-center gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:gap-14">
+            <div>
+              <span
+                className="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em]"
+                style={{
+                  borderColor: 'var(--store-accent-border)',
+                  background: 'var(--store-accent-soft)',
+                }}
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ background: 'var(--store-accent)' }}
+                />
+                Online store · {fulfillmentCopy}
+              </span>
+
+              <h1 className="mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] tracking-[-0.035em] sm:text-5xl lg:text-6xl">
+                {theme.heroHeadline || `Shop ${branding.displayName || storeName}`}
+              </h1>
+              {theme.heroSubhead ? (
+                <p className={`mt-4 max-w-xl text-base leading-relaxed sm:text-lg ${muted}`}>
+                  {theme.heroSubhead}
+                </p>
+              ) : null}
+
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className={`mt-7 flex items-center gap-2 rounded-2xl border p-1.5 shadow-[0_20px_50px_-30px_rgba(15,23,42,0.5)] ${
+                  isDark ? 'border-white/10 bg-white/[0.06]' : 'border-slate-200/80 bg-white'
+                }`}
+                role="search"
+              >
+                <Search className={`ml-2.5 h-5 w-5 shrink-0 ${muted}`} />
+                <input
+                  ref={searchRef}
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search the collection — name, SKU, or type"
+                  aria-label="Search the collection"
+                  className={`h-11 min-w-0 flex-1 bg-transparent text-sm outline-none sm:text-base ${
+                    isDark ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
+                  }`}
+                />
+                {query ? (
                   <button
                     type="button"
-                    disabled={soldOut}
-                    onClick={() => add(product)}
-                    className="mt-4 rounded-lg px-3 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40"
-                    style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                    onClick={() => setQuery('')}
+                    aria-label="Clear search"
+                    className={`flex h-8 w-8 items-center justify-center rounded-full ${muted} transition hover:bg-black/5`}
                   >
-                    {soldOut ? 'Sold out' : 'Add to cart'}
+                    <X className="h-4 w-4" />
                   </button>
-                </article>
-              );
-            })}
-          </section>
-        )}
-      </main>
+                ) : (
+                  <kbd
+                    className={`mr-1 hidden h-7 items-center rounded-lg border px-2 text-[11px] font-semibold sm:inline-flex ${
+                      isDark ? 'border-white/10 text-slate-400' : 'border-slate-200 text-slate-400'
+                    }`}
+                  >
+                    /
+                  </kbd>
+                )}
+                <button
+                  type="submit"
+                  className="hidden h-11 items-center gap-2 rounded-xl px-5 text-sm font-semibold transition hover:opacity-90 sm:inline-flex"
+                  style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                >
+                  Search <ArrowRight className="h-4 w-4" />
+                </button>
+              </form>
 
-      {cartOpen ? (
-        <div className="fixed inset-0 z-40 flex justify-end bg-black/40" role="dialog" aria-modal="true">
-          <button
-            type="button"
-            aria-label="Close cart"
-            className="absolute inset-0 h-full w-full cursor-default"
-            onClick={() => setCartOpen(false)}
-          />
-          <div className="relative z-10 flex h-full w-full max-w-md flex-col overflow-y-auto bg-white p-5 text-slate-900 shadow-2xl dark:bg-slate-900 dark:text-slate-100">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-lg font-semibold">Your cart</h2>
-              <button type="button" onClick={() => setCartOpen(false)} className="text-sm underline">
-                Close
+              <div className={`mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm ${muted}`}>
+                <a href="#shop" className="inline-flex items-center gap-1.5 font-medium transition hover:text-current">
+                  Browse {products.length} product{products.length === 1 ? '' : 's'}
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </a>
+                {hasFeatured ? (
+                  <a href="#featured" className="inline-flex items-center gap-1.5 font-medium transition hover:text-current">
+                    <Sparkles className="h-3.5 w-3.5" /> Featured picks
+                  </a>
+                ) : null}
+                {availableCount > 0 ? (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    {availableCount} available now
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className="relative">
+              {heroProduct ? (
+                <div
+                  className={`relative rounded-[2rem] border p-2.5 shadow-2xl sm:p-3 ${
+                    isDark ? 'border-white/10 bg-white/[0.05]' : 'border-slate-200/80 bg-white'
+                  }`}
+                >
+                  <div className="relative aspect-[4/3] overflow-hidden rounded-[1.5rem] sm:aspect-[5/4]">
+                    {heroProduct.images[0] ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={heroProduct.images[0]}
+                        alt={heroProduct.name}
+                        className="absolute inset-0 h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div
+                        className="absolute inset-0 flex items-center justify-center"
+                        style={{ background: 'var(--store-accent-soft)' }}
+                      >
+                        <span
+                          className="text-8xl font-semibold opacity-60"
+                          style={{ color: 'var(--store-accent)' }}
+                        >
+                          {(heroProduct.name.trim()[0] ?? '?').toUpperCase()}
+                        </span>
+                      </div>
+                    )}
+                    <span
+                      className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.14em] shadow-sm"
+                      style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                    >
+                      <Star className="h-3 w-3 fill-current" /> Handpicked
+                    </span>
+                  </div>
+                  <div className="px-1.5 pb-1 pt-4 sm:px-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${muted}`}>
+                          Featured product
+                        </p>
+                        <p className="mt-1 truncate text-lg font-semibold tracking-tight">
+                          {heroProduct.name}
+                        </p>
+                      </div>
+                      <p className="shrink-0 text-lg font-semibold">
+                        {money(heroProduct.priceCents, currency)}
+                      </p>
+                    </div>
+                    <div className="mt-3.5">{renderControls(heroProduct)}</div>
+                  </div>
+                </div>
+              ) : (
+                <div className={`relative overflow-hidden rounded-[2rem] border p-6 ${surface}`}>
+                  <div
+                    className="absolute -right-16 -top-16 h-48 w-48 rounded-full blur-2xl"
+                    style={{ background: 'var(--store-accent-soft)' }}
+                  />
+                  <div className="relative">
+                    <div
+                      className="flex h-16 w-16 items-center justify-center rounded-2xl text-2xl font-bold"
+                      style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                    >
+                      {(branding.displayName || storeName).slice(0, 1).toUpperCase()}
+                    </div>
+                    <p className="mt-5 text-2xl font-semibold tracking-tight">
+                      {branding.displayName || storeName}
+                    </p>
+                    <p className={`mt-2 text-sm leading-relaxed ${muted}`}>
+                      {branding.tagline || 'Thoughtfully selected products, ready to order online.'}
+                    </p>
+                    <dl className="mt-6 space-y-3 border-t pt-5 text-sm" style={{ borderColor: 'var(--store-accent-border)' }}>
+                      <div className="flex items-center justify-between gap-3">
+                        <dt className={muted}>Products</dt>
+                        <dd className="font-semibold">{products.length}</dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <dt className={muted}>Fulfilment</dt>
+                        <dd className="font-semibold">{fulfillmentCopy}</dd>
+                      </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <dt className={muted}>Checkout</dt>
+                        <dd className="font-semibold">{paymentMode === 'online' ? 'Secure online' : 'Pay on collection'}</dd>
+                      </div>
+                    </dl>
+                    <a
+                      href="#shop"
+                      className="mt-6 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold"
+                      style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                    >
+                      Explore the collection <ArrowRight className="h-4 w-4" />
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div className={`border-y ${isDark ? 'border-white/10' : 'border-slate-200/70'}`}>
+        <div className="mx-auto grid max-w-7xl gap-4 px-4 py-6 sm:grid-cols-3 sm:px-6">
+          {trustItems.map((item) => (
+            <div key={item.title} className="flex items-start gap-3">
+              <span
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+                style={{ background: 'var(--store-accent-soft)', color: 'var(--store-accent)' }}
+              >
+                <item.icon className="h-4 w-4" />
+              </span>
+              <div>
+                <p className="text-sm font-semibold">{item.title}</p>
+                <p className={`text-xs ${muted}`}>{item.text}</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {hasFeatured && !browsing ? (
+        <section id="featured" className="mx-auto max-w-7xl scroll-mt-24 px-4 py-14 sm:px-6">
+          <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
+            <div>
+              <p
+                className="text-[11px] font-bold uppercase tracking-[0.18em]"
+                style={{ color: 'var(--store-accent)' }}
+              >
+                Curated by the store
+              </p>
+              <h2 className="mt-1.5 text-2xl font-semibold tracking-tight sm:text-3xl">
+                Featured this week
+              </h2>
+            </div>
+            <a
+              href="#shop"
+              className={`inline-flex items-center gap-1.5 text-sm font-medium ${muted} transition hover:text-current`}
+            >
+              View everything <ArrowRight className="h-4 w-4" />
+            </a>
+          </div>
+
+          <div className="storefront-scroll -mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6">
+            {featured.slice(0, 6).map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                currency={currency}
+                isDark={isDark}
+                list={false}
+                controls={renderControls(product)}
+                className="w-[82%] shrink-0 snap-start sm:w-[46%] lg:w-[31.5%]"
+              />
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      <main id="shop" className="mx-auto max-w-7xl scroll-mt-20 px-4 pb-20 pt-12 sm:px-6">
+        <div className="flex flex-col gap-5">
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div>
+              <p className={`text-[11px] font-bold uppercase tracking-[0.18em] ${muted}`}>
+                {browsing ? 'Search & discover' : 'The collection'}
+              </p>
+              <h2 className="mt-1.5 text-2xl font-semibold tracking-tight sm:text-3xl">
+                {query.trim()
+                  ? `Results for “${query.trim()}”`
+                  : filter === 'in-stock'
+                    ? 'Available now'
+                    : filter === 'featured'
+                      ? 'Featured products'
+                      : 'Shop all products'}
+              </h2>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`mr-1 text-xs tabular-nums ${muted}`} aria-live="polite">
+                {sorted.length} {sorted.length === 1 ? 'product' : 'products'}
+              </span>
+              <div className="relative">
+                <select
+                  value={sort}
+                  onChange={(event) => setSort(event.target.value as Sort)}
+                  aria-label="Sort products"
+                  className={selectClass}
+                >
+                  <option value="featured">Featured</option>
+                  <option value="price-asc">Price: low to high</option>
+                  <option value="price-desc">Price: high to low</option>
+                  <option value="name">Name A–Z</option>
+                </select>
+                <ChevronDown className={`pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 ${muted}`} />
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative sm:hidden">
+              <Search className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 ${muted}`} />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search products"
+                aria-label="Search products"
+                className={`${fieldClass} pl-10`}
+              />
+            </div>
+            <div className="storefront-scroll flex items-center gap-2 overflow-x-auto pb-0.5">
+              <button
+                type="button"
+                onClick={() => setFilter('all')}
+                aria-pressed={filter === 'all'}
+                className={`${chipBase} ${filter === 'all' ? chipActive : chipIdle}`}
+                style={
+                  filter === 'all'
+                    ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                    : undefined
+                }
+              >
+                All products
+              </button>
+              <button
+                type="button"
+                onClick={() => setFilter('in-stock')}
+                aria-pressed={filter === 'in-stock'}
+                className={`${chipBase} ${filter === 'in-stock' ? chipActive : chipIdle}`}
+                style={
+                  filter === 'in-stock'
+                    ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                    : undefined
+                }
+              >
+                In stock <span className="opacity-70">{availableCount}</span>
+              </button>
+              {hasFeatured ? (
+                <button
+                  type="button"
+                  onClick={() => setFilter('featured')}
+                  aria-pressed={filter === 'featured'}
+                  className={`${chipBase} ${filter === 'featured' ? chipActive : chipIdle}`}
+                  style={
+                    filter === 'featured'
+                      ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                      : undefined
+                  }
+                >
+                  <Star className="h-3.5 w-3.5" /> Featured
+                </button>
+              ) : null}
+              {browsing ? (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className={`${chipBase} ${chipIdle} ml-1`}
+                >
+                  <X className="h-3.5 w-3.5" /> Clear
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
+
+        {products.length === 0 ? (
+          <div
+            className={`mt-8 rounded-3xl border border-dashed px-6 py-16 text-center ${
+              isDark ? 'border-white/15' : 'border-slate-300'
+            }`}
+          >
+            <span
+              className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl"
+              style={{ background: 'var(--store-accent-soft)', color: 'var(--store-accent)' }}
+            >
+              <Store className="h-6 w-6" />
+            </span>
+            <h3 className="mt-4 text-lg font-semibold">The shelves are being stocked</h3>
+            <p className={`mx-auto mt-1.5 max-w-md text-sm ${muted}`}>
+              This store has not published any products yet. Please check back soon
+              {branding.supportEmail ? ' or get in touch with the store.' : '.'}
+            </p>
+            {branding.supportEmail ? (
+              <a
+                href={`mailto:${branding.supportEmail}`}
+                className="mt-5 inline-flex h-10 items-center rounded-full px-5 text-sm font-semibold"
+                style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+              >
+                Contact the store
+              </a>
+            ) : null}
+          </div>
+        ) : sorted.length === 0 ? (
+          <div className={`mt-8 rounded-3xl border p-8 sm:p-10 ${surface}`}>
+            <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+              <span
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl"
+                style={{ background: 'var(--store-accent-soft)', color: 'var(--store-accent)' }}
+              >
+                <Search className="h-5 w-5" />
+              </span>
+              <div className="flex-1">
+                <h3 className="text-lg font-semibold">No products match that search</h3>
+                <p className={`mt-1 text-sm ${muted}`}>
+                  Try a different word, a product code, or browse the full collection.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={clearFilters}
+                className="inline-flex h-10 items-center gap-2 rounded-full border px-4 text-sm font-semibold transition hover:border-[var(--store-accent)]"
+                style={{ borderColor: 'var(--store-accent-border)' }}
+              >
+                <X className="h-4 w-4" /> Clear filters
               </button>
             </div>
 
-            {lines.length === 0 ? (
-              <p className="text-sm text-slate-500">Your cart is empty.</p>
-            ) : (
-              <ul className="mb-4 space-y-3">
-                {lines.map((line) => (
-                  <li key={line.product.id} className="flex items-center justify-between gap-3 border-b pb-3">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium">{line.product.name}</div>
-                      <div className="text-xs text-slate-500">
-                        {formatMoney(line.product.priceCents, currency)} each
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        aria-label={`Decrease ${line.product.name}`}
-                        onClick={() => setQty(line.product.id, line.qty - 1)}
-                        className="h-7 w-7 rounded border text-sm"
-                      >
-                        −
-                      </button>
-                      <span className="w-6 text-center text-sm">{line.qty}</span>
-                      <button
-                        type="button"
-                        aria-label={`Increase ${line.product.name}`}
-                        onClick={() => setQty(line.product.id, line.qty + 1)}
-                        className="h-7 w-7 rounded border text-sm"
-                      >
-                        +
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <form onSubmit={submit} className="space-y-3">
-              <div className="grid gap-2 sm:grid-cols-2">
-                <input
-                  required
-                  placeholder="Full name"
-                  value={form.customerName}
-                  onChange={(event) => setForm({ ...form, customerName: event.target.value })}
-                  className="h-10 rounded-md border px-3 text-sm text-slate-900"
-                />
-                <input
-                  required
-                  type="email"
-                  placeholder="Email"
-                  value={form.customerEmail}
-                  onChange={(event) => setForm({ ...form, customerEmail: event.target.value })}
-                  className="h-10 rounded-md border px-3 text-sm text-slate-900"
-                />
-              </div>
-              <input
-                placeholder="Phone (optional)"
-                value={form.customerPhone}
-                onChange={(event) => setForm({ ...form, customerPhone: event.target.value })}
-                className="h-10 w-full rounded-md border px-3 text-sm text-slate-900"
-              />
-
-              <div className="flex gap-2">
-                {shipping.pickupEnabled ? (
-                  <label className="flex flex-1 items-center gap-2 rounded-md border p-2 text-sm">
-                    <input
-                      type="radio"
-                      name="fulfillment"
-                      checked={form.fulfillment === 'pickup'}
-                      onChange={() => setForm({ ...form, fulfillment: 'pickup' })}
+            {suggestions.length > 0 ? (
+              <div className="mt-8">
+                <p className={`text-[11px] font-bold uppercase tracking-[0.18em] ${muted}`}>
+                  You might like
+                </p>
+                <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {suggestions.map((product) => (
+                    <ProductCard
+                      key={product.id}
+                      product={product}
+                      currency={currency}
+                      isDark={isDark}
+                      list={false}
+                      controls={renderControls(product)}
                     />
-                    Pickup
-                  </label>
-                ) : null}
-                {shipping.deliveryEnabled ? (
-                  <label className="flex flex-1 items-center gap-2 rounded-md border p-2 text-sm">
-                    <input
-                      type="radio"
-                      name="fulfillment"
-                      checked={form.fulfillment === 'delivery'}
-                      onChange={() => setForm({ ...form, fulfillment: 'delivery' })}
-                    />
-                    Delivery
-                  </label>
-                ) : null}
+                  ))}
+                </div>
               </div>
-
-              {form.fulfillment === 'delivery' ? (
-                <textarea
-                  required
-                  placeholder="Delivery address"
-                  value={form.shippingAddress}
-                  onChange={(event) => setForm({ ...form, shippingAddress: event.target.value })}
-                  className="min-h-[70px] w-full rounded-md border px-3 py-2 text-sm text-slate-900"
-                />
-              ) : null}
-
-              <textarea
-                placeholder="Order note (optional)"
-                value={form.note}
-                onChange={(event) => setForm({ ...form, note: event.target.value })}
-                className="min-h-[60px] w-full rounded-md border px-3 py-2 text-sm text-slate-900"
-              />
-
-              <dl className="space-y-1 border-t pt-3 text-sm">
-                <div className="flex justify-between">
-                  <dt>Subtotal</dt>
-                  <dd>{formatMoney(subtotal, currency)}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt>Delivery</dt>
-                  <dd>{deliveryFee === 0 ? 'Free' : formatMoney(deliveryFee, currency)}</dd>
-                </div>
-                <div className="flex justify-between text-base font-semibold">
-                  <dt>Total</dt>
-                  <dd>{formatMoney(total, currency)}</dd>
-                </div>
-              </dl>
-
-              {shipping.note ? (
-                <p className="text-xs text-slate-500">{shipping.note}</p>
-              ) : null}
-              {wouldExceedStock ? (
-                <p className="text-xs text-red-600">Some quantities exceed available stock.</p>
-              ) : null}
-              {error ? <p className="text-sm text-red-600">{error}</p> : null}
-
-              <button
-                type="submit"
-                disabled={busy || lines.length === 0}
-                className="w-full rounded-lg px-4 py-3 text-sm font-semibold disabled:opacity-50"
-                style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
-              >
-                {busy
-                  ? 'Placing order…'
-                  : paymentMode === 'online'
-                    ? 'Continue to secure payment'
-                    : 'Place order'}
-              </button>
-              <p className="text-center text-xs text-slate-500">
-                {paymentMode === 'online'
-                  ? 'Payments are processed securely by OpenPay.'
-                  : 'The store will contact you to arrange payment.'}
-              </p>
-              <p className="text-center text-xs text-slate-400">
-                Items are held for {holdMinutes} minutes while you complete checkout.
-              </p>
-            </form>
+            ) : null}
           </div>
+        ) : (
+          <div
+            className={`mt-6 grid gap-4 sm:gap-5 ${
+              theme.layout === 'list'
+                ? 'grid-cols-1'
+                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+            }`}
+          >
+            {sorted.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                currency={currency}
+                isDark={isDark}
+                list={theme.layout === 'list'}
+                controls={renderControls(product)}
+              />
+            ))}
+          </div>
+        )}
+      </main>
+
+      <footer
+        id="contact"
+        className={`scroll-mt-20 border-t ${isDark ? 'border-white/10' : 'border-slate-200/70'}`}
+      >
+        <div className="mx-auto grid max-w-7xl gap-8 px-4 py-12 sm:px-6 md:grid-cols-[1.4fr_0.8fr_0.8fr]">
+          <div>
+            <div className="flex items-center gap-2.5">
+              {branding.logoDataUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={branding.logoDataUrl} alt="" className="h-9 w-9 rounded-xl object-cover" />
+              ) : (
+                <span
+                  className="flex h-9 w-9 items-center justify-center rounded-xl text-sm font-bold"
+                  style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                >
+                  {(branding.displayName || storeName).slice(0, 1).toUpperCase()}
+                </span>
+              )}
+              <p className="font-semibold tracking-tight">{branding.displayName || storeName}</p>
+            </div>
+            <p className={`mt-3 max-w-sm text-sm leading-relaxed ${muted}`}>
+              {branding.footerText ||
+                branding.tagline ||
+                'Shop online with secure checkout, local pickup, and delivery.'}
+            </p>
+            <p className={`mt-4 text-xs ${muted}`}>
+              {isCustomDomain ? 'Official online store' : 'Online store'} · Secure checkout
+            </p>
+          </div>
+
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em]">Shop</p>
+            <div className={`mt-3 flex flex-col gap-2 text-sm ${muted}`}>
+              <a href="#shop" className="transition hover:text-current">All products</a>
+              {hasFeatured ? (
+                <a href="#featured" className="transition hover:text-current">Featured</a>
+              ) : null}
+              <button type="button" onClick={() => openCart()} className="text-left transition hover:text-current">
+                Your cart
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-[0.16em]">Contact</p>
+            <div className={`mt-3 flex flex-col gap-2.5 text-sm ${muted}`}>
+              {branding.supportEmail ? (
+                <a href={`mailto:${branding.supportEmail}`} className="inline-flex items-center gap-2 transition hover:text-current">
+                  <Mail className="h-4 w-4" /> {branding.supportEmail}
+                </a>
+              ) : null}
+              {branding.supportPhone ? (
+                <a href={`tel:${branding.supportPhone.replace(/\s+/g, '')}`} className="inline-flex items-center gap-2 transition hover:text-current">
+                  <Phone className="h-4 w-4" /> {branding.supportPhone}
+                </a>
+              ) : null}
+              {!branding.supportEmail && !branding.supportPhone ? (
+                <span>Contact the store for help with an order.</span>
+              ) : null}
+              {shipping.note ? <p className="text-xs leading-relaxed">{shipping.note}</p> : null}
+            </div>
+          </div>
+        </div>
+
+        <div className={`border-t px-4 py-5 sm:px-6 ${isDark ? 'border-white/10' : 'border-slate-200/70'}`}>
+          <div className={`mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2 text-[11px] ${muted}`}>
+            <p>© {year} {branding.displayName || storeName}. All rights reserved.</p>
+            <p>{paymentMode === 'online' ? 'Payments secured by OpenPay' : 'Pay on pickup or delivery'}</p>
+          </div>
+          {branding.whiteLabel !== 1 ? (
+            <p className={`mx-auto mt-2 max-w-7xl text-[11px] ${isDark ? 'text-slate-600' : 'text-slate-400'}`}>
+              Powered by Store Point
+            </p>
+          ) : null}
+        </div>
+      </footer>
+
+      {itemCount > 0 && !cartOpen ? (
+        <div
+          className={`fixed inset-x-0 bottom-0 z-30 border-t p-3 backdrop-blur-xl md:hidden ${
+            isDark ? 'border-white/10 bg-[#080b12]/90' : 'border-slate-200 bg-white/90'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => openCart()}
+            className="flex h-12 w-full items-center justify-between gap-3 rounded-full px-5 text-sm font-semibold"
+            style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+          >
+            <span className="inline-flex items-center gap-2">
+              <ShoppingBag className="h-4 w-4" /> View cart · {itemCount}
+            </span>
+            <span className="tabular-nums">{money(subtotal, currency)}</span>
+          </button>
         </div>
       ) : null}
 
-      <footer className="mt-16 border-t border-slate-200 px-4 py-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-        <p>
-          {branding.footerText || `${branding.displayName || storeName} · ${isCustomDomain ? '' : 'Online store'}`}
-        </p>
-        <p className="mt-2 space-x-2">
-          {branding.supportEmail ? <a className="underline" href={`mailto:${branding.supportEmail}`}>{branding.supportEmail}</a> : null}
-          {branding.supportPhone ? <span>{branding.supportPhone}</span> : null}
-        </p>
-        {branding.whiteLabel !== 1 ? (
-          <p className="mt-3 text-[11px] text-slate-400">Powered by Store Point</p>
-        ) : null}
-      </footer>
+      {cartOpen ? (
+        <div className="fixed inset-0 z-50 flex justify-end">
+          <button
+            type="button"
+            aria-label="Close cart"
+            onClick={() => setCartOpen(false)}
+            className="absolute inset-0 h-full w-full cursor-default bg-slate-950/55 backdrop-blur-sm"
+          />
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="storefront-cart-title"
+            className={`relative z-10 flex h-full w-full max-w-md flex-col border-l shadow-2xl animate-in slide-in-from-right duration-300 ${
+              isDark ? 'border-white/10 bg-[#0b101a] text-slate-100' : 'border-slate-200 bg-white text-slate-900'
+            }`}
+          >
+            <div className={`flex items-center justify-between gap-3 border-b px-5 py-4 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+              <div className="flex min-w-0 items-center gap-2">
+                {step === 'details' ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStep('bag');
+                      setError(null);
+                    }}
+                    aria-label="Back to cart"
+                    className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
+                      isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                    }`}
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                  </button>
+                ) : null}
+                <div className="min-w-0">
+                  <h2 id="storefront-cart-title" className="truncate text-base font-semibold">
+                    {step === 'bag' ? 'Your cart' : 'Checkout'}
+                  </h2>
+                  <p className={`text-xs ${muted}`}>
+                    {step === 'bag'
+                      ? `${itemCount} item${itemCount === 1 ? '' : 's'}`
+                      : 'Delivery details and payment'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCartOpen(false)}
+                aria-label="Close cart"
+                className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
+                  isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                }`}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {step === 'bag' ? (
+              <>
+                <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4 scroll-thin">
+                  {lines.length === 0 ? (
+                    <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                      <span
+                        className="flex h-16 w-16 items-center justify-center rounded-2xl"
+                        style={{ background: 'var(--store-accent-soft)', color: 'var(--store-accent)' }}
+                      >
+                        <ShoppingBag className="h-7 w-7" />
+                      </span>
+                      <p className="mt-4 text-base font-semibold">Your cart is empty</p>
+                      <p className={`mt-1 text-sm ${muted}`}>
+                        Add something you like and it will appear here.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setCartOpen(false)}
+                        className="mt-5 inline-flex h-10 items-center gap-2 rounded-full px-5 text-sm font-semibold"
+                        style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                      >
+                        Continue shopping <ArrowRight className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <ul>
+                      {lines.map((line) => (
+                        <li
+                          key={line.product.id}
+                          className={`flex gap-3 border-b py-4 last:border-0 ${isDark ? 'border-white/10' : 'border-slate-200'}`}
+                        >
+                          <div
+                            className={`h-20 w-20 shrink-0 overflow-hidden rounded-xl ${
+                              isDark ? 'bg-white/5' : 'bg-slate-100'
+                            }`}
+                          >
+                            {line.product.images[0] ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img
+                                src={line.product.images[0]}
+                                alt=""
+                                className="h-full w-full object-cover"
+                              />
+                            ) : (
+                              <span
+                                className="flex h-full w-full items-center justify-center text-xl font-semibold"
+                                style={{ color: 'var(--store-accent)' }}
+                              >
+                                {(line.product.name.trim()[0] ?? '?').toUpperCase()}
+                              </span>
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold">{line.product.name}</p>
+                                <p className={`mt-0.5 text-xs ${muted}`}>
+                                  {money(line.product.priceCents, currency)} each
+                                </p>
+                              </div>
+                              <p className="shrink-0 text-sm font-semibold tabular-nums">
+                                {money(line.product.priceCents * line.qty, currency)}
+                              </p>
+                            </div>
+                            <div className="mt-2.5 flex items-center justify-between">
+                              <div
+                                className={`flex h-8 items-center gap-1 rounded-full border px-1 ${
+                                  isDark ? 'border-white/10' : 'border-slate-200'
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => setQty(line.product.id, line.qty - 1)}
+                                  aria-label={`Decrease ${line.product.name}`}
+                                  className="flex h-6 w-6 items-center justify-center rounded-full transition hover:bg-black/5"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="w-6 text-center text-xs font-semibold tabular-nums">
+                                  {line.qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setQty(line.product.id, line.qty + 1)}
+                                  disabled={
+                                    line.product.trackStock === 1 &&
+                                    line.qty >= line.product.availableQty
+                                  }
+                                  aria-label={`Increase ${line.product.name}`}
+                                  className="flex h-6 w-6 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-30"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => setQty(line.product.id, 0)}
+                                className={`inline-flex items-center gap-1 text-[11px] font-medium ${muted} transition hover:text-rose-500`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" /> Remove
+                              </button>
+                            </div>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                {lines.length > 0 ? (
+                  <div className={`border-t px-5 py-4 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+                    <dl className="space-y-1.5 text-sm">
+                      <div className="flex justify-between">
+                        <dt className={muted}>Subtotal</dt>
+                        <dd className="font-medium tabular-nums">{money(subtotal, currency)}</dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt className={muted}>
+                          {form.fulfillment === 'pickup' ? 'Pickup' : 'Delivery'}
+                        </dt>
+                        <dd className="font-medium tabular-nums">
+                          {form.fulfillment === 'pickup'
+                            ? 'Free'
+                            : deliveryFee === 0
+                              ? 'Free'
+                              : money(deliveryFee, currency)}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between border-t pt-2 text-base font-semibold">
+                        <dt>Total</dt>
+                        <dd className="tabular-nums">{money(total, currency)}</dd>
+                      </div>
+                    </dl>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStep('details');
+                        setError(null);
+                      }}
+                      disabled={wouldExceedStock}
+                      className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold transition hover:opacity-90 disabled:opacity-40"
+                      style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                    >
+                      Continue to checkout <ArrowRight className="h-4 w-4" />
+                    </button>
+                    {wouldExceedStock ? (
+                      <p className="mt-2 text-center text-xs text-rose-500">
+                        Some quantities exceed available stock.
+                      </p>
+                    ) : null}
+                    <p className={`mt-3 text-center text-[11px] ${muted}`}>
+                      Stock is held for {holdMinutes} minutes while you check out.
+                    </p>
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+                <div ref={scrollRef} className="flex-1 space-y-6 overflow-y-auto px-5 py-5 scroll-thin">
+                  <section className="space-y-3">
+                    <div>
+                      <h3 className="text-sm font-semibold">Contact</h3>
+                      <p className={`mt-0.5 text-xs ${muted}`}>We&apos;ll send your confirmation here.</p>
+                    </div>
+                    <div className="space-y-2.5">
+                      <div>
+                        <label htmlFor="checkout-name" className={`mb-1 block text-xs font-medium ${muted}`}>
+                          Full name
+                        </label>
+                        <input
+                          id="checkout-name"
+                          required
+                          autoComplete="name"
+                          value={form.customerName}
+                          onChange={(event) => setForm({ ...form, customerName: event.target.value })}
+                          className={fieldClass}
+                          placeholder="Ada Lovelace"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="checkout-email" className={`mb-1 block text-xs font-medium ${muted}`}>
+                          Email
+                        </label>
+                        <input
+                          id="checkout-email"
+                          required
+                          type="email"
+                          inputMode="email"
+                          autoComplete="email"
+                          value={form.customerEmail}
+                          onChange={(event) => setForm({ ...form, customerEmail: event.target.value })}
+                          className={fieldClass}
+                          placeholder="ada@example.com"
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="checkout-phone" className={`mb-1 block text-xs font-medium ${muted}`}>
+                          Phone <span className="font-normal">(optional)</span>
+                        </label>
+                        <input
+                          id="checkout-phone"
+                          type="tel"
+                          autoComplete="tel"
+                          value={form.customerPhone}
+                          onChange={(event) => setForm({ ...form, customerPhone: event.target.value })}
+                          className={fieldClass}
+                          placeholder="For delivery updates"
+                        />
+                      </div>
+                    </div>
+                  </section>
+
+                  <section className="space-y-3">
+                    <h3 className="text-sm font-semibold">Fulfilment</h3>
+                    <div className="grid grid-cols-2 gap-2">
+                      {shipping.pickupEnabled ? (
+                        <label
+                          className={`flex cursor-pointer flex-col gap-2 rounded-xl border p-3 transition ${
+                            form.fulfillment === 'pickup'
+                              ? 'border-[var(--store-accent)]'
+                              : isDark
+                                ? 'border-white/10'
+                                : 'border-slate-200'
+                          }`}
+                          style={
+                            form.fulfillment === 'pickup'
+                              ? { background: 'var(--store-accent-soft)' }
+                              : undefined
+                          }
+                        >
+                          <input
+                            type="radio"
+                            name="fulfillment"
+                            className="sr-only"
+                            checked={form.fulfillment === 'pickup'}
+                            onChange={() => setForm({ ...form, fulfillment: 'pickup' })}
+                          />
+                          <span className="flex items-center justify-between">
+                            <Store className="h-4 w-4" />
+                            {form.fulfillment === 'pickup' ? <Check className="h-4 w-4" /> : null}
+                          </span>
+                          <span className="text-sm font-semibold">Pickup</span>
+                          <span className={`text-[11px] ${muted}`}>Ready when confirmed</span>
+                        </label>
+                      ) : null}
+                      {shipping.deliveryEnabled ? (
+                        <label
+                          className={`flex cursor-pointer flex-col gap-2 rounded-xl border p-3 transition ${
+                            form.fulfillment === 'delivery'
+                              ? 'border-[var(--store-accent)]'
+                              : isDark
+                                ? 'border-white/10'
+                                : 'border-slate-200'
+                          }`}
+                          style={
+                            form.fulfillment === 'delivery'
+                              ? { background: 'var(--store-accent-soft)' }
+                              : undefined
+                          }
+                        >
+                          <input
+                            type="radio"
+                            name="fulfillment"
+                            className="sr-only"
+                            checked={form.fulfillment === 'delivery'}
+                            onChange={() => setForm({ ...form, fulfillment: 'delivery' })}
+                          />
+                          <span className="flex items-center justify-between">
+                            <Truck className="h-4 w-4" />
+                            {form.fulfillment === 'delivery' ? <Check className="h-4 w-4" /> : null}
+                          </span>
+                          <span className="text-sm font-semibold">Delivery</span>
+                          <span className={`text-[11px] ${muted}`}>
+                            {deliveryFee === 0
+                              ? 'Free'
+                              : `${money(deliveryFee, currency)} flat`}
+                          </span>
+                        </label>
+                      ) : null}
+                    </div>
+
+                    {form.fulfillment === 'delivery' ? (
+                      <div>
+                        <label htmlFor="checkout-address" className={`mb-1 block text-xs font-medium ${muted}`}>
+                          Delivery address
+                        </label>
+                        <textarea
+                          id="checkout-address"
+                          required
+                          autoComplete="street-address"
+                          value={form.shippingAddress}
+                          onChange={(event) => setForm({ ...form, shippingAddress: event.target.value })}
+                          className={`${fieldClass} min-h-[84px] py-2.5`}
+                          placeholder="Street, city, postcode"
+                        />
+                      </div>
+                    ) : null}
+
+                    <div>
+                      <label htmlFor="checkout-note" className={`mb-1 block text-xs font-medium ${muted}`}>
+                        Order note <span className="font-normal">(optional)</span>
+                      </label>
+                      <textarea
+                        id="checkout-note"
+                        value={form.note}
+                        onChange={(event) => setForm({ ...form, note: event.target.value })}
+                        className={`${fieldClass} min-h-[68px] py-2.5`}
+                        placeholder="Anything the store should know?"
+                      />
+                    </div>
+                  </section>
+
+                  <section className={`rounded-2xl border p-4 ${softSurface}`}>
+                    <div className="flex items-center justify-between text-sm font-semibold">
+                      <span>Order summary</span>
+                      <span className={`text-xs font-normal ${muted}`}>{itemCount} items</span>
+                    </div>
+                    <ul className="mt-3 space-y-2 text-sm">
+                      {lines.map((line) => (
+                        <li key={line.product.id} className="flex justify-between gap-3">
+                          <span className={`min-w-0 truncate ${muted}`}>
+                            {line.product.name} × {line.qty}
+                          </span>
+                          <span className="shrink-0 tabular-nums">
+                            {money(line.product.priceCents * line.qty, currency)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <dl className={`mt-3 space-y-1.5 border-t pt-3 text-sm ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+                      <div className="flex justify-between">
+                        <dt className={muted}>Subtotal</dt>
+                        <dd className="tabular-nums">{money(subtotal, currency)}</dd>
+                      </div>
+                      <div className="flex justify-between">
+                        <dt className={muted}>{form.fulfillment === 'pickup' ? 'Pickup' : 'Delivery'}</dt>
+                        <dd className="tabular-nums">
+                          {form.fulfillment === 'pickup' || deliveryFee === 0
+                            ? 'Free'
+                            : money(deliveryFee, currency)}
+                        </dd>
+                      </div>
+                      <div className="flex justify-between border-t pt-2 text-base font-semibold">
+                        <dt>Total</dt>
+                        <dd className="tabular-nums">{money(total, currency)}</dd>
+                      </div>
+                    </dl>
+                  </section>
+
+                  {paymentMode === 'online' && !onlinePaymentsConfigured ? (
+                    <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-800">
+                      Online payment is not available right now. Please contact the store to order.
+                    </p>
+                  ) : null}
+
+                  {error ? (
+                    <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-700">
+                      {error}
+                    </p>
+                  ) : null}
+                </div>
+
+                <div className={`border-t px-5 py-4 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+                  <div className="mb-3 flex items-center justify-between text-sm">
+                    <span className={muted}>Total</span>
+                    <span className="text-base font-semibold tabular-nums">{money(total, currency)}</span>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={
+                      busy ||
+                      lines.length === 0 ||
+                      wouldExceedStock ||
+                      (paymentMode === 'online' && !onlinePaymentsConfigured)
+                    }
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                    style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                  >
+                    {busy ? (
+                      'Placing order…'
+                    ) : paymentMode === 'online' ? (
+                      <>
+                        <ShieldCheck className="h-4 w-4" /> Pay {money(total, currency)}
+                      </>
+                    ) : (
+                      <>
+                        Place order <ArrowRight className="h-4 w-4" />
+                      </>
+                    )}
+                  </button>
+                  <p className={`mt-2.5 text-center text-[11px] leading-relaxed ${muted}`}>
+                    {paymentMode === 'online'
+                      ? 'Payments are processed securely by OpenPay.'
+                      : 'The store will contact you to arrange payment.'}
+                    <br />
+                    Items are held for {holdMinutes} minutes while you complete checkout.
+                  </p>
+                </div>
+              </form>
+            )}
+          </aside>
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -25,7 +25,8 @@ single-store owner without adding an external hosting dependency:
 | Custom domain | Hostname attached to the channel, verified via DNS | Random token published at `_storepoint-challenge.<domain>`, automated TXT lookup, `domain` + `domainStatus`; only a **verified + live** domain is served |
 | Themes | Theme editor with accent, layout, typography | Per-storefront theme JSON: accent, light/dark, font, grid/list, hero copy, announcement banner |
 | White labelling | Remove platform branding, add own logo/footer/contacts | Logo, footer, support contacts, and a `whiteLabel` switch that removes the platform line |
-| Product listing | Per-channel publication, prices, and media | `products.onlinePublished`, `onlinePriceCents` override, and up to 3 small images per product (cost is never exposed) |
+| Product listing | Per-channel publication, prices, and media | `products.onlinePublished`, `onlineFeatured`, `onlinePriceCents` override, and up to 3 small images per product (cost is never exposed) |
+| Merchandising & search | Featured collections, on-site search, filters, sorting | Per-product featured flag with a homepage rail; instant typo-tolerant search across name, SKU, and description; in-stock/featured filters; price and name sorting |
 | Checkout | Hosted, provider-orchestrated payment | OpenPay (`@fiatden/openpay`) hosted charge, created server-side with an idempotency key |
 | Payment confirmation | Signed webhooks, retries, idempotent fulfilment | Signed webhook verified with the SDK, order confirmation idempotent per order |
 | Orders | Separate online-order queue with fulfilment and tracking | `storefront_orders` + items; a paid order creates a normal `sale` atomically; staff mark fulfilment and attach tracking |
@@ -81,6 +82,12 @@ customer adds to cart
 ## Configuration
 
 ### Storefront screen (`/storefront`)
+
+The screen is split into keyboard-accessible, deep-linkable tabs — **Overview**,
+**Shop settings**, **Products**, and **Orders** — with order rows collapsed into
+scan-friendly summaries. `#overview`, `#settings`, `#products`, and `#orders`
+open the matching tab directly, and the Overview tab includes a launch checklist
+that links to whichever section still needs attention.
 
 Managers and root admins with `storefront:manage` can set:
 
@@ -145,7 +152,9 @@ storefront is live — an unverified hostname can never impersonate a store.
 
 ## Data and sync
 
-Migration `0016_storefronts` adds:
+Migration `0016_storefronts` adds the storefront tables; `0017_storefront_operations`
+adds holds, domain verification, media/pricing, and fulfilment; `0018_storefront_featured`
+adds the featured merchandising flag.
 
 | Table / column | Purpose |
 |---|---|
@@ -154,6 +163,7 @@ Migration `0016_storefronts` adds:
 | `storefront_order_items` | Immutable price/quantity snapshot per order line |
 | `storefront_stock_reservations` | Expiring holds per order line (`active` → `consumed` / `released` / `expired`) |
 | `products.onlinePublished` | Per-product publication switch for the storefront |
+| `products.onlineFeatured` | Per-product switch for the public featured collection |
 | `products.onlinePriceCents` | Optional storefront price override (null = catalogue price) |
 | `products.onlineImagesJson` | Up to three small data-URL images for the public listing |
 
@@ -167,8 +177,9 @@ are swept lazily and by the sync worker.
 
 ## Security notes
 
-- Public product reads select only `id, sku, name, description, sellCents,
-  stockQty, trackStock`. Cost price and margins are never returned.
+- Public product reads select only public catalogue fields (identity, name,
+  description, effective online price, stock, media, featured flag). Cost price
+  and margins are never returned.
 - Totals are always recomputed from the catalogue; the client sends only product
   ids and quantities.
 - Public checkout is rate-limited per storefront + client IP.
@@ -190,7 +201,8 @@ npm run typecheck:scripts
 
 The storefront test covers storefront provisioning and slug uniqueness, domain
 normalisation and TXT verification (matching, mismatching, and missing records),
-public product filtering (no cost leak), online price overrides and media,
+public product filtering (no cost leak), featured merchandising, typo-tolerant
+search ranking, online price overrides and media,
 server-side pricing and shipping, expiring holds and release on cancellation,
 oversell prevention, manual and online payment fulfilment (including that the
 sale total matches the channel price), fulfilment/tracking, idempotency, tenant

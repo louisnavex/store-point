@@ -88,6 +88,7 @@ export const productsRepo = {
         active: input.active === false ? 0 : 1,
         trackStock: input.trackStock === false ? 0 : 1,
         onlinePublished: 1,
+        onlineFeatured: 0,
         onlinePriceCents: null,
         onlineImagesJson: '[]',
         createdAt: now,
@@ -95,8 +96,8 @@ export const productsRepo = {
         deletedAt: null,
       };
       d.prepare(
-        `INSERT INTO products(id,storeId,sku,name,description,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,onlinePublished,onlinePriceCents,onlineImagesJson,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO products(id,storeId,sku,name,description,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,onlinePublished,onlineFeatured,onlinePriceCents,onlineImagesJson,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         p.id,
         p.storeId,
@@ -110,6 +111,7 @@ export const productsRepo = {
         p.active,
         p.trackStock,
         p.onlinePublished,
+        p.onlineFeatured,
         p.onlinePriceCents,
         p.onlineImagesJson,
         p.createdAt,
@@ -240,6 +242,29 @@ export const productsRepo = {
       const next: Product = { ...cur, onlinePublished: published ? 1 : 0, updatedAt: nowISO() };
       d.prepare('UPDATE products SET onlinePublished=?, updatedAt=? WHERE storeId=? AND id=?').run(
         next.onlinePublished,
+        next.updatedAt,
+        storeId,
+        id,
+      );
+      return {
+        result: next,
+        outbox: [{ op: 'upsert', collection: 'Product', docId: id, payload: next }],
+      };
+    });
+  },
+
+  /** Highlight or unhighlight a product in the public featured collection. */
+  setOnlineFeatured(storeId: string, id: string, featured: boolean): Product | undefined {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string, string], Product>(
+          'SELECT * FROM products WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, id);
+      if (!cur) return { result: undefined, outbox: [] };
+      const next: Product = { ...cur, onlineFeatured: featured ? 1 : 0, updatedAt: nowISO() };
+      d.prepare('UPDATE products SET onlineFeatured=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        next.onlineFeatured,
         next.updatedAt,
         storeId,
         id,

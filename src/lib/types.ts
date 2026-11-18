@@ -496,6 +496,8 @@ export interface Product {
   trackStock: 0 | 1;
   /** 1 = listed on this store's public storefront (defaults to on). */
   onlinePublished: 0 | 1;
+  /** 1 = highlighted in the storefront's featured collection. */
+  onlineFeatured: 0 | 1;
   /** Storefront-only price override in minor units; null uses sellCents. */
   onlinePriceCents: number | null;
   /** JSON array of small data-URL images shown on the storefront listing. */
@@ -700,6 +702,8 @@ export interface PublicStorefrontProduct {
   sku: string;
   name: string;
   description: string;
+  /** 1 = shown in the storefront's featured collection. */
+  featured: 0 | 1;
   /** Effective online price (storefront override, otherwise sellCents). */
   priceCents: number;
   /** Physical quantity on hand. */
