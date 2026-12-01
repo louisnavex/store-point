@@ -6,6 +6,8 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Heart,
   LayoutGrid,
   List,
@@ -315,6 +317,12 @@ export function StorefrontShop({
   const [error, setError] = React.useState<string | null>(null);
   const [bannerDismissed, setBannerDismissed] = React.useState(false);
   const [stockNotice, setStockNotice] = React.useState<string | null>(null);
+  const [heroIndex, setHeroIndex] = React.useState(0);
+  const [isHeroHovered, setIsHeroHovered] = React.useState(false);
+  const heroTouchStartX = React.useRef<number | null>(null);
+  const heroTouchStartY = React.useRef<number | null>(null);
+  const heroPointerStartX = React.useRef<number | null>(null);
+  const heroIsSwiping = React.useRef(false);
 
   const idempotencyKey = React.useRef<string | null>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
@@ -774,7 +782,98 @@ export function StorefrontShop({
     ? 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'
     : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300';
   const chipActive = 'border-transparent';
-  const heroProduct = featured[0];
+  const heroProducts = React.useMemo(() => {
+    if (featured.length > 1) return featured;
+    if (featured.length === 1) {
+      const others = products.filter((p) => p.id !== featured[0].id).slice(0, 4);
+      return [featured[0], ...others];
+    }
+    return products.slice(0, 5);
+  }, [featured, products]);
+
+  const activeHeroIndex =
+    heroProducts.length > 0
+      ? ((heroIndex % heroProducts.length) + heroProducts.length) % heroProducts.length
+      : 0;
+  const heroProduct = heroProducts[activeHeroIndex];
+
+  const prevHero = React.useCallback(() => {
+    if (heroProducts.length <= 1) return;
+    setHeroIndex((i) => (i - 1 + heroProducts.length) % heroProducts.length);
+  }, [heroProducts.length]);
+
+  const nextHero = React.useCallback(() => {
+    if (heroProducts.length <= 1) return;
+    setHeroIndex((i) => (i + 1) % heroProducts.length);
+  }, [heroProducts.length]);
+
+  React.useEffect(() => {
+    if (heroProducts.length <= 1 || isHeroHovered) return;
+    const timer = setInterval(() => {
+      setHeroIndex((prev) => (prev + 1) % heroProducts.length);
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [heroProducts.length, isHeroHovered]);
+
+  const handleHeroTouchStart = (e: React.TouchEvent) => {
+    heroTouchStartX.current = e.touches[0].clientX;
+    heroTouchStartY.current = e.touches[0].clientY;
+    heroIsSwiping.current = false;
+  };
+
+  const handleHeroTouchMove = (e: React.TouchEvent) => {
+    if (heroTouchStartX.current === null || heroTouchStartY.current === null) return;
+    const diffX = e.touches[0].clientX - heroTouchStartX.current;
+    const diffY = e.touches[0].clientY - heroTouchStartY.current;
+    if (Math.abs(diffX) > 8 && Math.abs(diffX) > Math.abs(diffY)) {
+      heroIsSwiping.current = true;
+    }
+  };
+
+  const handleHeroTouchEnd = (e: React.TouchEvent) => {
+    if (heroTouchStartX.current === null) return;
+    const diffX = e.changedTouches[0].clientX - heroTouchStartX.current;
+    const threshold = 35;
+    if (diffX < -threshold) {
+      nextHero();
+    } else if (diffX > threshold) {
+      prevHero();
+    }
+    heroTouchStartX.current = null;
+    heroTouchStartY.current = null;
+    setTimeout(() => {
+      heroIsSwiping.current = false;
+    }, 60);
+  };
+
+  const handleHeroMouseDown = (e: React.MouseEvent) => {
+    if (e.button !== 0) return;
+    heroPointerStartX.current = e.clientX;
+    heroIsSwiping.current = false;
+  };
+
+  const handleHeroMouseMove = (e: React.MouseEvent) => {
+    if (heroPointerStartX.current === null) return;
+    const diffX = e.clientX - heroPointerStartX.current;
+    if (Math.abs(diffX) > 8) {
+      heroIsSwiping.current = true;
+    }
+  };
+
+  const handleHeroMouseUp = (e: React.MouseEvent) => {
+    if (heroPointerStartX.current === null) return;
+    const diffX = e.clientX - heroPointerStartX.current;
+    const threshold = 35;
+    if (diffX < -threshold) {
+      nextHero();
+    } else if (diffX > threshold) {
+      prevHero();
+    }
+    heroPointerStartX.current = null;
+    setTimeout(() => {
+      heroIsSwiping.current = false;
+    }, 60);
+  };
   const year = new Date().getFullYear();
   const fulfillmentCopy =
     shipping.pickupEnabled && shipping.deliveryEnabled
@@ -1112,50 +1211,147 @@ export function StorefrontShop({
                 </div>
               ) : heroProduct ? (
                 <div
-                  className={`relative rounded-[2rem] border p-2.5 shadow-2xl sm:p-3 ${
+                  className={`group/hero relative rounded-[2rem] border p-2.5 shadow-2xl transition sm:p-3 ${
                     isDark ? 'border-white/10 bg-white/[0.05]' : 'border-slate-200/80 bg-white'
                   }`}
+                  onMouseEnter={() => setIsHeroHovered(true)}
+                  onMouseLeave={() => setIsHeroHovered(false)}
+                  onFocus={() => setIsHeroHovered(true)}
+                  onBlur={() => setIsHeroHovered(false)}
                 >
-                  <button
-                    type="button"
-                    onClick={() => setQuickView(heroProduct)}
-                    aria-label={`Inspect ${heroProduct.name}`}
-                    className="relative block aspect-[4/3] w-full overflow-hidden rounded-[1.5rem] text-left sm:aspect-[5/4]"
+                  <div
+                    className="relative aspect-[4/3] w-full overflow-hidden rounded-[1.5rem] select-none sm:aspect-[5/4]"
+                    onTouchStart={handleHeroTouchStart}
+                    onTouchMove={handleHeroTouchMove}
+                    onTouchEnd={handleHeroTouchEnd}
+                    onMouseDown={handleHeroMouseDown}
+                    onMouseMove={handleHeroMouseMove}
+                    onMouseUp={handleHeroMouseUp}
                   >
-                    {heroProduct.images[0] ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={heroProduct.images[0]}
-                        alt={heroProduct.name}
-                        referrerPolicy="no-referrer"
-                        className="absolute inset-0 h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div
-                        className="absolute inset-0 flex items-center justify-center"
-                        style={{ background: 'var(--store-accent-soft)' }}
-                      >
-                        <span
-                          className="text-8xl font-semibold opacity-60"
-                          style={{ color: 'var(--store-accent)' }}
-                        >
-                          {(heroProduct.name.trim()[0] ?? '?').toUpperCase()}
-                        </span>
-                      </div>
-                    )}
-                    <span
-                      className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.14em] shadow-sm"
-                      style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                    <div
+                      className="flex h-full w-full transition-transform duration-350 ease-out will-change-transform"
+                      style={{ transform: `translateX(-${activeHeroIndex * 100}%)` }}
                     >
-                      <Star className="h-3 w-3 fill-current" /> Handpicked
-                    </span>
-                  </button>
+                      {heroProducts.map((product) => (
+                        <div
+                          key={product.id}
+                          onClick={() => {
+                            if (!heroIsSwiping.current) setQuickView(product);
+                          }}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`Inspect ${product.name}`}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              setQuickView(product);
+                            }
+                          }}
+                          className="relative h-full w-full shrink-0 cursor-pointer text-left focus:outline-none"
+                        >
+                          {product.images[0] ? (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              src={product.images[0]}
+                              alt={product.name}
+                              referrerPolicy="no-referrer"
+                              className="absolute inset-0 h-full w-full object-cover"
+                              draggable={false}
+                            />
+                          ) : (
+                            <div
+                              className="absolute inset-0 flex items-center justify-center"
+                              style={{ background: 'var(--store-accent-soft)' }}
+                            >
+                              <span
+                                className="text-8xl font-semibold opacity-60"
+                                style={{ color: 'var(--store-accent)' }}
+                              >
+                                {(product.name.trim()[0] ?? '?').toUpperCase()}
+                              </span>
+                            </div>
+                          )}
+                          <span
+                            className="absolute left-4 top-4 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.14em] shadow-sm pointer-events-none"
+                            style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                          >
+                            {product.featured === 1 ? (
+                              <>
+                                <Star className="h-3 w-3 fill-current" /> Handpicked
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles className="h-3 w-3 fill-current" /> Featured
+                              </>
+                            )}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {heroProducts.length > 1 && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            prevHero();
+                          }}
+                          aria-label="Previous featured product"
+                          className="absolute left-3 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition hover:bg-black/70 sm:opacity-0 sm:group-hover/hero:opacity-100 shadow-md focus:opacity-100 focus:outline-none"
+                        >
+                          <ChevronLeft className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            nextHero();
+                          }}
+                          aria-label="Next featured product"
+                          className="absolute right-3 top-1/2 -translate-y-1/2 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition hover:bg-black/70 sm:opacity-0 sm:group-hover/hero:opacity-100 shadow-md focus:opacity-100 focus:outline-none"
+                        >
+                          <ChevronRight className="h-4 w-4" />
+                        </button>
+
+                        <div className="absolute right-4 top-4 z-10 rounded-full bg-black/45 px-2.5 py-1 text-[10px] font-bold tracking-wider text-white backdrop-blur-md tabular-nums pointer-events-none">
+                          {activeHeroIndex + 1}/{heroProducts.length}
+                        </div>
+
+                        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-10 flex items-center gap-1.5 rounded-full bg-black/40 px-2.5 py-1 backdrop-blur-md">
+                          {heroProducts.map((item, idx) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setHeroIndex(idx);
+                              }}
+                              aria-label={`Go to slide ${idx + 1}: ${item.name}`}
+                              className={`transition-all duration-300 ${
+                                idx === activeHeroIndex
+                                  ? 'h-1.5 w-4 rounded-full bg-white shadow-sm'
+                                  : 'h-1.5 w-1.5 rounded-full bg-white/50 hover:bg-white/80'
+                              }`}
+                            />
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
                   <div className="px-1.5 pb-1 pt-4 sm:px-2">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <p className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${muted}`}>
-                          Featured product
-                        </p>
+                        <div className="flex items-center gap-2">
+                          <p className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${muted}`}>
+                            Featured product
+                          </p>
+                          {heroProducts.length > 1 && (
+                            <span className={`text-[10px] font-medium ${muted}`}>
+                              ({activeHeroIndex + 1} of {heroProducts.length})
+                            </span>
+                          )}
+                        </div>
                         <p className="mt-1 truncate text-lg font-semibold tracking-tight">
                           {heroProduct.name}
                         </p>

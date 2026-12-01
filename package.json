@@ -16,7 +16,7 @@
     "pm2:restart": "pm2 restart ecosystem.config.js",
     "pm2:status": "pm2 status",
     "pm2:logs": "pm2 logs",
-    "lint": "next lint",
+    "lint": "eslint src",
     "typecheck": "tsc --noEmit",
     "typecheck:scripts": "tsc -p tsconfig.scripts.json --noEmit",
     "seed": "tsx scripts/seed.ts",
