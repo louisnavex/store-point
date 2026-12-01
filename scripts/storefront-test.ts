@@ -33,6 +33,7 @@ import { membershipsRepo } from '../src/lib/db/repositories/memberships.repo';
 import { productsRepo } from '../src/lib/db/repositories/products.repo';
 import { categoriesRepo } from '../src/lib/db/repositories/categories.repo';
 import { salesRepo } from '../src/lib/db/repositories/sales.repo';
+import { customersRepo } from '../src/lib/db/repositories/customers.repo';
 import { financeRepo } from '../src/lib/db/repositories/finance.repo';
 import {
   normalizeDomain,
@@ -459,6 +460,9 @@ async function main() {
     const sale = salesRepo.byId(store.id, paid.saleId!)!;
     assert(sale.totalCents === order.order.totalCents, 'sale total should equal the order total');
     assert(sale.paymentMethod === 'cash', 'manual orders settle as cash sales');
+    assert(!!sale.customerId, 'paid storefront order should link to a CRM customer record');
+    const adaCustomer = customersRepo.byId(store.id, sale.customerId!);
+    assert(adaCustomer?.email === 'ada@example.com', 'auto-created CRM customer should store lowercase email');
     assert(productsRepo.byId(store.id, product.id)!.stockQty === stockBefore - 2, 'paid order should decrement stock');
     const cashAfter = financeRepo
       .listAccounts(store.id)
@@ -656,10 +660,25 @@ async function main() {
       'customer order lookup must reject mismatched emails',
     );
 
+    // Repeat order from existing customer email must reuse the same CRM customer record.
+    const paidDelivery = storefrontRepo.markPaid({ orderId: delivery.order.id, actorId: manager.id });
+    const deliverySale = salesRepo.byId(store.id, paidDelivery.saleId!)!;
+    assert(
+      deliverySale.customerId === adaCustomer!.id,
+      'repeat storefront orders from the same email must reuse the existing CRM customer',
+    );
+    assert(
+      customersRepo.list(store.id).filter((c) => c.email === 'ada@example.com').length === 1,
+      'repeat orders must not create duplicate CRM customer rows',
+    );
+
     const analytics = storefrontRepo.analytics(store.id);
-    assert(analytics.paid === 3, 'analytics should count all paid orders');
+    assert(analytics.paid === 4, 'analytics should count all paid orders');
     assert(analytics.fulfilled === 1, 'analytics should count fulfilled orders');
-    assert(analytics.totalRevenueCents === 2000 + 900 + 1800, 'analytics revenue should sum paid order totals');
+    assert(
+      analytics.totalRevenueCents === 2000 + 900 + 1800 + 1250,
+      'analytics revenue should sum paid order totals',
+    );
 
     // --- Outbox + settings persistence -----------------------------------
     const collections = new Set(
@@ -671,6 +690,7 @@ async function main() {
       'StorefrontOrder',
       'StorefrontOrderItem',
       'StorefrontCoupon',
+      'Customer',
       'MediaAsset',
       'Product',
       'ProductCategory',

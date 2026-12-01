@@ -23,16 +23,16 @@ single-store owner without adding an external hosting dependency:
 |---|---|---|
 | Storefront per store | Separate sales channel with its own settings | `storefronts` row keyed uniquely by `storeId` |
 | Custom domain | Hostname attached to the channel, verified via DNS | Random token published at `_storepoint-challenge.<domain>`, automated TXT lookup, `domain` + `domainStatus`; only a **verified + live** domain is served |
-| Themes | Theme editor with accent, layout, typography | Per-storefront theme JSON: accent, light/dark, font, grid/list (plus shopper grid/list toggle), hero copy + hero cover image, announcement banner |
+| Themes | Theme editor with accent, layout, typography | Per-storefront theme JSON: accent, light/dark, font, grid/list (with responsive 2-column mobile grid & mobile grid/list toggle), hero copy + hero cover image, dismissible announcement banner |
 | White labelling | Remove platform branding, add own logo/footer/contacts | Logo (uploaded to container media storage), footer, support contacts, and a `whiteLabel` switch that removes the platform line |
-| Product listing | Per-channel publication, prices, and media | `products.onlinePublished`, `onlineFeatured`, `onlinePriceCents` override, `onlineCompareAtCents` strike-through price, and up to 6 container-stored images per product (uploaded directly in `/products` or `/storefront`; cost is never exposed) |
-| Merchandising & search | Featured collections, categories, quick-view, wishlist, search, filters, sorting | Per-product featured flag with a homepage rail; store-scoped product categories with shop filters; multi-photo quick-view modal with gallery & related items; persistent wishlist & cart; instant typo-tolerant search; on-sale/in-stock/featured/saved filters; price, name, and savings sorting |
-| Promotions & discounts | Coupon / promo codes with min spend & redemption caps | `storefront_coupons` supports percentage and fixed-amount promo codes, minimum order spend, start/expiry windows, max uses, and automatic discount posting into `sales` & finance ledger |
+| Product listing | Per-channel publication, prices, and media | `products.onlinePublished`, `onlineFeatured`, `onlinePriceCents` override, `onlineCompareAtCents` strike-through price, and up to 6 container-stored images per product (shared across `/products`, `/pos`, and `/storefront`; cost is never exposed) |
+| Merchandising & search | Featured collections, categories, quick-view, wishlist, search, filters, sorting | Per-product featured flag with a homepage rail; store-scoped product categories with shop & POS filters; mobile bottom-sheet quick-view modal with gallery & related items; persistent wishlist & stock-clamped cart; instant typo-tolerant search; on-sale/in-stock/featured/saved filters; price, name, and savings sorting |
+| Promotions & discounts | Coupon / promo codes with min spend & redemption caps | `storefront_coupons` supports percentage and fixed-amount promo codes, one-tap copy, minimum order spend, start/expiry windows, max uses, and automatic discount posting into `sales` & finance ledger |
 | Checkout | Hosted, provider-orchestrated payment | OpenPay (`@fiatden/openpay`) hosted charge, created server-side with an idempotency key, promo validation, and free-delivery progress bar |
-| Payment confirmation | Signed webhooks, retries, idempotent fulfilment | Signed webhook verified with the SDK, order confirmation idempotent per order |
-| Orders & tracking | Online-order queue, search/status tabs, customer self-service tracking | `storefront_orders` + items; searchable admin queue with status filters; themed printable receipt; customer self-service Track Order modal verified by order # + email |
+| Payment confirmation | Signed webhooks, retries, idempotent fulfilment | Signed webhook verified with the SDK, order confirmation idempotent per order, automatic Customer CRM linking by email |
+| Orders & tracking | Online-order queue, search/status tabs, CSV export, customer self-service tracking | `storefront_orders` + items; searchable admin queue with status filters and CSV export; themed printable receipt with share/copy/refresh actions; customer self-service Track Order modal verified by order # + email with recent-order shortcut |
 | Inventory | Reserve on order, decrement on fulfilment | Expiring holds at checkout (available vs on-hand), consumed on payment and released on cancellation/expiry |
-| Accounting | Online orders post to the same ledger | Paid orders (including promo discounts) post through the existing finance ledger exactly like POS sales |
+| Accounting | Online orders post to the same ledger | Paid orders (including promo discounts and CRM customer ID) post through the existing finance ledger exactly like POS sales |
 | Tax/shipping | Configurable rates and thresholds | Pickup/delivery, flat delivery rate, free-delivery threshold, delivery note |
 | SEO | Canonical URLs, structured data, sitemap | Per-storefront metadata + OpenGraph hero images, JSON-LD offers + product images, live-storefront sitemap, and robots rules that exclude the staff app |
 | Media storage | Persistent object/disk storage decoupled from DB | Binary bytes live on the container's `UPLOAD_DIR` volume and stream via `/api/storefront/media/[id]`; SQLite + Mongo outbox store lightweight `media_assets` metadata, reclaimed by `npm run attachments:gc` |
@@ -233,11 +233,12 @@ public product filtering (no cost leak), category creation, assignment, counts
 and public names, featured merchandising, typo-tolerant search ranking, online
 price and compare-at overrides, 6-photo `UPLOAD_DIR` media storage + magic-byte
 checks + orphan GC sweep, promo code validation/redemption/cancellation/ledger
-settlement, server-side pricing and shipping, expiring holds and release on
-cancellation, oversell prevention, manual and online payment fulfilment
-(including that the sale total matches the channel price), customer order lookup,
-analytics, fulfilment/tracking, idempotency, tenant isolation, signature
-verification, and outbox collections.
+settlement, Customer CRM auto-linking and deduplication on paid orders,
+server-side pricing and shipping, expiring holds and release on cancellation,
+oversell prevention, manual and online payment fulfilment (including that the
+sale total matches the channel price), customer order lookup, analytics,
+fulfilment/tracking, idempotency, tenant isolation, signature verification, and
+outbox collections.
 
 ## Enterprise gaps still open
 

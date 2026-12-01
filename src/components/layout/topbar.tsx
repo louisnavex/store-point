@@ -83,8 +83,8 @@ export function Topbar({
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/85 px-3 backdrop-blur md:gap-3 md:px-6">
       {/* Mobile: show store name */}
-      <div className="md:hidden min-w-0 flex-1 pl-10">
-        <span className="truncate text-sm font-semibold">
+      <div className="min-w-0 flex-1 pl-11 md:hidden">
+        <span className="block truncate text-sm font-semibold">
           {activeStore?.storeName ?? 'Store'}
         </span>
       </div>
@@ -146,8 +146,8 @@ export function Topbar({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
-          <Badge variant="secondary" className="h-8 px-3 text-xs font-medium">
-            {activeStore?.storeName ?? '—'}
+          <Badge variant="secondary" className="h-8 max-w-[7.5rem] px-3 text-xs font-medium sm:max-w-[10rem]">
+            <span className="truncate">{activeStore?.storeName ?? '—'}</span>
           </Badge>
         )}
 

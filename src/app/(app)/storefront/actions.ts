@@ -408,6 +408,7 @@ export async function markStorefrontOrderPaid(storeId: string, orderId: string):
     });
     refreshStorefront();
     revalidatePath('/sales');
+    revalidatePath('/customers');
     revalidatePath('/finance');
     revalidatePath('/dashboard');
     return { ok: true };

@@ -368,7 +368,7 @@ export function Sidebar({
       <button
         type="button"
         onClick={() => setMobileOpen(true)}
-        className="fixed left-3 top-3 z-50 flex h-9 w-9 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-md transition-transform hover:scale-105 active:scale-95 md:hidden"
+        className="fixed left-2.5 top-2 z-50 flex h-10 w-10 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-md transition-transform hover:scale-105 active:scale-95 md:hidden"
         aria-label="Open navigation menu"
       >
         <Menu className="h-4 w-4" />

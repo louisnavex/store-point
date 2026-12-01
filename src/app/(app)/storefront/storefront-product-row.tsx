@@ -38,7 +38,19 @@ function parseImages(raw: string): string[] {
   }
 }
 
-export function StorefrontProductRow({ storeId, product }: { storeId: string; product: StorefrontProductRowData }) {
+export function StorefrontProductRow({
+  storeId,
+  product,
+  published,
+  toggleBusy,
+  onTogglePublished,
+}: {
+  storeId: string;
+  product: StorefrontProductRowData;
+  published?: boolean;
+  toggleBusy?: boolean;
+  onTogglePublished?: (next: boolean) => void;
+}) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
@@ -106,29 +118,63 @@ export function StorefrontProductRow({ storeId, product }: { storeId: string; pr
     router.refresh();
   }
 
+  const isPublished = published ?? product.onlinePublished === 1;
+
   return (
-    <li className="py-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <li className="py-3.5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex min-w-0 items-center gap-3">
-          {images[0] ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={images[0]} alt="" className="h-10 w-10 rounded-md border object-cover" />
-          ) : null}
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-muted text-xs font-semibold text-muted-foreground">
+            {images[0] ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={images[0]}
+                alt=""
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              (product.name.trim()[0] ?? '?').toUpperCase()
+            )}
+          </div>
           <div className="min-w-0">
             <div className="truncate text-sm font-medium">{product.name}</div>
-            <div className="text-xs text-muted-foreground">
-              {product.sku} · {product.stockQty} on hand ·{' '}
-              {product.onlinePriceCents === null
-                ? 'catalogue price'
-                : `online ${(product.onlinePriceCents / 100).toFixed(2)}`}
-              {product.onlineCompareAtCents ? ` (was ${(product.onlineCompareAtCents / 100).toFixed(2)})` : ''}
-              {images.length > 0 ? ` · ${images.length} photo${images.length === 1 ? '' : 's'}` : ''}
-              {product.onlineFeatured === 1 ? ' · featured' : ''}
-              {product.active === 0 ? ' · inactive (hidden)' : ''}
+            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted-foreground">
+              <span>{product.sku}</span>
+              <span>· {product.stockQty} on hand</span>
+              <span>
+                ·{' '}
+                {product.onlinePriceCents === null
+                  ? `catalogue ${(product.cataloguePriceCents / 100).toFixed(2)}`
+                  : `online ${(product.onlinePriceCents / 100).toFixed(2)}`}
+              </span>
+              {product.onlineCompareAtCents ? (
+                <span>(was {(product.onlineCompareAtCents / 100).toFixed(2)})</span>
+              ) : null}
+              <span>· {images.length > 0 ? `${images.length} photo${images.length === 1 ? '' : 's'}` : 'no photos'}</span>
+              {product.active === 0 ? <span className="text-destructive">· inactive</span> : null}
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {onTogglePublished ? (
+            <label
+              className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border px-3 text-xs font-medium transition ${
+                isPublished
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-border bg-background text-muted-foreground'
+              } ${toggleBusy || product.active === 0 ? 'cursor-not-allowed opacity-60' : ''}`}
+            >
+              <input
+                type="checkbox"
+                checked={isPublished}
+                disabled={toggleBusy || product.active === 0}
+                onChange={(event) => onTogglePublished(event.target.checked)}
+                className="h-4 w-4 rounded"
+              />
+              {isPublished ? 'Listed' : 'Hidden'}
+            </label>
+          ) : null}
           <Button
             type="button"
             size="sm"

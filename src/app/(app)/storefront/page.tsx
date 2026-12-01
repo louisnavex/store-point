@@ -19,6 +19,7 @@ import { DomainVerificationPanel } from './domain-verification-panel';
 import { StorefrontAdminTabs } from './storefront-admin-tabs';
 import { PromotionsPanel } from './promotions-panel';
 import { OrdersPanel } from './orders-panel';
+import { CopyLinkButton } from './copy-link-button';
 
 export const dynamic = 'force-dynamic';
 
@@ -89,7 +90,8 @@ export default async function StorefrontAdminPage() {
         title="Online storefront"
         description="Your store's public shop — domain, theme, white-label branding, checkout, and online orders."
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <CopyLinkButton url={publicUrl} />
             <Button asChild variant="outline">
               <a href={publicUrl} target="_blank" rel="noreferrer">
                 Open storefront
@@ -103,7 +105,7 @@ export default async function StorefrontAdminPage() {
         <Badge variant={storefront.status === 'live' ? 'success' : storefront.status === 'paused' ? 'warning' : 'muted'}>
           {storefront.status === 'live' ? 'Live' : storefront.status === 'paused' ? 'Paused' : 'Draft'}
         </Badge>
-        <Link href={publicUrl} target="_blank" className="text-primary underline-offset-4 hover:underline">
+        <Link href={publicUrl} target="_blank" className="break-all text-primary underline-offset-4 hover:underline">
           {publicUrl}
         </Link>
         <span className="text-muted-foreground">

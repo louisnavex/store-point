@@ -175,7 +175,7 @@ export function ProductForm({
         <FormLabel hint="Groups the product in the catalogue and public shop">Category</FormLabel>
         <select
           {...register('categoryId')}
-          className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+          className="h-10 w-full rounded-md border border-input bg-background px-3 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-ring"
         >
           <option value="">No category</option>
           {categories.map((category) => (
@@ -255,13 +255,13 @@ export function ProductForm({
         />
       </div>
 
-      <div className="sm:col-span-2 flex items-center justify-between gap-3 border-t pt-4">
+      <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
         {mode === 'edit' && isManagerPlus ? (
           <Button type="button" variant="ghost" className="text-destructive" onClick={onDelete}>
             Delete
           </Button>
         ) : <span />}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={() => onClose ? onClose() : router.push('/products')}>Cancel</Button>
           <Button type="submit" disabled={isSubmitting}>
             {isSubmitting ? 'Saving…' : mode === 'edit' ? 'Save changes' : 'Create product'}

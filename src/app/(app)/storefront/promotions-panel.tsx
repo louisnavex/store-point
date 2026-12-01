@@ -10,7 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { FormLabel } from '@/components/ui/label';
 import { SelectInput } from '@/components/ui/select';
-import { Plus, Tag, Trash2 } from 'lucide-react';
+import { Check, Copy, Plus, Tag, Trash2 } from 'lucide-react';
 import type { StorefrontCoupon } from '@/lib/types';
 import { formatMoney } from '@/lib/utils';
 import {
@@ -40,6 +40,18 @@ export function PromotionsPanel({
   const [expiresInput, setExpiresInput] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [rowBusyId, setRowBusyId] = React.useState<string | null>(null);
+  const [copiedId, setCopiedId] = React.useState<string | null>(null);
+
+  async function onCopyCode(coupon: StorefrontCoupon) {
+    try {
+      await navigator.clipboard.writeText(coupon.code);
+      setCopiedId(coupon.id);
+      toast.success(`Copied ${coupon.code}`);
+      setTimeout(() => setCopiedId((curr) => (curr === coupon.id ? null : curr)), 2000);
+    } catch {
+      toast.error('Could not copy promo code');
+    }
+  }
 
   async function onCreate(event: React.FormEvent) {
     event.preventDefault();
@@ -250,29 +262,46 @@ export function PromotionsPanel({
                           : ''}
                       </div>
                     </div>
-                    {canManage ? (
-                      <div className="flex items-center gap-2">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={rowBusyId === coupon.id}
-                          onClick={() => onToggle(coupon)}
-                        >
-                          {coupon.active === 1 ? 'Pause' : 'Activate'}
-                        </Button>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="text-destructive"
-                          disabled={rowBusyId === coupon.id}
-                          onClick={() => onDelete(coupon)}
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    ) : null}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => onCopyCode(coupon)}
+                        aria-label={`Copy ${coupon.code}`}
+                      >
+                        {copiedId === coupon.id ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedId === coupon.id ? 'Copied' : 'Copy'}
+                      </Button>
+                      {canManage ? (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={rowBusyId === coupon.id}
+                            onClick={() => onToggle(coupon)}
+                          >
+                            {coupon.active === 1 ? 'Pause' : 'Activate'}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="text-destructive"
+                            disabled={rowBusyId === coupon.id}
+                            onClick={() => onDelete(coupon)}
+                            aria-label={`Delete ${coupon.code}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
                   </li>
                 );
               })}

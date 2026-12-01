@@ -86,7 +86,7 @@ export function ProductQuickViewModal({
   const modalSurface = isDark ? 'bg-[#0b101a] text-slate-100' : 'bg-white text-slate-900';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-6">
       <button
         type="button"
         aria-label="Close product preview"
@@ -97,22 +97,26 @@ export function ProductQuickViewModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-view-title"
-        className={`relative z-10 flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border shadow-2xl ${border} ${modalSurface}`}
+        className={`relative z-10 flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl ${border} ${modalSurface}`}
       >
+        <div className="flex shrink-0 justify-center pt-2.5 sm:hidden" aria-hidden="true">
+          <span className={`h-1 w-10 rounded-full ${isDark ? 'bg-white/20' : 'bg-slate-300'}`} />
+        </div>
+
         <button
           type="button"
           onClick={onClose}
           aria-label="Close modal"
-          className={`absolute right-4 top-4 z-20 flex h-9 w-9 items-center justify-center rounded-full border transition ${border} ${
-            isDark ? 'bg-slate-900/80 hover:bg-slate-800' : 'bg-white/90 hover:bg-slate-100'
+          className={`absolute right-3.5 top-3.5 z-20 flex h-10 w-10 items-center justify-center rounded-full border transition sm:right-4 sm:top-4 sm:h-9 sm:w-9 ${border} ${
+            isDark ? 'bg-slate-900/85 hover:bg-slate-800' : 'bg-white/95 hover:bg-slate-100'
           }`}
         >
           <X className="h-4 w-4" />
         </button>
 
-        <div className="overflow-y-auto scroll-thin p-5 sm:p-7">
-          <div className="grid gap-6 md:grid-cols-[1.05fr_0.95fr]">
-            <div className="space-y-3">
+        <div className="flex-1 overflow-y-auto scroll-thin p-4 pb-6 sm:p-7">
+          <div className="grid gap-5 md:grid-cols-[1.05fr_0.95fr] md:gap-6">
+            <div className="space-y-2.5 sm:space-y-3">
               <div
                 className={`relative aspect-[4/3] overflow-hidden rounded-2xl border ${border}`}
                 style={
@@ -146,7 +150,7 @@ export function ProductQuickViewModal({
                       onClick={() =>
                         setImageIndex((i) => (i - 1 + product.images.length) % product.images.length)
                       }
-                      className="absolute left-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/60 text-white backdrop-blur transition hover:bg-slate-950/80"
+                      className="absolute left-2.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/65 text-white backdrop-blur transition hover:bg-slate-950/85 sm:left-3 sm:h-9 sm:w-9"
                     >
                       <ChevronLeft className="h-4 w-4" />
                     </button>
@@ -154,7 +158,7 @@ export function ProductQuickViewModal({
                       type="button"
                       aria-label="Next image"
                       onClick={() => setImageIndex((i) => (i + 1) % product.images.length)}
-                      className="absolute right-3 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/60 text-white backdrop-blur transition hover:bg-slate-950/80"
+                      className="absolute right-2.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-full bg-slate-950/65 text-white backdrop-blur transition hover:bg-slate-950/85 sm:right-3 sm:h-9 sm:w-9"
                     >
                       <ChevronRight className="h-4 w-4" />
                     </button>
@@ -163,13 +167,13 @@ export function ProductQuickViewModal({
               </div>
 
               {product.images.length > 1 ? (
-                <div className="flex flex-wrap gap-2">
+                <div className="storefront-scroll flex flex-nowrap gap-2 overflow-x-auto pb-0.5 sm:flex-wrap">
                   {product.images.map((src, idx) => (
                     <button
                       key={`${idx}-${src.slice(-12)}`}
                       type="button"
                       onClick={() => setImageIndex(idx)}
-                      className={`relative h-16 w-16 overflow-hidden rounded-xl border-2 transition ${
+                      className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-xl border-2 transition sm:h-16 sm:w-16 ${
                         imageIndex === idx
                           ? 'border-[var(--store-accent)]'
                           : `${border} opacity-75 hover:opacity-100`
@@ -184,7 +188,7 @@ export function ProductQuickViewModal({
             </div>
 
             <div className="flex flex-col">
-              <div className="flex flex-wrap items-center gap-2 pr-10 text-xs">
+              <div className="flex flex-wrap items-center gap-2 pr-11 text-xs">
                 {product.categoryId && product.categoryName ? (
                   <button
                     type="button"
@@ -192,7 +196,7 @@ export function ProductQuickViewModal({
                       onSelectCategory(product.categoryId!);
                       onClose();
                     }}
-                    className="rounded-full px-2.5 py-0.5 font-semibold transition hover:opacity-80"
+                    className="rounded-full px-2.5 py-1 font-semibold transition hover:opacity-80"
                     style={{ background: 'var(--store-accent-soft)', color: 'var(--store-accent)' }}
                   >
                     {product.categoryName}
@@ -201,11 +205,11 @@ export function ProductQuickViewModal({
                 <span className={`font-mono ${muted}`}>SKU {product.sku}</span>
               </div>
 
-              <h2 id="quick-view-title" className="mt-2.5 text-2xl font-semibold tracking-tight sm:text-3xl">
+              <h2 id="quick-view-title" className="mt-2.5 text-xl font-semibold tracking-tight sm:text-3xl">
                 {product.name}
               </h2>
 
-              <div className="mt-3 flex flex-wrap items-baseline gap-2.5">
+              <div className="mt-2.5 flex flex-wrap items-baseline gap-2.5 sm:mt-3">
                 <span className="text-2xl font-bold tracking-tight tabular-nums">
                   {formatMoney(product.priceCents, currency)}
                 </span>
@@ -231,10 +235,10 @@ export function ProductQuickViewModal({
               </p>
 
               {product.description ? (
-                <p className={`mt-4 text-sm leading-relaxed ${muted}`}>{product.description}</p>
+                <p className={`mt-3.5 text-sm leading-relaxed sm:mt-4 ${muted}`}>{product.description}</p>
               ) : null}
 
-              <div className={`mt-6 space-y-3 border-t pt-5 ${border}`}>
+              <div className={`mt-5 hidden space-y-3 border-t pt-5 md:block ${border}`}>
                 {!soldOut && maxAddable > 0 ? (
                   <div className="flex flex-wrap items-center gap-2.5">
                     <div className={`flex h-11 items-center gap-1 rounded-full border px-1.5 ${border}`}>
@@ -242,7 +246,7 @@ export function ProductQuickViewModal({
                         type="button"
                         aria-label="Decrease quantity"
                         onClick={() => setQty((q) => Math.max(1, q - 1))}
-                        className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-black/5"
+                        className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5"
                       >
                         <Minus className="h-3.5 w-3.5" />
                       </button>
@@ -252,7 +256,7 @@ export function ProductQuickViewModal({
                         aria-label="Increase quantity"
                         onClick={() => setQty((q) => Math.min(maxAddable, q + 1))}
                         disabled={qty >= maxAddable}
-                        className="flex h-8 w-8 items-center justify-center rounded-full hover:bg-black/5 disabled:opacity-40"
+                        className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5 disabled:opacity-40"
                       >
                         <Plus className="h-3.5 w-3.5" />
                       </button>
@@ -290,11 +294,13 @@ export function ProductQuickViewModal({
                     {soldOut ? 'Sold out' : 'Maximum cart quantity reached'}
                   </button>
                 )}
+              </div>
 
+              <div className="mt-4">
                 <button
                   type="button"
                   onClick={() => onToggleWishlist(product.id)}
-                  className={`inline-flex items-center gap-2 text-xs font-medium ${muted} transition hover:text-current`}
+                  className={`inline-flex min-h-[40px] items-center gap-2 rounded-full px-1 text-xs font-medium ${muted} transition hover:text-current`}
                 >
                   <Heart
                     className={`h-4 w-4 ${wishlisted ? 'fill-rose-500 text-rose-500' : ''}`}
@@ -303,7 +309,7 @@ export function ProductQuickViewModal({
                 </button>
               </div>
 
-              <div className={`mt-6 flex flex-wrap gap-4 border-t pt-4 text-xs ${border} ${muted}`}>
+              <div className={`mt-4 flex flex-wrap gap-4 border-t pt-4 text-xs ${border} ${muted}`}>
                 <span className="inline-flex items-center gap-1.5">
                   <ShieldCheck className="h-3.5 w-3.5" /> Live inventory check
                 </span>
@@ -315,17 +321,17 @@ export function ProductQuickViewModal({
           </div>
 
           {related.length > 0 ? (
-            <div className={`mt-7 border-t pt-5 ${border}`}>
+            <div className={`mt-6 border-t pt-5 ${border}`}>
               <p className={`text-[11px] font-bold uppercase tracking-[0.16em] ${muted}`}>
                 You may also like
               </p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <div className="mt-3 grid gap-2.5 sm:grid-cols-3 sm:gap-3">
                 {related.map((item) => (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => onSelectRelated(item)}
-                    className={`flex items-center gap-3 rounded-xl border p-2.5 text-left transition hover:border-[var(--store-accent)] ${border}`}
+                    className={`flex min-h-[56px] items-center gap-3 rounded-xl border p-2.5 text-left transition hover:border-[var(--store-accent)] ${border}`}
                   >
                     <div
                       className="h-12 w-12 shrink-0 overflow-hidden rounded-lg"
@@ -359,6 +365,64 @@ export function ProductQuickViewModal({
               </div>
             </div>
           ) : null}
+        </div>
+
+        <div
+          className={`shrink-0 border-t px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:hidden ${border} ${modalSurface}`}
+        >
+          {!soldOut && maxAddable > 0 ? (
+            <div className="flex items-center gap-2">
+              <div className={`flex h-11 shrink-0 items-center gap-0.5 rounded-full border px-1 ${border}`}>
+                <button
+                  type="button"
+                  aria-label="Decrease quantity"
+                  onClick={() => setQty((q) => Math.max(1, q - 1))}
+                  className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <span className="w-6 text-center text-sm font-semibold tabular-nums">{qty}</span>
+                <button
+                  type="button"
+                  aria-label="Increase quantity"
+                  onClick={() => setQty((q) => Math.min(maxAddable, q + 1))}
+                  disabled={qty >= maxAddable}
+                  className="flex h-9 w-9 items-center justify-center rounded-full hover:bg-black/5 disabled:opacity-40"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onAddQty(product, qty);
+                  onClose();
+                }}
+                className="flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-semibold transition hover:opacity-90"
+                style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+              >
+                <ShoppingBag className="h-4 w-4 shrink-0" />
+                <span className="truncate">Add</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onBuyNow(product, qty)}
+                className={`h-11 shrink-0 rounded-full border px-3.5 text-sm font-semibold transition ${border} ${
+                  isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+                }`}
+              >
+                Buy now
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled
+              className={`flex h-11 w-full items-center justify-center rounded-full border text-sm font-semibold ${border} ${muted}`}
+            >
+              {soldOut ? 'Sold out' : 'Maximum cart quantity reached'}
+            </button>
+          )}
         </div>
       </div>
     </div>

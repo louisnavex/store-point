@@ -47,7 +47,7 @@ export default async function ProductsPage({
   const recentInventoryAudit = canAdjust ? productsRepo.inventoryAudit(storeId, undefined, 8) : [];
 
   const chipBase =
-    'inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors';
+    'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors';
   const chipActive = 'border-primary bg-primary text-primary-foreground';
   const chipIdle = 'border-border bg-background text-muted-foreground hover:border-foreground/30 hover:text-foreground';
 
@@ -74,7 +74,7 @@ export default async function ProductsPage({
         }
       />
 
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="scroll-thin mb-4 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible">
         <Link href="/products" className={`${chipBase} ${categoryFilter ? chipIdle : chipActive}`}>
           All products <span className="tabular-nums opacity-70">{allProducts.length}</span>
         </Link>

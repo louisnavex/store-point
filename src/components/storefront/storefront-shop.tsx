@@ -128,13 +128,13 @@ function ProductCard({
     <article
       id={product.id}
       className={`group flex overflow-hidden rounded-2xl border ${border} ${surface} ${
-        list ? 'sm:flex-row' : 'flex-col'
+        list ? 'flex-row' : 'flex-col'
       } transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_24px_60px_-36px_rgba(15,23,42,0.45)] ${className}`}
     >
       <div
         className={`relative shrink-0 overflow-hidden ${
           list
-            ? 'aspect-[16/10] sm:aspect-auto sm:w-56 sm:self-stretch'
+            ? 'w-28 self-stretch sm:w-56'
             : 'aspect-[4/3]'
         } ${soldOut ? 'opacity-75' : ''}`}
       >
@@ -142,7 +142,7 @@ function ProductCard({
           type="button"
           onClick={() => onQuickView(product)}
           aria-label={`Inspect ${product.name}`}
-          className="relative block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
+          className="relative block h-full w-full min-h-[7rem] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
         >
           {product.images[0] ? (
             <>
@@ -170,7 +170,7 @@ function ProductCard({
               style={{ background: 'var(--store-accent-soft)' }}
             >
               <span
-                className="text-5xl font-semibold tracking-tight opacity-70"
+                className="text-4xl font-semibold tracking-tight opacity-70 sm:text-5xl"
                 style={{ color: 'var(--store-accent)' }}
               >
                 {(product.name.trim()[0] ?? '?').toUpperCase()}
@@ -181,19 +181,19 @@ function ProductCard({
 
         {/* At most one concise corner tag to keep photography clean */}
         {soldOut ? (
-          <span className="pointer-events-none absolute left-3 top-3 rounded-md bg-slate-950/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+          <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-slate-950/85 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white sm:left-3 sm:top-3 sm:px-2">
             Sold out
           </span>
         ) : pctOff > 0 ? (
-          <span className="pointer-events-none absolute left-3 top-3 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+          <span className="pointer-events-none absolute left-2 top-2 rounded-md bg-emerald-600 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white sm:left-3 sm:top-3 sm:px-2">
             −{pctOff}%
           </span>
         ) : product.featured === 1 ? (
           <span
-            className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm"
+            className="pointer-events-none absolute left-2 top-2 inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm sm:left-3 sm:top-3 sm:px-2"
             style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
           >
-            <Star className="h-2.5 w-2.5 fill-current" /> Featured
+            <Star className="h-2.5 w-2.5 fill-current" /> <span className="hidden sm:inline">Featured</span>
           </span>
         ) : null}
 
@@ -202,7 +202,7 @@ function ProductCard({
           onClick={() => onToggleWishlist(product.id)}
           aria-pressed={wishlisted}
           aria-label={wishlisted ? `Remove ${product.name} from saved items` : `Save ${product.name}`}
-          className={`absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition ${
+          className={`absolute right-2 top-2 flex h-10 w-10 items-center justify-center rounded-full border backdrop-blur-md transition sm:right-3 sm:top-3 sm:h-8 sm:w-8 ${
             wishlisted
               ? 'border-rose-300 bg-white/95 text-rose-500 shadow-sm'
               : isDark
@@ -214,7 +214,7 @@ function ProductCard({
         </button>
 
         {product.images.length > 1 ? (
-          <div className="pointer-events-none absolute bottom-2.5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/40 px-2 py-1 backdrop-blur-sm">
+          <div className="pointer-events-none absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/40 px-2 py-1 backdrop-blur-sm sm:bottom-2.5">
             {product.images.slice(0, 6).map((_, idx) => (
               <span
                 key={idx}
@@ -225,11 +225,11 @@ function ProductCard({
         ) : null}
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col p-4 sm:p-5">
-        <p className={`text-[10px] font-semibold uppercase tracking-[0.18em] ${muted}`}>
+      <div className="flex min-w-0 flex-1 flex-col p-3 sm:p-5">
+        <p className={`truncate text-[10px] font-semibold uppercase tracking-[0.16em] ${muted}`}>
           {product.categoryName || product.sku}
         </p>
-        <h3 className="mt-1 line-clamp-2 text-[15px] font-semibold leading-snug tracking-tight">
+        <h3 className="mt-1 line-clamp-2 text-sm font-semibold leading-snug tracking-tight sm:text-[15px]">
           <button
             type="button"
             onClick={() => onQuickView(product)}
@@ -239,17 +239,17 @@ function ProductCard({
           </button>
         </h3>
         {product.description ? (
-          <p className={`mt-1.5 line-clamp-2 text-sm leading-relaxed ${muted}`}>
+          <p className={`mt-1.5 line-clamp-2 text-xs leading-relaxed sm:text-sm ${list ? '' : 'hidden sm:block'} ${muted}`}>
             {product.description}
           </p>
         ) : null}
-        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
-          <div className="flex items-baseline gap-2">
-            <p className="text-lg font-semibold tracking-tight tabular-nums">
+        <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-1.5 sm:mt-3 sm:gap-2">
+          <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2">
+            <p className="text-base font-semibold tracking-tight tabular-nums sm:text-lg">
               {money(product.priceCents, currency)}
             </p>
             {pctOff > 0 ? (
-              <span className={`text-xs line-through tabular-nums ${muted}`}>
+              <span className={`text-[11px] line-through tabular-nums sm:text-xs ${muted}`}>
                 {money(product.compareAtPriceCents!, currency)}
               </span>
             ) : null}
@@ -262,7 +262,7 @@ function ProductCard({
             {stockLabel}
           </span>
         </div>
-        <div className="mt-auto pt-4">{controls}</div>
+        <div className="mt-auto pt-3 sm:pt-4">{controls}</div>
       </div>
     </article>
   );
@@ -312,6 +312,8 @@ export function StorefrontShop({
   });
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [bannerDismissed, setBannerDismissed] = React.useState(false);
+  const [stockNotice, setStockNotice] = React.useState<string | null>(null);
 
   const idempotencyKey = React.useRef<string | null>(null);
   const searchRef = React.useRef<HTMLInputElement>(null);
@@ -322,26 +324,44 @@ export function StorefrontShop({
 
   React.useEffect(() => {
     try {
+      const productById = new Map(products.map((p) => [p.id, p]));
       const rawCart = window.localStorage.getItem(cartStorageKey);
       if (rawCart) {
         const parsed = JSON.parse(rawCart) as Record<string, unknown>;
         if (parsed && typeof parsed === 'object') {
-          const validIds = new Set(products.map((p) => p.id));
           const nextCart: Cart = {};
+          let adjusted = false;
           for (const [id, qty] of Object.entries(parsed)) {
-            if (!validIds.has(id)) continue;
+            const product = productById.get(id);
+            if (!product) {
+              adjusted = true;
+              continue;
+            }
             const n = Number(qty);
-            if (Number.isInteger(n) && n > 0) nextCart[id] = Math.min(n, 25);
+            if (!Number.isInteger(n) || n <= 0) continue;
+            const cap = product.trackStock === 1 ? Math.min(25, Math.max(0, product.availableQty)) : 25;
+            if (cap <= 0) {
+              adjusted = true;
+              continue;
+            }
+            if (n > cap) {
+              adjusted = true;
+              nextCart[id] = cap;
+            } else {
+              nextCart[id] = n;
+            }
           }
           setCart(nextCart);
+          if (adjusted) {
+            setStockNotice('Some saved cart quantities were adjusted to match current stock.');
+          }
         }
       }
       const rawWish = window.localStorage.getItem(wishlistStorageKey);
       if (rawWish) {
         const parsedWish = JSON.parse(rawWish) as unknown;
         if (Array.isArray(parsedWish)) {
-          const validIds = new Set(products.map((p) => p.id));
-          setWishlist(parsedWish.filter((v): v is string => typeof v === 'string' && validIds.has(v)));
+          setWishlist(parsedWish.filter((v): v is string => typeof v === 'string' && productById.has(v)));
         }
       }
     } catch {
@@ -608,7 +628,7 @@ export function StorefrontShop({
         <button
           type="button"
           disabled
-          className={`flex h-10 w-full items-center justify-center rounded-full border ${border} text-sm font-semibold ${muted}`}
+          className={`flex h-11 w-full items-center justify-center rounded-full border ${border} text-xs font-semibold sm:h-10 sm:text-sm ${muted}`}
         >
           Sold out
         </button>
@@ -618,26 +638,27 @@ export function StorefrontShop({
     if (qty > 0) {
       return (
         <div
-          className={`flex h-10 items-center justify-between rounded-full border px-1.5 ${border}`}
+          className={`flex h-11 items-center justify-between rounded-full border px-1 sm:h-10 sm:px-1.5 ${border}`}
           style={{ background: 'var(--store-accent-soft)' }}
         >
           <button
             type="button"
             onClick={() => setQty(product.id, qty - 1)}
             aria-label={`Remove one ${product.name} from cart`}
-            className="flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
+            className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] sm:h-7 sm:w-7"
           >
             <Minus className="h-3.5 w-3.5" />
           </button>
           <span className="text-sm font-semibold tabular-nums" aria-live="polite">
-            {qty} in cart
+            {qty}
+            <span className="hidden sm:inline"> in cart</span>
           </span>
           <button
             type="button"
             onClick={() => add(product, 1)}
             disabled={qty >= cap}
             aria-label={`Add another ${product.name} to cart`}
-            className="flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
+            className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] sm:h-7 sm:w-7"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -649,7 +670,7 @@ export function StorefrontShop({
       <button
         type="button"
         onClick={() => add(product, 1)}
-        className="flex h-10 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] focus-visible:ring-offset-2"
+        className="flex h-11 w-full items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] focus-visible:ring-offset-2 sm:h-10 sm:gap-2 sm:text-sm"
         style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
       >
         <Plus className="h-4 w-4" /> Add to cart
@@ -702,6 +723,13 @@ export function StorefrontShop({
       }
       try {
         window.localStorage.removeItem(cartStorageKey);
+        window.localStorage.setItem(
+          `storepoint-last-order:${storefrontSlug}`,
+          JSON.stringify({
+            orderNumber: result.orderNumber,
+            email: form.customerEmail.trim().toLowerCase(),
+          }),
+        );
       } catch {
         // ignore
       }
@@ -731,12 +759,12 @@ export function StorefrontShop({
   const muted = isDark ? 'text-slate-400' : 'text-slate-500';
   const surface = isDark ? 'border-white/10 bg-white/[0.04]' : 'border-slate-200/80 bg-white';
   const softSurface = isDark ? 'border-white/10 bg-white/[0.025]' : 'border-slate-200/70 bg-white/70';
-  const fieldClass = `h-11 w-full rounded-xl border px-3.5 text-sm outline-none transition focus:border-[var(--store-accent)] focus:ring-4 focus:ring-[var(--store-accent-soft)] ${
+  const fieldClass = `h-11 w-full rounded-xl border px-3.5 text-base sm:text-sm outline-none transition focus:border-[var(--store-accent)] focus:ring-4 focus:ring-[var(--store-accent-soft)] ${
     isDark
       ? 'border-white/10 bg-white/5 text-slate-100 placeholder:text-slate-500'
       : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'
   }`;
-  const selectClass = `h-10 cursor-pointer appearance-none rounded-full border py-0 pl-4 pr-9 text-sm font-medium outline-none transition focus:border-[var(--store-accent)] ${
+  const selectClass = `h-10 cursor-pointer appearance-none rounded-full border py-0 pl-4 pr-9 text-base sm:text-sm font-medium outline-none transition focus:border-[var(--store-accent)] ${
     isDark ? 'border-white/10 bg-white/5 text-slate-100' : 'border-slate-200 bg-white text-slate-900'
   }`;
   const chipBase =
@@ -770,12 +798,20 @@ export function StorefrontShop({
 
   return (
     <div style={accentStyle} className={`${FONT_CLASS[theme.font]} min-h-screen ${pageClass}`}>
-      {announcement ? (
+      {announcement && !bannerDismissed ? (
         <div
-          className="px-4 py-2 text-center text-[12px] font-semibold tracking-wide"
+          className="relative px-9 py-1.5 text-center text-[11px] font-semibold leading-snug tracking-wide sm:text-[12px]"
           style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
         >
-          {announcement}
+          <span>{announcement}</span>
+          <button
+            type="button"
+            onClick={() => setBannerDismissed(true)}
+            aria-label="Dismiss announcement"
+            className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full opacity-80 transition hover:bg-black/10 hover:opacity-100"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       ) : null}
 
@@ -785,7 +821,7 @@ export function StorefrontShop({
         }`}
         style={{ backgroundColor: isDark ? 'rgba(8, 11, 18, 0.82)' : 'rgba(246, 247, 251, 0.86)' }}
       >
-        <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:h-16 sm:px-6">
           <a
             href="#top"
             className="flex min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
@@ -811,7 +847,7 @@ export function StorefrontShop({
                 {branding.displayName || storeName}
               </span>
               {branding.tagline ? (
-                <span className={`block truncate text-[11px] ${muted}`}>{branding.tagline}</span>
+                <span className={`hidden truncate text-[11px] sm:block ${muted}`}>{branding.tagline}</span>
               ) : null}
             </span>
           </a>
@@ -969,7 +1005,7 @@ export function StorefrontShop({
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="Search the collection — name, SKU, or type"
                   aria-label="Search the collection"
-                  className={`h-11 min-w-0 flex-1 bg-transparent text-sm outline-none sm:text-base ${
+                  className={`h-11 min-w-0 flex-1 bg-transparent text-base outline-none ${
                     isDark ? 'text-slate-100 placeholder:text-slate-500' : 'text-slate-900 placeholder:text-slate-400'
                   }`}
                 />
@@ -978,7 +1014,7 @@ export function StorefrontShop({
                     type="button"
                     onClick={() => setQuery('')}
                     aria-label="Clear search"
-                    className={`flex h-8 w-8 items-center justify-center rounded-full ${muted} transition hover:bg-black/5`}
+                    className={`flex h-9 w-9 items-center justify-center rounded-full ${muted} transition hover:bg-black/5`}
                   >
                     <X className="h-4 w-4" />
                   </button>
@@ -991,6 +1027,14 @@ export function StorefrontShop({
                     /
                   </kbd>
                 )}
+                <button
+                  type="submit"
+                  aria-label="Search products"
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition hover:opacity-90 sm:hidden"
+                  style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                >
+                  <ArrowRight className="h-4 w-4" />
+                </button>
                 <button
                   type="submit"
                   className="hidden h-11 shrink-0 items-center gap-2 rounded-xl px-5 text-sm font-semibold transition hover:opacity-90 sm:inline-flex"
@@ -1259,7 +1303,7 @@ export function StorefrontShop({
               </span>
 
               <div
-                className={`hidden h-10 items-center rounded-full border p-1 sm:inline-flex ${
+                className={`inline-flex h-10 items-center rounded-full border p-1 ${
                   isDark ? 'border-white/10 bg-white/5' : 'border-slate-200 bg-white'
                 }`}
               >
@@ -1513,10 +1557,10 @@ export function StorefrontShop({
           </div>
         ) : (
           <div
-            className={`mt-6 grid gap-4 sm:gap-5 ${
+            className={`mt-6 grid ${
               layout === 'list'
-                ? 'grid-cols-1'
-                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+                ? 'grid-cols-1 gap-3 sm:gap-4'
+                : 'grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4'
             }`}
           >
             {sorted.map((product) => (
@@ -1538,7 +1582,9 @@ export function StorefrontShop({
 
       <footer
         id="contact"
-        className={`scroll-mt-20 border-t ${isDark ? 'border-white/10' : 'border-slate-200/70'}`}
+        className={`scroll-mt-20 border-t ${itemCount > 0 && !cartOpen ? 'pb-24 md:pb-0' : ''} ${
+          isDark ? 'border-white/10' : 'border-slate-200/70'
+        }`}
       >
         <div className="mx-auto grid max-w-7xl gap-8 px-4 py-12 sm:px-6 md:grid-cols-[1.4fr_0.8fr_0.8fr]">
           <div>
@@ -1623,14 +1669,14 @@ export function StorefrontShop({
 
       {itemCount > 0 && !cartOpen ? (
         <div
-          className={`fixed inset-x-0 bottom-0 z-30 border-t p-3 backdrop-blur-xl md:hidden ${
-            isDark ? 'border-white/10 bg-[#080b12]/90' : 'border-slate-200 bg-white/90'
+          className={`fixed inset-x-0 bottom-0 z-30 border-t px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-xl md:hidden ${
+            isDark ? 'border-white/10 bg-[#080b12]/92' : 'border-slate-200 bg-white/92'
           }`}
         >
           <button
             type="button"
             onClick={() => openCart()}
-            className="flex h-12 w-full items-center justify-between gap-3 rounded-full px-5 text-sm font-semibold"
+            className="flex h-11 w-full items-center justify-between gap-3 rounded-full px-5 text-sm font-semibold shadow-sm"
             style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
           >
             <span className="inline-flex items-center gap-2">
@@ -1682,7 +1728,7 @@ export function StorefrontShop({
             role="dialog"
             aria-modal="true"
             aria-labelledby="storefront-cart-title"
-            className={`relative z-10 flex h-full w-full max-w-md flex-col border-l shadow-2xl animate-in slide-in-from-right duration-300 ${
+            className={`relative z-10 flex h-[100dvh] w-full max-w-md flex-col border-l shadow-2xl animate-in slide-in-from-right duration-300 ${
               isDark ? 'border-white/10 bg-[#0b101a] text-slate-100' : 'border-slate-200 bg-white text-slate-900'
             }`}
           >
@@ -1696,7 +1742,7 @@ export function StorefrontShop({
                       setError(null);
                     }}
                     aria-label="Back to cart"
-                    className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
+                    className={`flex h-10 w-10 items-center justify-center rounded-full transition sm:h-8 sm:w-8 ${
                       isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
                     }`}
                   >
@@ -1718,7 +1764,7 @@ export function StorefrontShop({
                 type="button"
                 onClick={() => setCartOpen(false)}
                 aria-label="Close cart"
-                className={`flex h-9 w-9 items-center justify-center rounded-full transition ${
+                className={`flex h-10 w-10 items-center justify-center rounded-full transition sm:h-9 sm:w-9 ${
                   isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
                 }`}
               >
@@ -1729,6 +1775,25 @@ export function StorefrontShop({
             {step === 'bag' ? (
               <>
                 <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4 scroll-thin">
+                  {stockNotice ? (
+                    <div
+                      className={`mb-4 flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                        isDark
+                          ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
+                          : 'border-amber-200 bg-amber-50 text-amber-800'
+                      }`}
+                    >
+                      <span>{stockNotice}</span>
+                      <button
+                        type="button"
+                        onClick={() => setStockNotice(null)}
+                        aria-label="Dismiss stock notice"
+                        className="shrink-0 rounded p-1 hover:bg-black/5"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : null}
                   {lines.length > 0 && shipping.deliveryEnabled === 1 && freeOver > 0 ? (
                     <div
                       className={`mb-4 rounded-xl border p-3 text-xs ${
@@ -1823,7 +1888,7 @@ export function StorefrontShop({
                             </div>
                             <div className="mt-2.5 flex items-center justify-between">
                               <div
-                                className={`flex h-8 items-center gap-1 rounded-full border px-1 ${
+                                className={`flex h-10 items-center gap-1 rounded-full border px-1 sm:h-8 ${
                                   isDark ? 'border-white/10' : 'border-slate-200'
                                 }`}
                               >
@@ -1831,7 +1896,7 @@ export function StorefrontShop({
                                   type="button"
                                   onClick={() => setQty(line.product.id, line.qty - 1)}
                                   aria-label={`Decrease ${line.product.name}`}
-                                  className="flex h-6 w-6 items-center justify-center rounded-full transition hover:bg-black/5"
+                                  className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-black/5 sm:h-6 sm:w-6"
                                 >
                                   <Minus className="h-3 w-3" />
                                 </button>
@@ -1846,7 +1911,7 @@ export function StorefrontShop({
                                     line.qty >= line.product.availableQty
                                   }
                                   aria-label={`Increase ${line.product.name}`}
-                                  className="flex h-6 w-6 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-30"
+                                  className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-30 sm:h-6 sm:w-6"
                                 >
                                   <Plus className="h-3 w-3" />
                                 </button>
@@ -1854,7 +1919,7 @@ export function StorefrontShop({
                               <button
                                 type="button"
                                 onClick={() => setQty(line.product.id, 0)}
-                                className={`inline-flex items-center gap-1 text-[11px] font-medium ${muted} transition hover:text-rose-500`}
+                                className={`inline-flex min-h-[36px] items-center gap-1 rounded-md px-1.5 text-[11px] font-medium ${muted} transition hover:text-rose-500`}
                               >
                                 <Trash2 className="h-3.5 w-3.5" /> Remove
                               </button>
@@ -1867,7 +1932,11 @@ export function StorefrontShop({
                 </div>
 
                 {lines.length > 0 ? (
-                  <div className={`border-t px-5 py-4 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+                  <div
+                    className={`border-t px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${
+                      isDark ? 'border-white/10' : 'border-slate-200'
+                    }`}
+                  >
                     <div className="mb-3">
                       {appliedCoupon ? (
                         <div
@@ -1896,7 +1965,7 @@ export function StorefrontShop({
                               setAppliedCoupon(null);
                               setCouponError(null);
                             }}
-                            className="shrink-0 font-semibold underline"
+                            className="min-h-[36px] shrink-0 px-2 font-semibold underline"
                           >
                             Remove
                           </button>
@@ -1911,7 +1980,7 @@ export function StorefrontShop({
                             }}
                             placeholder="Promo code"
                             aria-label="Promo code"
-                            className={`h-9 min-w-0 flex-1 rounded-full border px-3.5 text-xs font-mono uppercase outline-none transition focus:border-[var(--store-accent)] ${
+                            className={`h-11 min-w-0 flex-1 rounded-full border px-3.5 text-base sm:h-9 sm:text-xs font-mono uppercase outline-none transition focus:border-[var(--store-accent)] ${
                               isDark
                                 ? 'border-white/10 bg-white/5 text-slate-100 placeholder:text-slate-500'
                                 : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'
@@ -1920,7 +1989,7 @@ export function StorefrontShop({
                           <button
                             type="submit"
                             disabled={couponBusy}
-                            className={`h-9 shrink-0 rounded-full border px-4 text-xs font-semibold transition ${
+                            className={`h-11 shrink-0 rounded-full border px-4 text-xs font-semibold transition sm:h-9 ${
                               isDark ? 'border-white/15 hover:bg-white/10' : 'border-slate-200 hover:bg-slate-100'
                             }`}
                           >
@@ -2196,7 +2265,11 @@ export function StorefrontShop({
                   ) : null}
                 </div>
 
-                <div className={`border-t px-5 py-4 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+                <div
+                  className={`border-t px-5 pt-4 pb-[max(1rem,env(safe-area-inset-bottom))] ${
+                    isDark ? 'border-white/10' : 'border-slate-200'
+                  }`}
+                >
                   <div className="mb-3 flex items-center justify-between text-sm">
                     <span className={muted}>Total</span>
                     <span className="text-base font-semibold tabular-nums">{money(total, currency)}</span>

@@ -8,6 +8,7 @@ import { storesRepo } from '@/lib/db/repositories/stores.repo';
 import { hexToHSL, fgForHSL } from '@/lib/brand';
 import { formatMoney } from '@/lib/utils';
 import { PrintReceiptButton } from './print-receipt-button';
+import { OrderReceiptActions } from './order-receipt-actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -107,40 +108,50 @@ export default async function StorefrontOrderPage({
     },
   ];
 
+  const actionBtnClass = isDark
+    ? 'border-white/15 bg-white/5 text-slate-200'
+    : 'border-slate-200 bg-white text-slate-700';
+
   return (
     <div
       style={accentStyle}
       className={`min-h-screen ${isDark ? 'bg-[#080b12] text-slate-100' : 'bg-[#f6f7fb] text-slate-900'}`}
     >
-      <div className="mx-auto max-w-2xl px-4 py-10 sm:py-14">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mx-auto max-w-2xl px-3.5 py-7 pb-[max(2.5rem,env(safe-area-inset-bottom))] sm:px-4 sm:py-14">
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 sm:mb-6">
           <Link
             href={`/s/${slug}`}
-            className={`no-print inline-flex items-center gap-2 text-sm font-medium transition hover:opacity-80 ${muted}`}
+            className={`no-print inline-flex min-h-[40px] items-center gap-2 text-sm font-medium transition hover:opacity-80 ${muted}`}
           >
             {config.branding.logoDataUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={config.branding.logoDataUrl}
                 alt=""
+                referrerPolicy="no-referrer"
                 className="h-7 w-7 rounded-lg object-cover ring-1 ring-black/10"
               />
             ) : null}
             <span>← Back to {config.branding.displayName || store.name}</span>
           </Link>
-          <PrintReceiptButton
-            className={isDark ? 'border-white/15 bg-white/5 text-slate-200' : 'border-slate-200 bg-white text-slate-700'}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <OrderReceiptActions
+              orderNumber={order.number}
+              showRefresh={order.status !== 'cancelled' && !order.fulfilledAt}
+              buttonClass={actionBtnClass}
+            />
+            <PrintReceiptButton className={`min-h-[40px] ${actionBtnClass}`} />
+          </div>
         </div>
 
-        <div className={`rounded-2xl border p-5 sm:p-6 ${surface}`}>
+        <div className={`rounded-2xl border p-4 sm:p-6 ${surface}`}>
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <p className={`text-xs font-semibold uppercase tracking-wider ${muted}`}>Order receipt</p>
-              <h1 className="mt-1 text-2xl font-bold tracking-tight tabular-nums">
+              <h1 className="mt-1 break-all text-xl font-bold tracking-tight tabular-nums sm:text-2xl">
                 {order.number}
               </h1>
-              <p className={`mt-1 text-sm ${muted}`}>
+              <p className={`mt-1 text-xs sm:text-sm ${muted}`}>
                 Placed {format(new Date(order.createdAt), 'PPp')} ·{' '}
                 {order.paymentMode === 'online' ? 'Online payment' : 'Pay on delivery / in store'}
               </p>
@@ -160,7 +171,7 @@ export default async function StorefrontOrderPage({
           </div>
 
           {order.status !== 'cancelled' ? (
-            <div className={`mt-6 grid gap-3 border-t pt-5 sm:grid-cols-3 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+            <div className={`mt-5 grid gap-3 border-t pt-5 sm:mt-6 sm:grid-cols-3 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
               {steps.map((step, index) => (
                 <div key={step.label} className="flex items-start gap-2.5">
                   <span
@@ -195,7 +206,7 @@ export default async function StorefrontOrderPage({
           )}
         </div>
 
-        <div className={`mt-4 rounded-2xl border p-5 sm:p-6 ${surface}`}>
+        <div className={`mt-4 rounded-2xl border p-4 sm:p-6 ${surface}`}>
           <h2 className="text-sm font-semibold uppercase tracking-wider">Items</h2>
           <div className="mt-4 space-y-3 text-sm">
             {items.map((item) => (
@@ -236,19 +247,19 @@ export default async function StorefrontOrderPage({
         </div>
 
         {order.trackingNumber || order.trackingUrl ? (
-          <div className={`mt-4 rounded-2xl border p-5 sm:p-6 ${surface}`}>
+          <div className={`mt-4 rounded-2xl border p-4 sm:p-6 ${surface}`}>
             <h2 className="text-sm font-semibold uppercase tracking-wider">Shipment tracking</h2>
             <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm">
-              <div>
+              <div className="min-w-0">
                 <p className={`text-xs ${muted}`}>Tracking reference</p>
-                <p className="font-mono font-semibold">{order.trackingNumber || 'Available via link'}</p>
+                <p className="break-all font-mono font-semibold">{order.trackingNumber || 'Available via link'}</p>
               </div>
               {order.trackingUrl ? (
                 <a
                   href={order.trackingUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition hover:opacity-90"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition hover:opacity-90"
                   style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
                 >
                   Track shipment <ExternalLink className="h-3.5 w-3.5" />
@@ -258,15 +269,15 @@ export default async function StorefrontOrderPage({
           </div>
         ) : null}
 
-        <div className={`mt-4 rounded-2xl border p-5 sm:p-6 ${surface}`}>
+        <div className={`mt-4 rounded-2xl border p-4 sm:p-6 ${surface}`}>
           <h2 className="text-sm font-semibold uppercase tracking-wider">Customer &amp; fulfilment</h2>
           <div className="mt-3 space-y-1 text-sm">
             <p className="font-medium">{order.customerName}</p>
-            <p className={muted}>{order.customerEmail}</p>
+            <p className={`break-all ${muted}`}>{order.customerEmail}</p>
             {order.customerPhone ? <p className={muted}>{order.customerPhone}</p> : null}
             <p className="pt-1 capitalize">{order.fulfillment}</p>
-            {order.shippingAddress ? <p className={muted}>{order.shippingAddress}</p> : null}
-            {order.note ? <p className={`pt-1 ${muted}`}>Note: {order.note}</p> : null}
+            {order.shippingAddress ? <p className={`break-words ${muted}`}>{order.shippingAddress}</p> : null}
+            {order.note ? <p className={`break-words pt-1 ${muted}`}>Note: {order.note}</p> : null}
           </div>
         </div>
 

@@ -15,8 +15,23 @@ export function TrackOrderModal({
 }) {
   const [orderNumber, setOrderNumber] = React.useState('');
   const [email, setEmail] = React.useState('');
+  const [recentOrder, setRecentOrder] = React.useState<{ orderNumber: string; email: string } | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(`storepoint-last-order:${storefrontSlug}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { orderNumber?: unknown; email?: unknown };
+        if (typeof parsed.orderNumber === 'string' && typeof parsed.email === 'string') {
+          setRecentOrder({ orderNumber: parsed.orderNumber, email: parsed.email });
+        }
+      }
+    } catch {
+      // Ignore storage access errors in private mode.
+    }
+  }, [storefrontSlug]);
 
   React.useEffect(() => {
     const previous = document.body.style.overflow;
@@ -31,13 +46,12 @@ export function TrackOrderModal({
     };
   }, [onClose]);
 
-  async function onSubmit(event: React.FormEvent) {
-    event.preventDefault();
+  async function lookup(targetNumber: string, targetEmail: string) {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await lookupStorefrontOrder(storefrontSlug, orderNumber, email);
+      const result = await lookupStorefrontOrder(storefrontSlug, targetNumber, targetEmail);
       if ('error' in result) {
         setError(result.error);
         setBusy(false);
@@ -50,17 +64,22 @@ export function TrackOrderModal({
     }
   }
 
+  async function onSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    await lookup(orderNumber, email);
+  }
+
   const muted = isDark ? 'text-slate-400' : 'text-slate-500';
   const border = isDark ? 'border-white/10' : 'border-slate-200';
   const surface = isDark ? 'bg-[#0b101a] text-slate-100' : 'bg-white text-slate-900';
-  const fieldClass = `h-11 w-full rounded-xl border px-3.5 text-sm outline-none transition focus:border-[var(--store-accent)] focus:ring-4 focus:ring-[var(--store-accent-soft)] ${
+  const fieldClass = `h-11 w-full rounded-xl border px-3.5 text-base sm:text-sm outline-none transition focus:border-[var(--store-accent)] focus:ring-4 focus:ring-[var(--store-accent-soft)] ${
     isDark
       ? 'border-white/10 bg-white/5 text-slate-100 placeholder:text-slate-500'
       : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'
   }`;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
       <button
         type="button"
         aria-label="Close order tracker"
@@ -71,12 +90,16 @@ export function TrackOrderModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="track-order-title"
-        className={`relative z-10 w-full max-w-md rounded-3xl border p-6 shadow-2xl ${border} ${surface}`}
+        className={`relative z-10 max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border p-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl sm:p-6 ${border} ${surface}`}
       >
+        <div className="mb-3 flex justify-center sm:hidden" aria-hidden="true">
+          <span className={`h-1 w-10 rounded-full ${isDark ? 'bg-white/20' : 'bg-slate-300'}`} />
+        </div>
+
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <span
-              className="flex h-10 w-10 items-center justify-center rounded-xl"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
               style={{ background: 'var(--store-accent-soft)', color: 'var(--store-accent)' }}
             >
               <PackageSearch className="h-5 w-5" />
@@ -94,13 +117,39 @@ export function TrackOrderModal({
             type="button"
             onClick={onClose}
             aria-label="Close modal"
-            className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition sm:h-9 sm:w-9 ${
               isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
             }`}
           >
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {recentOrder ? (
+          <div
+            className={`mt-4 flex items-center justify-between gap-3 rounded-2xl border p-3 text-xs ${
+              isDark ? 'border-white/10 bg-white/[0.04]' : 'border-slate-200 bg-slate-50'
+            }`}
+          >
+            <div className="min-w-0">
+              <p className={`text-[11px] font-medium ${muted}`}>Recent order on this device</p>
+              <p className="truncate font-mono font-semibold">{recentOrder.orderNumber}</p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setOrderNumber(recentOrder.orderNumber);
+                setEmail(recentOrder.email);
+                void lookup(recentOrder.orderNumber, recentOrder.email);
+              }}
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full px-3.5 text-xs font-semibold transition hover:opacity-90 disabled:opacity-50"
+              style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+            >
+              Open receipt <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        ) : null}
 
         <form onSubmit={onSubmit} className="mt-5 space-y-4">
           <div>
@@ -112,7 +161,7 @@ export function TrackOrderModal({
               required
               value={orderNumber}
               onChange={(event) => setOrderNumber(event.target.value)}
-              placeholder="e.g. ORD-20261201-ABCD"
+              placeholder="e.g. SO-20261201-ABCD"
               className={`${fieldClass} font-mono uppercase`}
             />
           </div>
@@ -124,6 +173,8 @@ export function TrackOrderModal({
               id="track-order-email"
               required
               type="email"
+              inputMode="email"
+              autoComplete="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               placeholder="you@example.com"

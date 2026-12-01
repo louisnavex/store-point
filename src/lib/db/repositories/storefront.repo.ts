@@ -14,6 +14,7 @@ import { getDB } from '../sqlite';
 import {
   nowISO,
   type CouponDiscountType,
+  type Customer,
   type PaymentMethod,
   type Product,
   type PublicStorefrontProduct,
@@ -1019,13 +1020,84 @@ export const storefrontRepo = {
       // the outer transaction rolls back and the hold stays active until expiry.
       consumeReservationsInTx(d, order.id);
 
+      const now = nowISO();
+      const extraOutbox: import('./_tx').OutboxEntry[] = [];
+      let customerId: string | null = null;
+      const emailKey = order.customerEmail.trim().toLowerCase();
+      if (emailKey) {
+        const existingCustomer = d
+          .prepare<[string, string], Customer>(
+            `SELECT * FROM customers
+             WHERE storeId=? AND LOWER(email)=? AND deletedAt IS NULL
+             ORDER BY createdAt ASC LIMIT 1`,
+          )
+          .get(order.storeId, emailKey);
+        if (existingCustomer) {
+          customerId = existingCustomer.id;
+          const nextPhone = existingCustomer.phone || order.customerPhone.trim();
+          const nextName = existingCustomer.name || order.customerName.trim();
+          if (nextPhone !== existingCustomer.phone || nextName !== existingCustomer.name) {
+            const updatedCustomer: Customer = {
+              ...existingCustomer,
+              name: nextName,
+              phone: nextPhone,
+              updatedAt: now,
+            };
+            d.prepare('UPDATE customers SET name=?, phone=?, updatedAt=? WHERE id=?').run(
+              updatedCustomer.name,
+              updatedCustomer.phone,
+              updatedCustomer.updatedAt,
+              updatedCustomer.id,
+            );
+            extraOutbox.push({
+              op: 'upsert',
+              collection: 'Customer',
+              docId: updatedCustomer.id,
+              payload: updatedCustomer,
+            });
+          }
+        } else if (order.customerName.trim()) {
+          const createdCustomer: Customer = {
+            id: newId(),
+            storeId: order.storeId,
+            name: order.customerName.trim(),
+            phone: order.customerPhone.trim(),
+            email: emailKey,
+            notes: 'Online storefront customer',
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          };
+          d.prepare(
+            `INSERT INTO customers(id,storeId,name,phone,email,notes,createdAt,updatedAt)
+             VALUES(?,?,?,?,?,?,?,?)`,
+          ).run(
+            createdCustomer.id,
+            createdCustomer.storeId,
+            createdCustomer.name,
+            createdCustomer.phone,
+            createdCustomer.email,
+            createdCustomer.notes,
+            createdCustomer.createdAt,
+            createdCustomer.updatedAt,
+          );
+          customerId = createdCustomer.id;
+          extraOutbox.push({
+            op: 'upsert',
+            collection: 'Customer',
+            docId: createdCustomer.id,
+            payload: createdCustomer,
+          });
+        }
+      }
+
       const method: PaymentMethod = order.paymentMode === 'online' ? 'mobile' : 'cash';
       // salesRepo.checkout re-validates stock, decrements inventory, writes the
       // sale + items, and posts the finance credit in one atomic nested write.
       const checkout = salesRepo.checkout({
         storeId: order.storeId,
         cashierId: input.actorId ?? storefront.createdBy,
-        customerId: null,
+        customerId,
         // Carry the channel price into the sale so order totals, stock, and the
         // finance ledger agree even when the storefront price differs.
         lines: items.map((item) => ({
@@ -1041,7 +1113,6 @@ export const storefrontRepo = {
         idempotencyKey: `storefront:${order.id}`,
       });
 
-      const now = nowISO();
       const next: StorefrontOrder = {
         ...order,
         status: 'paid',
@@ -1065,7 +1136,7 @@ export const storefrontRepo = {
         next.updatedAt,
         next.id,
       );
-      return { result: next, outbox: [orderOutbox(next)] };
+      return { result: next, outbox: [orderOutbox(next), ...extraOutbox] };
     });
   },
 

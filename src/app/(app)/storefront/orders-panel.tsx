@@ -3,8 +3,9 @@
 import * as React from 'react';
 import Link from 'next/link';
 import { format } from 'date-fns';
-import { ChevronRight, Search, Tag, X } from 'lucide-react';
+import { ChevronRight, Download, Search, Tag, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { formatMoney } from '@/lib/utils';
 import type { StorefrontOrder, StorefrontOrderItem } from '@/lib/types';
@@ -17,6 +18,13 @@ export interface AdminOrderRow {
 }
 
 type StatusFilter = 'all' | 'pending' | 'to-fulfill' | 'fulfilled' | 'cancelled';
+
+function csvEscape(value: string): string {
+  if (/[",\n\r]/.test(value)) {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  return value;
+}
 
 export function OrdersPanel({
   storeId,
@@ -60,6 +68,65 @@ export function OrdersPanel({
     });
   }, [rows, query, status]);
 
+  function exportCsv() {
+    const header = [
+      'Order Number',
+      'Created At',
+      'Status',
+      'Fulfillment',
+      'Fulfilled At',
+      'Customer Name',
+      'Customer Email',
+      'Customer Phone',
+      'Shipping Address',
+      'Items',
+      'Promo Code',
+      'Subtotal',
+      'Discount',
+      'Shipping',
+      'Total',
+      'Currency',
+      'Tracking Number',
+    ];
+    const lines = [
+      header.map(csvEscape).join(','),
+      ...filtered.map(({ order, items }) =>
+        [
+          order.number,
+          order.createdAt,
+          order.status,
+          order.fulfillment,
+          order.fulfilledAt ?? '',
+          order.customerName,
+          order.customerEmail,
+          order.customerPhone ?? '',
+          order.shippingAddress ?? '',
+          items.map((i) => `${i.productName} x ${i.qty}`).join('; '),
+          order.couponCode ?? '',
+          (order.subtotalCents / 100).toFixed(2),
+          ((order.discountCents ?? 0) / 100).toFixed(2),
+          (order.shippingCents / 100).toFixed(2),
+          (order.totalCents / 100).toFixed(2),
+          order.currency,
+          order.trackingNumber ?? '',
+        ]
+          .map((cell) => csvEscape(String(cell)))
+          .join(','),
+      ),
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `storefront-orders-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  }
+
   const tabs: Array<{ id: StatusFilter; label: string; count: number }> = [
     { id: 'all', label: 'All', count: counts.all },
     { id: 'pending', label: 'Awaiting payment', count: counts.pending },
@@ -96,24 +163,36 @@ export function OrdersPanel({
           })}
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder="Order #, name, email…"
-            className="pl-9 pr-8"
-          />
-          {query ? (
-            <button
-              type="button"
-              aria-label="Clear order search"
-              onClick={() => setQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative flex-1 sm:w-60 sm:flex-initial">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Order #, name, email…"
+              className="pl-9 pr-8"
+            />
+            {query ? (
+              <button
+                type="button"
+                aria-label="Clear order search"
+                onClick={() => setQuery('')}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={exportCsv}
+            disabled={filtered.length === 0}
+            className="h-10 shrink-0"
+          >
+            <Download className="h-4 w-4" /> Export CSV
+          </Button>
         </div>
       </div>
 
@@ -156,8 +235,8 @@ export function OrdersPanel({
                   </span>
                 </summary>
 
-                <div className="mt-3 space-y-2 pl-6 text-sm">
-                  <div className="text-muted-foreground">
+                <div className="mt-3 space-y-2 pl-3 text-sm sm:pl-6">
+                  <div className="break-words text-muted-foreground">
                     {order.customerName} · {order.customerEmail}
                     {order.customerPhone ? ` · ${order.customerPhone}` : ''}
                   </div>
