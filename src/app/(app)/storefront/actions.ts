@@ -552,3 +552,34 @@ export async function deleteStorefrontCoupon(storeId: string, couponId: string):
   refreshStorefront();
   return { ok: true };
 }
+
+export async function updateContactStatusAction(
+  storeId: string,
+  contactId: string,
+  status: 'unread' | 'read' | 'replied',
+): Promise<ActionResult> {
+  const auth = await authorize(storeId, Permission.StorefrontManage);
+  if ('error' in auth) return { error: auth.error };
+  const parsedId = z.string().min(1).safeParse(contactId);
+  const parsedStatus = z.enum(['unread', 'read', 'replied']).safeParse(status);
+  if (!parsedId.success || !parsedStatus.success) return { error: 'Invalid input.' };
+
+  try {
+    const updated = storefrontRepo.updateContactStatus(storeId, parsedId.data, parsedStatus.data);
+    if (!updated) return { error: 'Inquiry not found.' };
+    auditRepo.record({
+      storeId,
+      actorId: auth.session.userId,
+      actorEmail: auth.session.email ?? null,
+      action: 'storefront.settings',
+      entityType: 'StorefrontContact',
+      entityId: updated.id,
+      metadata: { status: updated.status },
+    });
+    refreshStorefront();
+    return { ok: true };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+

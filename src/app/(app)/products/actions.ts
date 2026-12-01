@@ -65,14 +65,20 @@ export async function createCategory(storeId: string, fd: FormData) {
   const parsed = z.object({
     name: z.string().trim().min(1, 'Category name is required.').max(60),
     description: z.string().trim().max(200).optional().default(''),
+    parentId: z.string().trim().max(60).nullish().transform((v) => v || null),
   }).safeParse({
     name: fd.get('name'),
     description: fd.get('description') ?? '',
+    parentId: fd.get('parentId'),
   });
   if (!parsed.success) return { error: parsed.error.issues[0].message };
 
   try {
-    const category = categoriesRepo.create(storeId, parsed.data);
+    const category = categoriesRepo.create(storeId, {
+      name: parsed.data.name,
+      description: parsed.data.description,
+      parentId: parsed.data.parentId,
+    });
     auditRepo.record({
       storeId,
       actorId: session.userId,
@@ -80,7 +86,7 @@ export async function createCategory(storeId: string, fd: FormData) {
       action: 'product.category_create',
       entityType: 'ProductCategory',
       entityId: category.id,
-      metadata: { name: category.name },
+      metadata: { name: category.name, parentId: category.parentId },
     });
     revalidatePath('/products');
     revalidatePath('/storefront');

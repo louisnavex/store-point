@@ -229,3 +229,47 @@ export async function lookupStorefrontOrder(
     redirectUrl: `/s/${storefront.slug}/orders/${encodeURIComponent(order.number)}`,
   };
 }
+
+const contactSchema = z.object({
+  customerName: z.string().trim().min(2, 'Enter your name.').max(120),
+  customerEmail: z.string().trim().email('Enter a valid email address.').max(160),
+  customerPhone: z.string().trim().max(60).optional().default(''),
+  subject: z.string().trim().max(160).optional().default(''),
+  message: z.string().trim().min(5, 'Message must be at least 5 characters.').max(1000),
+});
+
+export async function submitStorefrontContact(
+  slug: string,
+  input: unknown,
+): Promise<{ success: boolean; error?: string }> {
+  const parsed = contactSchema.safeParse(input);
+  if (!parsed.success) return { success: false, error: parsed.error.issues[0].message };
+
+  const storefront = storefrontRepo.publicBySlug(slug);
+  if (!storefront) return { success: false, error: 'Storefront not found.' };
+
+  const ip = await clientIp();
+  const limit = take(`storefront-contact:${storefront.id}:${ip}`, {
+    windowMs: 15 * 60_000,
+    maxHits: 5,
+  });
+  if (!limit.allowed) {
+    return { success: false, error: 'Too many messages sent. Please try again later.' };
+  }
+
+  try {
+    storefrontRepo.createContact({
+      storeId: storefront.storeId,
+      storefrontId: storefront.id,
+      customerName: parsed.data.customerName,
+      customerEmail: parsed.data.customerEmail,
+      customerPhone: parsed.data.customerPhone,
+      subject: parsed.data.subject,
+      message: parsed.data.message,
+    });
+    return { success: true };
+  } catch (error) {
+    return { success: false, error: (error as Error).message };
+  }
+}
+

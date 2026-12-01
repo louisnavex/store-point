@@ -11,6 +11,7 @@ export interface CategoryWithCount extends ProductCategory {
 export interface CreateCategoryInput {
   name: string;
   description?: string;
+  parentId?: string | null;
 }
 
 export const categoriesRepo = {
@@ -47,13 +48,23 @@ export const categoriesRepo = {
       if (!name) throw new Error('Category name is required.');
       if (name.length > 60) throw new Error('Category name must be 60 characters or fewer.');
 
+      const parentId = input.parentId ? input.parentId.trim() : null;
+      if (parentId) {
+        const parent = d
+          .prepare<[string, string], { id: string }>(
+            'SELECT id FROM product_categories WHERE storeId=? AND id=? AND deletedAt IS NULL',
+          )
+          .get(storeId, parentId);
+        if (!parent) throw new Error('Parent category not found.');
+      }
+
       const existing = d
-        .prepare<[string, string], { id: string }>(
+        .prepare<[string, string, string | null], { id: string }>(
           `SELECT id FROM product_categories
-           WHERE storeId=? AND name=? COLLATE NOCASE AND deletedAt IS NULL`,
+           WHERE storeId=? AND name=? COLLATE NOCASE AND COALESCE(parentId, '') = COALESCE(?, '') AND deletedAt IS NULL`,
         )
-        .get(storeId, name);
-      if (existing) throw new Error('A category with that name already exists.');
+        .get(storeId, name, parentId);
+      if (existing) throw new Error('A category with that name already exists under this parent.');
 
       const positionRow = d
         .prepare<[string], { next: number }>(
@@ -66,6 +77,7 @@ export const categoriesRepo = {
         storeId,
         name,
         description: (input.description ?? '').trim(),
+        parentId,
         position: Number(positionRow?.next ?? 0),
         createdAt: now,
         updatedAt: now,
@@ -73,13 +85,14 @@ export const categoriesRepo = {
       };
 
       d.prepare(
-        `INSERT INTO product_categories(id,storeId,name,description,position,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?)`,
+        `INSERT INTO product_categories(id,storeId,name,description,parentId,position,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?)`,
       ).run(
         category.id,
         category.storeId,
         category.name,
         category.description,
+        category.parentId,
         category.position,
         category.createdAt,
         category.updatedAt,

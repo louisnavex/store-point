@@ -20,6 +20,7 @@ import { StorefrontAdminTabs } from './storefront-admin-tabs';
 import { PromotionsPanel } from './promotions-panel';
 import { OrdersPanel } from './orders-panel';
 import { CopyLinkButton } from './copy-link-button';
+import { InquiriesPanel } from './inquiries-panel';
 
 export const dynamic = 'force-dynamic';
 
@@ -36,6 +37,8 @@ export default async function StorefrontAdminPage() {
   const analytics = storefrontRepo.analytics(storeId);
   const coupons = storefrontRepo.listCoupons(storeId);
   const activeCouponCount = coupons.filter((c) => c.active === 1).length;
+  const contacts = storefrontRepo.listContacts(storeId);
+  const unreadContactCount = contacts.filter((c) => c.status === 'unread').length;
   const appUrl = env().APP_URL.replace(/\/$/, '');
   const publicUrl = `${appUrl}/s/${storefront.slug}`;
   const publishedCount = products.filter((product) => product.onlinePublished === 1 && product.active === 1).length;
@@ -347,6 +350,18 @@ export default async function StorefrontAdminPage() {
                   />
                 </CardContent>
               </Card>
+            ),
+          },
+          {
+            id: 'inquiries',
+            label: 'Inquiries',
+            badge: unreadContactCount > 0 ? String(unreadContactCount) : undefined,
+            description: 'Customer contact messages and inquiries sent from your online storefront.',
+            content: (
+              <InquiriesPanel
+                storeId={storeId}
+                contacts={contacts}
+              />
             ),
           },
         ]}

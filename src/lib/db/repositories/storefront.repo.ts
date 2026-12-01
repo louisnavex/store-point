@@ -20,6 +20,7 @@ import {
   type PublicStorefrontProduct,
   type Storefront,
   type StorefrontBranding,
+  type StorefrontContact,
   type StorefrontCoupon,
   type StorefrontOrder,
   type StorefrontOrderItem,
@@ -1587,5 +1588,101 @@ export const storefrontRepo = {
     subtotalCents: number,
   ): { valid: true; coupon: StorefrontCoupon; discountCents: number } | { valid: false; reason: string } {
     return evaluateCouponInTx(getDB(), storefrontId, code, subtotalCents);
+  },
+
+  createContact(input: {
+    storeId: string;
+    storefrontId: string;
+    customerName: string;
+    customerEmail: string;
+    customerPhone?: string;
+    subject?: string;
+    message: string;
+  }): StorefrontContact {
+    return writeTx((d) => {
+      const name = input.customerName.trim();
+      const email = input.customerEmail.trim();
+      const message = input.message.trim();
+      if (!name) throw new Error('Name is required.');
+      if (!email || !email.includes('@')) throw new Error('Valid email is required.');
+      if (!message) throw new Error('Message is required.');
+
+      const now = nowISO();
+      const contact: StorefrontContact = {
+        id: newId(),
+        storeId: input.storeId,
+        storefrontId: input.storefrontId,
+        customerName: name,
+        customerEmail: email,
+        customerPhone: (input.customerPhone ?? '').trim(),
+        subject: (input.subject ?? '').trim(),
+        message,
+        status: 'unread',
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+
+      d.prepare(
+        `INSERT INTO storefront_contacts(id,storeId,storefrontId,customerName,customerEmail,customerPhone,subject,message,status,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        contact.id,
+        contact.storeId,
+        contact.storefrontId,
+        contact.customerName,
+        contact.customerEmail,
+        contact.customerPhone,
+        contact.subject,
+        contact.message,
+        contact.status,
+        contact.createdAt,
+        contact.updatedAt,
+      );
+
+      return {
+        result: contact,
+        outbox: [{ op: 'upsert', collection: 'StorefrontContact', docId: contact.id, payload: contact }],
+      };
+    });
+  },
+
+  listContacts(storeId: string): StorefrontContact[] {
+    const d = getDB();
+    return d
+      .prepare<[string], StorefrontContact>(
+        'SELECT * FROM storefront_contacts WHERE storeId=? AND deletedAt IS NULL ORDER BY createdAt DESC',
+      )
+      .all(storeId);
+  },
+
+  updateContactStatus(
+    storeId: string,
+    contactId: string,
+    status: 'unread' | 'read' | 'replied',
+  ): StorefrontContact | undefined {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string, string], StorefrontContact>(
+          'SELECT * FROM storefront_contacts WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, contactId);
+      if (!cur) return { result: undefined, outbox: [] };
+      const next: StorefrontContact = {
+        ...cur,
+        status,
+        updatedAt: nowISO(),
+      };
+      d.prepare('UPDATE storefront_contacts SET status=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        next.status,
+        next.updatedAt,
+        storeId,
+        contactId,
+      );
+      return {
+        result: next,
+        outbox: [{ op: 'upsert', collection: 'StorefrontContact', docId: contactId, payload: next }],
+      };
+    });
   },
 };

@@ -304,12 +304,31 @@ const FinanceReconciliationSchema = new Schema(
   { _id: false, versionKey: false, strict: false },
 );
 
+const StorefrontContactSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    storefrontId: { type: String, required: true, index: true },
+    customerName: { type: String, required: true },
+    customerEmail: { type: String, required: true, index: true },
+    customerPhone: { type: String, default: '' },
+    subject: { type: String, default: '' },
+    message: { type: String, required: true },
+    status: { type: String, default: 'unread', index: true },
+    createdAt: ts,
+    updatedAt: ts,
+    deletedAt: String,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
 const ProductCategorySchema = new Schema(
   {
     _id: { type: String, required: true },
     storeId: { type: String, required: true, index: true },
     name: { type: String, required: true },
     description: { type: String, default: '' },
+    parentId: { type: String, default: null, index: true },
     position: { type: Number, default: 0 },
     createdAt: ts,
     updatedAt: ts,
@@ -658,6 +677,7 @@ export const M = {
   StorefrontOrderItem: mongoose.models.StorefrontOrderItem || mongoose.model('StorefrontOrderItem', StorefrontOrderItemSchema),
   MediaAsset: mongoose.models.MediaAsset || mongoose.model('MediaAsset', MediaAssetSchema),
   StorefrontCoupon: mongoose.models.StorefrontCoupon || mongoose.model('StorefrontCoupon', StorefrontCouponSchema),
+  StorefrontContact: mongoose.models.StorefrontContact || mongoose.model('StorefrontContact', StorefrontContactSchema),
   Customer: mongoose.models.Customer || mongoose.model('Customer', CustomerSchema),
   Sale: mongoose.models.Sale || mongoose.model('Sale', SaleSchema),
   SaleItem: mongoose.models.SaleItem || mongoose.model('SaleItem', SaleItemSchema),

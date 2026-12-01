@@ -35,7 +35,7 @@ import type {
   StorefrontShipping,
   StorefrontTheme,
 } from '@/lib/types';
-import { placeStorefrontOrder, validateStorefrontCoupon } from '@/app/s/[slug]/actions';
+import { placeStorefrontOrder, validateStorefrontCoupon, submitStorefrontContact } from '@/app/s/[slug]/actions';
 import { ProductQuickViewModal } from './product-quick-view';
 import { TrackOrderModal } from './track-order-modal';
 
@@ -290,6 +290,7 @@ export function StorefrontShop({
   const [cartOpen, setCartOpen] = React.useState(false);
   const [quickView, setQuickView] = React.useState<PublicStorefrontProduct | null>(null);
   const [trackOpen, setTrackOpen] = React.useState(false);
+  const [contactOpen, setContactOpen] = React.useState(false);
   const [step, setStep] = React.useState<CheckoutStep>('bag');
   const [query, setQuery] = React.useState('');
   const [sort, setSort] = React.useState<Sort>('featured');
@@ -1649,6 +1650,13 @@ export function StorefrontShop({
               {!branding.supportEmail && !branding.supportPhone ? (
                 <span>Contact the store for help with an order.</span>
               ) : null}
+              <button
+                type="button"
+                onClick={() => setContactOpen(true)}
+                className="inline-flex items-center gap-2 transition hover:text-current text-left font-medium text-primary mt-0.5"
+              >
+                <Mail className="h-4 w-4" /> Send us a message
+              </button>
               {shipping.note ? <p className="text-xs leading-relaxed">{shipping.note}</p> : null}
             </div>
           </div>
@@ -1713,6 +1721,15 @@ export function StorefrontShop({
           storefrontSlug={storefrontSlug}
           isDark={isDark}
           onClose={() => setTrackOpen(false)}
+        />
+      ) : null}
+
+      {contactOpen ? (
+        <StorefrontContactModal
+          storefrontSlug={storefrontSlug}
+          storeName={storeName}
+          isDark={isDark}
+          onClose={() => setContactOpen(false)}
         />
       ) : null}
 
@@ -2310,6 +2327,180 @@ export function StorefrontShop({
           </aside>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function StorefrontContactModal({
+  storefrontSlug,
+  storeName,
+  isDark,
+  onClose,
+}: {
+  storefrontSlug: string;
+  storeName: string;
+  isDark: boolean;
+  onClose: () => void;
+}) {
+  const [name, setName] = React.useState('');
+  const [email, setEmail] = React.useState('');
+  const [phone, setPhone] = React.useState('');
+  const [subject, setSubject] = React.useState('');
+  const [message, setMessage] = React.useState('');
+  const [busy, setBusy] = React.useState(false);
+  const [success, setSuccess] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    const res = await submitStorefrontContact(storefrontSlug, {
+      customerName: name,
+      customerEmail: email,
+      customerPhone: phone,
+      subject,
+      message,
+    });
+    setBusy(false);
+    if (!res.success) {
+      setError(res.error || 'Failed to send message.');
+      return;
+    }
+    setSuccess(true);
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <button
+        type="button"
+        aria-label="Close"
+        onClick={onClose}
+        className="absolute inset-0 bg-slate-950/65 backdrop-blur-sm"
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        className={`relative z-10 w-full max-w-lg rounded-2xl border p-6 shadow-2xl ${
+          isDark ? 'border-white/10 bg-[#0b101a] text-slate-100' : 'border-slate-200 bg-white text-slate-900'
+        }`}
+      >
+        <div className="flex items-center justify-between border-b pb-4">
+          <div>
+            <h3 className="text-lg font-semibold tracking-tight">Contact {storeName}</h3>
+            <p className="text-xs text-muted-foreground">Send a direct message or inquiry to the store team.</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-2 text-muted-foreground hover:bg-muted"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {success ? (
+          <div className="py-8 text-center space-y-3">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
+              <Check className="h-6 w-6" />
+            </div>
+            <h4 className="text-base font-semibold">Message sent successfully!</h4>
+            <p className="text-sm text-muted-foreground">The store team has received your message and will get back to you soon.</p>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={onSubmit} className="mt-4 space-y-4">
+            {error && <div className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium mb-1">Your Name *</label>
+                <input
+                  type="text"
+                  required
+                  maxLength={120}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Jane Doe"
+                  className="w-full rounded-lg border bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Email Address *</label>
+                <input
+                  type="email"
+                  required
+                  maxLength={160}
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="jane@example.com"
+                  className="w-full rounded-lg border bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium mb-1">Phone (Optional)</label>
+                <input
+                  type="tel"
+                  maxLength={60}
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  placeholder="+1 555-0199"
+                  className="w-full rounded-lg border bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium mb-1">Subject (Optional)</label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  placeholder="Question about product X"
+                  className="w-full rounded-lg border bg-transparent px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Message *</label>
+              <textarea
+                required
+                rows={4}
+                maxLength={1000}
+                value={message}
+                onChange={(e) => setMessage(e.target.value)}
+                placeholder="How can we help you?"
+                className="w-full rounded-lg border bg-transparent p-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+              />
+            </div>
+            <div className="flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border px-4 py-2 text-sm font-medium hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+              >
+                {busy ? 'Sending...' : 'Send Message'}
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
     </div>
   );
 }

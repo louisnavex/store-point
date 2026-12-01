@@ -1204,6 +1204,43 @@ export const MIGRATIONS: Migration[] = [
       ALTER TABLE storefront_orders ADD COLUMN discountCents INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    // Product subcategories via optional parentId.
+    id: '0022_category_subcategories',
+    check: (d) => hasColumn(d, 'product_categories', 'parentId')
+      && hasIndex(d, 'idx_product_categories_parent'),
+    sql: `
+      ALTER TABLE product_categories ADD COLUMN parentId TEXT REFERENCES product_categories(id) ON DELETE SET NULL;
+      CREATE INDEX IF NOT EXISTS idx_product_categories_parent
+        ON product_categories(storeId, parentId);
+    `,
+  },
+  {
+    // Storefront visitor contact inquiries table.
+    id: '0023_storefront_contacts',
+    check: (d) => hasTable(d, 'storefront_contacts')
+      && hasIndex(d, 'idx_storefront_contacts_store'),
+    sql: `
+      CREATE TABLE IF NOT EXISTS storefront_contacts (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        storefrontId TEXT NOT NULL,
+        customerName TEXT NOT NULL,
+        customerEmail TEXT NOT NULL,
+        customerPhone TEXT NOT NULL DEFAULT '',
+        subject TEXT NOT NULL DEFAULT '',
+        message TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'unread',
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        deletedAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(storefrontId) REFERENCES storefronts(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_storefront_contacts_store
+        ON storefront_contacts(storeId, status, createdAt);
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

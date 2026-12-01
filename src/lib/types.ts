@@ -487,8 +487,25 @@ export interface ProductCategory {
   storeId: string;
   name: string;
   description: string;
+  /** Optional parent category ID for subcategories. */
+  parentId: string | null;
   /** Display order within the store's category list. */
   position: number;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface StorefrontContact {
+  id: string;
+  storeId: string;
+  storefrontId: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  subject: string;
+  message: string;
+  status: 'unread' | 'read' | 'replied';
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
