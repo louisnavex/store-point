@@ -21,14 +21,26 @@ export interface RainDrop {
   swayDuration: number;
 }
 
+export interface WorkspaceRainDrop {
+  id: number;
+  emoji: string;
+  x: number;
+  size: number;
+  fall: number;
+  duration: number;
+  delay: number;
+  sway: number;
+  swayDuration: number;
+}
+
 /** Cleanup horizon for a drop; comfortably past the longest possible drop. */
-const DROP_LIFETIME_MS = 3500;
+const DROP_LIFETIME_MS = 3800;
 
 /* ----------------------------------------------------------------------------
  * Session memory: a reaction celebration plays at most ONCE per browser
  * session, even across rerenders and remounts. Without this, every visit to
  * the page would re-rain every historical reaction the moment it scrolled
- * into view — visually exhausting. sessionStorage keeps it per-tab-session.
+ * into view. sessionStorage keeps it per-tab-session.
  * -------------------------------------------------------------------------- */
 const SESSION_KEY = 'sp-rain-played';
 let sessionSeenCache: Set<string> | null = null;
@@ -51,10 +63,9 @@ function rememberPlayed(key: string) {
   const seen = sessionSeen();
   seen.add(key);
   try {
-    // Trim to the most recent entries so storage stays bounded.
     sessionStorage.setItem(SESSION_KEY, JSON.stringify([...seen].slice(-600)));
   } catch {
-    // Quota or storage disabled — in-memory set still dedupes this mount.
+    // Quota or storage disabled.
   }
 }
 
@@ -63,7 +74,7 @@ function pairKey(emoji: string, userId: string) {
 }
 
 /**
- * Falling-emoji overlay rendered inside a message. Absolutely positioned with
+ * Falling-emoji overlay rendered inside a message bubble. Absolutely positioned with
  * pointer-events: none so it never interferes with the chat underneath.
  */
 export function ReactionRain({ drops }: { drops: RainDrop[] }) {
@@ -96,51 +107,108 @@ export function ReactionRain({ drops }: { drops: RainDrop[] }) {
   );
 }
 
+/**
+ * Full workspace / conversation shower of emojis raining down across the chat panel.
+ */
+export function WorkspaceEmojiRain({ drops }: { drops: WorkspaceRainDrop[] }) {
+  if (drops.length === 0) return null;
+  return (
+    <div className="workspace-rain" aria-hidden="true">
+      {drops.map((drop) => (
+        <span
+          key={drop.id}
+          className="workspace-rain__drop"
+          style={
+            {
+              left: `${drop.x}%`,
+              fontSize: `${drop.size}px`,
+              animationDuration: `${drop.duration}s`,
+              animationDelay: `${drop.delay}s`,
+              '--workspace-fall': `${drop.fall}px`,
+            } as React.CSSProperties
+          }
+        >
+          <span
+            className="workspace-rain__sway"
+            style={{ animationDuration: `${drop.swayDuration}s`, '--workspace-sway': `${drop.sway}px` } as React.CSSProperties}
+          >
+            {drop.emoji}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
+}
+
+export function useWorkspaceRain(containerHeightRef?: React.RefObject<number>) {
+  const [drops, setDrops] = React.useState<WorkspaceRainDrop[]>([]);
+  const idRef = React.useRef(0);
+  const timersRef = React.useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  React.useEffect(() => {
+    const timers = timersRef.current;
+    return () => timers.forEach(clearTimeout);
+  }, []);
+
+  const triggerRain = React.useCallback((emoji: string, count = 28) => {
+    const fallHeight = (containerHeightRef?.current ?? 650) + 60;
+    const batch: WorkspaceRainDrop[] = Array.from({ length: count }, (_, index) => ({
+      id: ++idRef.current,
+      emoji,
+      x: 2 + Math.random() * 95,
+      size: 20 + Math.random() * 18,
+      fall: fallHeight,
+      duration: 1.8 + (index / count) * 0.4 + Math.random() * 0.8,
+      delay: Math.random() * 0.65,
+      sway: 16 + Math.random() * 20,
+      swayDuration: 0.8 + Math.random() * 0.7,
+    }));
+
+    setDrops((prev) => [...prev, ...batch]);
+    const timer = setTimeout(() => {
+      setDrops((prev) => prev.filter((d) => !batch.some((b) => b.id === d.id)));
+    }, DROP_LIFETIME_MS);
+    timersRef.current.push(timer);
+  }, [containerHeightRef]);
+
+  return { drops, triggerRain };
+}
+
+/**
+ * Checks if a string contains celebration emojis (e.g. 🎉, 🔥, ❤️, 🚀, 👏, 🥳, 🎊, etc.)
+ */
+const CELEBRATION_REGEX = /(🎉|🥳|🔥|❤️|🚀|👏|🍾|🎊|💯|🤩|✨|🍻|🙌|🏆|💖|🎈)/u;
+
+export function getCelebrationEmoji(text: string): string | null {
+  const match = text.match(CELEBRATION_REGEX);
+  return match ? match[1] : null;
+}
+
 export interface ReactionRainController {
-  /** Current falling drops; render via <ReactionRain drops={...} />. */
   drops: RainDrop[];
-  /**
-   * Feed every reaction update through here — on mount AND on each rerender.
-   * Pairs never played before are QUEUED, then play when the host element is
-   * in the viewport (immediately if it already is, on scroll-in otherwise).
-   */
   observe: (reactions: Record<string, string[]>) => void;
-  /** Fire rain immediately for a reaction the user is adding themselves. */
   celebrate: (emoji: string) => void;
-  /** Record a pair as played so neither observe nor drain replays it. */
   markSeen: (emoji: string, userId: string) => void;
 }
 
 export interface ReactionRainOptions {
-  /** Host element (the message) whose visibility gates deferred playback. */
   getElement: () => HTMLElement | null;
-  /** Message height so drops fall past its bottom edge. */
   getHeight: () => number;
-  /** Message id — remembers played pairs across rerenders for the session. */
   storageKey?: string;
-  /**
-   * Baseline (mount-time) filter: only pairs passing it queue as deferred
-   * rain. Used so a message plays reactions sent TO its author, while other
-   * people's old reactions stay silent instead of storming on every load.
-   */
   baselineFilter?: (emoji: string, userId: string) => boolean;
+  onRainTrigger?: (emoji: string) => void;
 }
 
-/**
- * Controller for a message's reaction rain.
- *
- * Playback model:
- * - Own click → `celebrate` plays instantly (the user is looking at it).
- * - Live update while the message is on screen → plays within a frame.
- * - Reaction that arrived while the message was offscreen (mount baseline or
- *   rerender) → queues and plays the moment the message scrolls into view,
- *   once per browser session.
- */
-export function useReactionRain({ getElement, getHeight, storageKey, baselineFilter }: ReactionRainOptions): ReactionRainController {
+export function useReactionRain({
+  getElement,
+  getHeight,
+  storageKey,
+  baselineFilter,
+  onRainTrigger,
+}: ReactionRainOptions): ReactionRainController {
   const [drops, setDrops] = React.useState<RainDrop[]>([]);
   const idRef = React.useRef(0);
   const seenRef = React.useRef<Set<string> | null>(null);
-  /** emoji -> userIds whose reaction has not played yet. */
   const pendingRef = React.useRef<Map<string, string[]>>(new Map());
   const intersectingRef = React.useRef(false);
   const timersRef = React.useRef<ReturnType<typeof setTimeout>[]>([]);
@@ -148,27 +216,27 @@ export function useReactionRain({ getElement, getHeight, storageKey, baselineFil
   measureRef.current = getHeight;
   const elementRef = React.useRef(getElement);
   elementRef.current = getElement;
-  const optionsRef = React.useRef({ storageKey, baselineFilter });
-  optionsRef.current = { storageKey, baselineFilter };
+  const optionsRef = React.useRef({ storageKey, baselineFilter, onRainTrigger });
+  optionsRef.current = { storageKey, baselineFilter, onRainTrigger };
   const drainRef = React.useRef<() => void>(() => {});
 
   React.useEffect(() => {
     const timers = timersRef.current;
-    return () => timers.forEach((timer) => clearTimeout(timer));
+    return () => timers.forEach(clearTimeout);
   }, []);
 
   const spawn = React.useCallback((emoji: string, intensity: number) => {
-    const count = Math.min(7 + intensity * 4, 18);
-    const fall = Math.max(measureRef.current(), 60) + 24;
+    const count = Math.min(8 + intensity * 4, 20);
+    const fall = Math.max(measureRef.current(), 60) + 30;
     const batch: RainDrop[] = Array.from({ length: count }, (_, index) => ({
       id: ++idRef.current,
       emoji,
-      x: 4 + Math.random() * 92,
-      size: 14 + Math.random() * 12,
+      x: 3 + Math.random() * 94,
+      size: 15 + Math.random() * 14,
       fall,
-      duration: 1.3 + index * 0.05 + Math.random() * 0.6,
+      duration: 1.4 + index * 0.05 + Math.random() * 0.6,
       delay: Math.random() * 0.35,
-      sway: 6 + Math.random() * 16,
+      sway: 8 + Math.random() * 16,
       swayDuration: 0.7 + Math.random() * 0.7,
     }));
     setDrops((prev) => [...prev, ...batch]);
@@ -176,6 +244,8 @@ export function useReactionRain({ getElement, getHeight, storageKey, baselineFil
       setDrops((prev) => prev.filter((drop) => !batch.some((candidate) => candidate.id === drop.id)));
     }, DROP_LIFETIME_MS);
     timersRef.current.push(timer);
+
+    optionsRef.current.onRainTrigger?.(emoji);
   }, []);
 
   const drain = React.useCallback(() => {
@@ -194,20 +264,42 @@ export function useReactionRain({ getElement, getHeight, storageKey, baselineFil
   }, [spawn]);
   drainRef.current = drain;
 
-  // Playback gate: play queued rain when the message is in the viewport —
-  // on mount if it already is, otherwise on the scroll that reveals it.
+  // Visibility check: immediate viewport check + IntersectionObserver
   React.useEffect(() => {
     const element = elementRef.current();
-    if (!element || typeof IntersectionObserver === 'undefined') {
-      const fallback = setTimeout(() => drainRef.current(), 50);
+    if (!element) {
+      const fallback = setTimeout(() => drainRef.current(), 60);
       return () => clearTimeout(fallback);
     }
+
+    const checkDirectVisibility = () => {
+      try {
+        const rect = element.getBoundingClientRect();
+        if (rect.top < window.innerHeight && rect.bottom > 0) {
+          intersectingRef.current = true;
+          drainRef.current();
+        }
+      } catch {
+        // Fallback
+      }
+    };
+
+    checkDirectVisibility();
+
+    if (typeof IntersectionObserver === 'undefined') {
+      const fallback = setTimeout(() => drainRef.current(), 60);
+      return () => clearTimeout(fallback);
+    }
+
     const observer = new IntersectionObserver(
       (entries) => {
-        intersectingRef.current = entries.some((entry) => entry.isIntersecting);
-        if (intersectingRef.current) drainRef.current();
+        const isVisible = entries.some((entry) => entry.isIntersecting);
+        if (isVisible) {
+          intersectingRef.current = true;
+          drainRef.current();
+        }
       },
-      { threshold: 0.3 },
+      { threshold: [0, 0.05, 0.2] },
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -217,9 +309,6 @@ export function useReactionRain({ getElement, getHeight, storageKey, baselineFil
     const { storageKey: scope, baselineFilter: filter } = optionsRef.current;
     const session = sessionSeen();
     if (seenRef.current === null) {
-      // Mount: seed what already exists. Old reactions on other people's
-      // messages stay silent; reactions sent to this message's author queue
-      // for playback when the message becomes visible.
       seenRef.current = new Set<string>();
       for (const [emoji, users] of Object.entries(reactions)) {
         for (const userId of users) {
@@ -238,7 +327,6 @@ export function useReactionRain({ getElement, getHeight, storageKey, baselineFil
         }
       }
     } else {
-      // Rerender/live update: anything not seen and not already queued is new.
       const seen = seenRef.current;
       for (const [emoji, users] of Object.entries(reactions)) {
         for (const userId of users) {
@@ -251,7 +339,19 @@ export function useReactionRain({ getElement, getHeight, storageKey, baselineFil
         }
       }
     }
-    if (pendingRef.current.size > 0 && intersectingRef.current) drainRef.current();
+
+    // Check visibility if element is currently rendered
+    const el = elementRef.current();
+    if (el) {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < window.innerHeight && rect.bottom > 0) {
+        intersectingRef.current = true;
+      }
+    }
+
+    if (pendingRef.current.size > 0 && intersectingRef.current) {
+      drainRef.current();
+    }
   }, []);
 
   const celebrate = React.useCallback((emoji: string) => {
