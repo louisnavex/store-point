@@ -13,11 +13,13 @@ import type { Database as DB } from 'better-sqlite3';
 import { getDB } from '../sqlite';
 import {
   nowISO,
+  type CouponDiscountType,
   type PaymentMethod,
   type Product,
   type PublicStorefrontProduct,
   type Storefront,
   type StorefrontBranding,
+  type StorefrontCoupon,
   type StorefrontOrder,
   type StorefrontOrderItem,
   type StorefrontPayment,
@@ -78,6 +80,7 @@ export function defaultTheme(storeName: string, accent = '#0ea5e9'): StorefrontT
     heroHeadline: `${storeName} — shop online`,
     heroSubhead: 'Order for pickup or delivery. Secure checkout, same stock as the shop.',
     bannerText: '',
+    heroImageUrl: '',
   };
 }
 
@@ -167,6 +170,7 @@ export interface CreateStorefrontOrderInput {
   shippingAddress?: string;
   note?: string;
   lines: Array<{ productId: string; qty: number }>;
+  couponCode?: string | null;
   idempotencyKey?: string | null;
 }
 
@@ -177,6 +181,10 @@ export interface CreateStorefrontOrderResult {
 
 function orderOutbox(order: StorefrontOrder) {
   return { op: 'upsert' as const, collection: 'StorefrontOrder', docId: order.id, payload: order };
+}
+
+function couponOutbox(coupon: StorefrontCoupon) {
+  return { op: 'upsert' as const, collection: 'StorefrontCoupon', docId: coupon.id, payload: coupon };
 }
 
 function itemsOutbox(items: StorefrontOrderItem[]) {
@@ -192,11 +200,51 @@ function parseImageList(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string').slice(0, 3)
+      ? parsed.filter((value): value is string => typeof value === 'string').slice(0, 6)
       : [];
   } catch {
     return [];
   }
+}
+
+function evaluateCouponInTx(
+  d: DB,
+  storefrontId: string,
+  rawCode: string,
+  subtotalCents: number,
+): { valid: true; coupon: StorefrontCoupon; discountCents: number } | { valid: false; reason: string } {
+  const code = rawCode.trim().toUpperCase();
+  if (!code) return { valid: false, reason: 'Enter a promo code.' };
+  const coupon = d
+    .prepare<[string, string], StorefrontCoupon>(
+      `SELECT * FROM storefront_coupons
+       WHERE storefrontId=? AND code = ? COLLATE NOCASE AND deletedAt IS NULL`,
+    )
+    .get(storefrontId, code);
+  if (!coupon || coupon.active !== 1) {
+    return { valid: false, reason: 'Promo code is not valid.' };
+  }
+  const now = nowISO();
+  if (coupon.startsAt && now < coupon.startsAt) {
+    return { valid: false, reason: 'This promo code is not active yet.' };
+  }
+  if (coupon.expiresAt && now > coupon.expiresAt) {
+    return { valid: false, reason: 'This promo code has expired.' };
+  }
+  if (coupon.maxUses !== null && coupon.usedCount >= coupon.maxUses) {
+    return { valid: false, reason: 'This promo code has reached its redemption limit.' };
+  }
+  if (subtotalCents < coupon.minOrderCents) {
+    return { valid: false, reason: 'Order subtotal does not meet the minimum for this promo code.' };
+  }
+  const discountCents =
+    coupon.discountType === 'percent'
+      ? Math.min(subtotalCents, Math.round((subtotalCents * Math.min(100, Math.max(0, coupon.discountValue))) / 100))
+      : Math.min(subtotalCents, Math.max(0, coupon.discountValue));
+  if (discountCents <= 0) {
+    return { valid: false, reason: 'Promo code does not apply to this cart.' };
+  }
+  return { valid: true, coupon, discountCents };
 }
 
 /** Release holds whose deadline passed. Operational state — not synced. */
@@ -530,6 +578,7 @@ export const storefrontRepo = {
         categoryId: string | null;
         categoryName: string | null;
         priceCents: number;
+        onlineCompareAtCents: number | null;
         stockQty: number;
         trackStock: 0 | 1;
         onlineFeatured: 0 | 1;
@@ -539,6 +588,7 @@ export const storefrontRepo = {
         `SELECT p.id, p.sku, p.name, p.description,
                 p.categoryId, c.name AS categoryName,
                 COALESCE(p.onlinePriceCents, p.sellCents) AS priceCents,
+                p.onlineCompareAtCents,
                 p.stockQty, p.trackStock, p.onlineFeatured, p.onlineImagesJson,
                 COALESCE((
                   SELECT SUM(r.qty) FROM storefront_stock_reservations r
@@ -552,23 +602,31 @@ export const storefrontRepo = {
          ORDER BY p.onlineFeatured DESC, p.name COLLATE NOCASE ASC`,
       )
       .all(nowISO(), storeId);
-    return rows.map((row) => ({
-      id: row.id,
-      sku: row.sku,
-      name: row.name,
-      description: row.description,
-      categoryId: row.categoryId,
-      categoryName: row.categoryName ?? '',
-      priceCents: Number(row.priceCents),
-      stockQty: Number(row.stockQty),
-      availableQty:
-        row.trackStock === 1
-          ? Math.max(0, Number(row.stockQty) - Number(row.reservedQty))
-          : Number(row.stockQty),
-      trackStock: row.trackStock,
-      featured: row.onlineFeatured === 1 ? 1 : 0,
-      images: parseImageList(row.onlineImagesJson),
-    }));
+    return rows.map((row) => {
+      const priceCents = Number(row.priceCents);
+      const rawCompare =
+        row.onlineCompareAtCents === null || row.onlineCompareAtCents === undefined
+          ? null
+          : Number(row.onlineCompareAtCents);
+      return {
+        id: row.id,
+        sku: row.sku,
+        name: row.name,
+        description: row.description,
+        categoryId: row.categoryId,
+        categoryName: row.categoryName ?? '',
+        priceCents,
+        compareAtPriceCents: rawCompare !== null && rawCompare > priceCents ? rawCompare : null,
+        stockQty: Number(row.stockQty),
+        availableQty:
+          row.trackStock === 1
+            ? Math.max(0, Number(row.stockQty) - Number(row.reservedQty))
+            : Number(row.stockQty),
+        trackStock: row.trackStock,
+        featured: row.onlineFeatured === 1 ? 1 : 0,
+        images: parseImageList(row.onlineImagesJson),
+      };
+    });
   },
 
   /** Release expired holds (called lazily and by maintenance scripts). */
@@ -576,11 +634,11 @@ export const storefrontRepo = {
     return expireReservationsInTx(getDB(), storeId);
   },
 
-  /** Replace the storefront-only price override and image gallery. */
+  /** Replace the storefront-only price override, compare-at price, and image gallery. */
   updateStorefrontProduct(
     storeId: string,
     productId: string,
-    input: { onlinePriceCents: number | null; images: string[] },
+    input: { onlinePriceCents: number | null; onlineCompareAtCents?: number | null; images: string[] },
   ): Product | undefined {
     return writeTx((d) => {
       const cur = d
@@ -592,12 +650,23 @@ export const storefrontRepo = {
       const next: Product = {
         ...cur,
         onlinePriceCents: input.onlinePriceCents,
-        onlineImagesJson: JSON.stringify(input.images),
+        onlineCompareAtCents:
+          input.onlineCompareAtCents === undefined
+            ? (cur.onlineCompareAtCents ?? null)
+            : input.onlineCompareAtCents,
+        onlineImagesJson: JSON.stringify(input.images.slice(0, 6)),
         updatedAt: nowISO(),
       };
       d.prepare(
-        'UPDATE products SET onlinePriceCents=?, onlineImagesJson=?, updatedAt=? WHERE storeId=? AND id=?',
-      ).run(next.onlinePriceCents, next.onlineImagesJson, next.updatedAt, storeId, productId);
+        'UPDATE products SET onlinePriceCents=?, onlineCompareAtCents=?, onlineImagesJson=?, updatedAt=? WHERE storeId=? AND id=?',
+      ).run(
+        next.onlinePriceCents,
+        next.onlineCompareAtCents ?? null,
+        next.onlineImagesJson,
+        next.updatedAt,
+        storeId,
+        productId,
+      );
       return {
         result: next,
         outbox: [{ op: 'upsert', collection: 'Product', docId: productId, payload: next }],
@@ -699,13 +768,35 @@ export const storefrontRepo = {
         throw new Error('Add a delivery address.');
       }
 
+      let discountCents = 0;
+      let couponId: string | null = null;
+      let couponCode = '';
+      let updatedCoupon: StorefrontCoupon | null = null;
+      if (input.couponCode && input.couponCode.trim()) {
+        const check = evaluateCouponInTx(d, storefront.id, input.couponCode, subtotalCents);
+        if (!check.valid) throw new Error(check.reason);
+        discountCents = check.discountCents;
+        couponId = check.coupon.id;
+        couponCode = check.coupon.code;
+        updatedCoupon = {
+          ...check.coupon,
+          usedCount: check.coupon.usedCount + 1,
+          updatedAt: now,
+        };
+        d.prepare('UPDATE storefront_coupons SET usedCount=?, updatedAt=? WHERE id=?').run(
+          updatedCoupon.usedCount,
+          updatedCoupon.updatedAt,
+          updatedCoupon.id,
+        );
+      }
+
       let shippingCents = 0;
       if (input.fulfillment === 'delivery') {
         const freeOver = config.shipping.freeDeliveryOverCents;
         const qualifiesFree = freeOver > 0 && subtotalCents >= freeOver;
         shippingCents = qualifiesFree ? 0 : Math.max(0, config.shipping.flatRateCents);
       }
-      const total = subtotalCents + shippingCents;
+      const total = Math.max(0, subtotalCents - discountCents) + shippingCents;
       if (total <= 0) throw new Error('Order total must be greater than zero.');
 
       const order: StorefrontOrder = {
@@ -720,6 +811,9 @@ export const storefrontRepo = {
         shippingAddress: input.fulfillment === 'delivery' ? (input.shippingAddress ?? '').trim() : '',
         note: (input.note ?? '').trim(),
         subtotalCents,
+        discountCents,
+        couponId,
+        couponCode,
         shippingCents,
         totalCents: total,
         currency: store.currency,
@@ -742,11 +836,11 @@ export const storefrontRepo = {
 
       d.prepare(
         `INSERT INTO storefront_orders(id,storeId,storefrontId,number,customerName,customerEmail,
-           customerPhone,fulfillment,shippingAddress,note,subtotalCents,shippingCents,totalCents,
-           currency,paymentMode,paymentStatus,paymentProvider,paymentReference,paymentUrl,saleId,
+           customerPhone,fulfillment,shippingAddress,note,subtotalCents,discountCents,couponId,couponCode,
+           shippingCents,totalCents,currency,paymentMode,paymentStatus,paymentProvider,paymentReference,paymentUrl,saleId,
            status,idempotencyKey,createdAt,updatedAt,paidAt,cancelledAt,
            fulfilledAt,trackingNumber,trackingUrl)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         order.id,
         order.storeId,
@@ -759,6 +853,9 @@ export const storefrontRepo = {
         order.shippingAddress,
         order.note,
         order.subtotalCents,
+        order.discountCents ?? 0,
+        order.couponId ?? null,
+        order.couponCode ?? '',
         order.shippingCents,
         order.totalCents,
         order.currency,
@@ -826,6 +923,7 @@ export const storefrontRepo = {
         outbox: [
           orderOutbox(order),
           ...itemsOutbox(items),
+          ...(updatedCoupon ? [couponOutbox(updatedCoupon)] : []),
         ],
       };
     });
@@ -936,7 +1034,10 @@ export const storefrontRepo = {
           unitPriceCents: item.unitPriceCents,
         })),
         paymentMethod: method,
-        note: `Storefront order ${order.number}`,
+        discountCents: Math.min(order.discountCents ?? 0, order.subtotalCents),
+        note: order.couponCode
+          ? `Storefront order ${order.number} (Promo ${order.couponCode})`
+          : `Storefront order ${order.number}`,
         idempotencyKey: `storefront:${order.id}`,
       });
 
@@ -978,6 +1079,20 @@ export const storefrontRepo = {
       if (order.status !== 'pending') return { result: order, outbox: [] };
       releaseReservationsInTx(d, order.id, 'released');
       const now = nowISO();
+      let releasedCoupon: StorefrontCoupon | undefined;
+      if (order.couponId) {
+        const coupon = d
+          .prepare<[string], StorefrontCoupon>('SELECT * FROM storefront_coupons WHERE id=?')
+          .get(order.couponId);
+        if (coupon && coupon.usedCount > 0) {
+          releasedCoupon = { ...coupon, usedCount: Math.max(0, coupon.usedCount - 1), updatedAt: now };
+          d.prepare('UPDATE storefront_coupons SET usedCount=?, updatedAt=? WHERE id=?').run(
+            releasedCoupon.usedCount,
+            releasedCoupon.updatedAt,
+            releasedCoupon.id,
+          );
+        }
+      }
       const next: StorefrontOrder = {
         ...order,
         status: 'cancelled',
@@ -989,7 +1104,10 @@ export const storefrontRepo = {
       d.prepare(
         'UPDATE storefront_orders SET status=?, paymentStatus=?, cancelledAt=?, updatedAt=?, note=? WHERE id=?',
       ).run(next.status, next.paymentStatus, next.cancelledAt, next.updatedAt, next.note, next.id);
-      return { result: next, outbox: [orderOutbox(next)] };
+      return {
+        result: next,
+        outbox: [orderOutbox(next), ...(releasedCoupon ? [couponOutbox(releasedCoupon)] : [])],
+      };
     });
   },
 
@@ -1004,6 +1122,20 @@ export const storefrontRepo = {
       if (order.status !== 'pending') throw new Error('Only unpaid orders can be cancelled.');
       releaseReservationsInTx(d, order.id, 'released');
       const now = nowISO();
+      let releasedCoupon: StorefrontCoupon | undefined;
+      if (order.couponId) {
+        const coupon = d
+          .prepare<[string], StorefrontCoupon>('SELECT * FROM storefront_coupons WHERE id=?')
+          .get(order.couponId);
+        if (coupon && coupon.usedCount > 0) {
+          releasedCoupon = { ...coupon, usedCount: Math.max(0, coupon.usedCount - 1), updatedAt: now };
+          d.prepare('UPDATE storefront_coupons SET usedCount=?, updatedAt=? WHERE id=?').run(
+            releasedCoupon.usedCount,
+            releasedCoupon.updatedAt,
+            releasedCoupon.id,
+          );
+        }
+      }
       const next: StorefrontOrder = {
         ...order,
         status: 'cancelled',
@@ -1014,7 +1146,10 @@ export const storefrontRepo = {
       d.prepare(
         'UPDATE storefront_orders SET status=?, paymentStatus=?, cancelledAt=?, updatedAt=? WHERE id=?',
       ).run(next.status, next.paymentStatus, next.cancelledAt, next.updatedAt, next.id);
-      return { result: next, outbox: [orderOutbox(next)] };
+      return {
+        result: next,
+        outbox: [orderOutbox(next), ...(releasedCoupon ? [couponOutbox(releasedCoupon)] : [])],
+      };
     });
   },
 
@@ -1169,5 +1304,217 @@ export const storefrontRepo = {
       )
       .get(storeId);
     return { pending: Number(row?.pending ?? 0), paid: Number(row?.paid ?? 0) };
+  },
+
+  /** Summary metrics for the Storefront Admin Overview tab. */
+  analytics(storeId: string): {
+    pending: number;
+    paid: number;
+    fulfilled: number;
+    cancelled: number;
+    totalRevenueCents: number;
+    averageOrderCents: number;
+    activeHoldCount: number;
+  } {
+    const d = getDB();
+    expireReservationsInTx(d, storeId);
+    const row = d
+      .prepare<[string], {
+        pending: number;
+        paid: number;
+        fulfilled: number;
+        cancelled: number;
+        totalRevenueCents: number;
+      }>(
+        `SELECT
+           COALESCE(SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END), 0) AS pending,
+           COALESCE(SUM(CASE WHEN status='paid' THEN 1 ELSE 0 END), 0) AS paid,
+           COALESCE(SUM(CASE WHEN status='paid' AND fulfilledAt IS NOT NULL THEN 1 ELSE 0 END), 0) AS fulfilled,
+           COALESCE(SUM(CASE WHEN status='cancelled' THEN 1 ELSE 0 END), 0) AS cancelled,
+           COALESCE(SUM(CASE WHEN status='paid' THEN totalCents ELSE 0 END), 0) AS totalRevenueCents
+         FROM storefront_orders WHERE storeId=?`,
+      )
+      .get(storeId);
+    const holds = d
+      .prepare<[string, string], { qty: number }>(
+        `SELECT COALESCE(SUM(qty), 0) AS qty FROM storefront_stock_reservations
+         WHERE storeId=? AND status='active' AND expiresAt > ?`,
+      )
+      .get(storeId, nowISO());
+    const paid = Number(row?.paid ?? 0);
+    const totalRevenueCents = Number(row?.totalRevenueCents ?? 0);
+    return {
+      pending: Number(row?.pending ?? 0),
+      paid,
+      fulfilled: Number(row?.fulfilled ?? 0),
+      cancelled: Number(row?.cancelled ?? 0),
+      totalRevenueCents,
+      averageOrderCents: paid > 0 ? Math.round(totalRevenueCents / paid) : 0,
+      activeHoldCount: Number(holds?.qty ?? 0),
+    };
+  },
+
+  /** Authenticated-by-email customer self-service order lookup. */
+  lookupCustomerOrder(
+    storefrontId: string,
+    orderNumber: string,
+    email: string,
+  ): StorefrontOrder | undefined {
+    const num = orderNumber.trim();
+    const em = email.trim().toLowerCase();
+    if (!num || !em) return undefined;
+    return getDB()
+      .prepare<[string, string, string], StorefrontOrder>(
+        `SELECT * FROM storefront_orders
+         WHERE storefrontId=? AND number = ? COLLATE NOCASE AND LOWER(customerEmail) = ?`,
+      )
+      .get(storefrontId, num, em);
+  },
+
+  /* --------------------------- Promo / Coupons --------------------------- */
+
+  listCoupons(storeId: string): StorefrontCoupon[] {
+    return getDB()
+      .prepare<[string], StorefrontCoupon>(
+        `SELECT * FROM storefront_coupons
+         WHERE storeId=? AND deletedAt IS NULL
+         ORDER BY active DESC, createdAt DESC`,
+      )
+      .all(storeId);
+  },
+
+  createCoupon(
+    storeId: string,
+    storefrontId: string,
+    input: {
+      code: string;
+      description?: string;
+      discountType: CouponDiscountType;
+      discountValue: number;
+      minOrderCents?: number;
+      maxUses?: number | null;
+      startsAt?: string | null;
+      expiresAt?: string | null;
+    },
+  ): StorefrontCoupon {
+    const code = input.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    if (code.length < 2 || code.length > 32) {
+      throw new Error('Promo code must be 2–32 letters, numbers, dashes, or underscores.');
+    }
+    if (input.discountType === 'percent' && (input.discountValue < 1 || input.discountValue > 95)) {
+      throw new Error('Percentage discount must be between 1% and 95%.');
+    }
+    if (input.discountType === 'fixed' && input.discountValue <= 0) {
+      throw new Error('Fixed discount must be greater than zero.');
+    }
+    return writeTx((d) => {
+      const existing = d
+        .prepare<[string, string], { id: string }>(
+          `SELECT id FROM storefront_coupons
+           WHERE storefrontId=? AND code = ? COLLATE NOCASE AND deletedAt IS NULL`,
+        )
+        .get(storefrontId, code);
+      if (existing) throw new Error(`Promo code “${code}” already exists.`);
+      const now = nowISO();
+      const coupon: StorefrontCoupon = {
+        id: newId(),
+        storeId,
+        storefrontId,
+        code,
+        description: (input.description ?? '').trim().slice(0, 160),
+        discountType: input.discountType,
+        discountValue: Math.round(input.discountValue),
+        minOrderCents: Math.max(0, Math.round(input.minOrderCents ?? 0)),
+        maxUses: input.maxUses && input.maxUses > 0 ? Math.round(input.maxUses) : null,
+        usedCount: 0,
+        startsAt:
+          input.startsAt && /^\d{4}-\d{2}-\d{2}$/.test(input.startsAt.trim())
+            ? `${input.startsAt.trim()}T00:00:00.000Z`
+            : input.startsAt || null,
+        expiresAt:
+          input.expiresAt && /^\d{4}-\d{2}-\d{2}$/.test(input.expiresAt.trim())
+            ? `${input.expiresAt.trim()}T23:59:59.999Z`
+            : input.expiresAt || null,
+        active: 1,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      d.prepare(
+        `INSERT INTO storefront_coupons(id,storeId,storefrontId,code,description,discountType,discountValue,minOrderCents,maxUses,usedCount,startsAt,expiresAt,active,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        coupon.id,
+        coupon.storeId,
+        coupon.storefrontId,
+        coupon.code,
+        coupon.description,
+        coupon.discountType,
+        coupon.discountValue,
+        coupon.minOrderCents,
+        coupon.maxUses,
+        coupon.usedCount,
+        coupon.startsAt,
+        coupon.expiresAt,
+        coupon.active,
+        coupon.createdAt,
+        coupon.updatedAt,
+      );
+      return { result: coupon, outbox: [couponOutbox(coupon)] };
+    });
+  },
+
+  setCouponActive(storeId: string, couponId: string, active: boolean): StorefrontCoupon | undefined {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string, string], StorefrontCoupon>(
+          'SELECT * FROM storefront_coupons WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, couponId);
+      if (!cur) return { result: undefined, outbox: [] };
+      const next: StorefrontCoupon = {
+        ...cur,
+        active: active ? 1 : 0,
+        updatedAt: nowISO(),
+      };
+      d.prepare('UPDATE storefront_coupons SET active=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        next.active,
+        next.updatedAt,
+        storeId,
+        couponId,
+      );
+      return { result: next, outbox: [couponOutbox(next)] };
+    });
+  },
+
+  deleteCoupon(storeId: string, couponId: string): boolean {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string, string], StorefrontCoupon>(
+          'SELECT * FROM storefront_coupons WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, couponId);
+      if (!cur) return { result: false, outbox: [] };
+      const deletedAt = nowISO();
+      const next: StorefrontCoupon = { ...cur, deletedAt, updatedAt: deletedAt };
+      d.prepare('UPDATE storefront_coupons SET deletedAt=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        deletedAt,
+        deletedAt,
+        storeId,
+        couponId,
+      );
+      return {
+        result: true,
+        outbox: [{ op: 'soft_delete', collection: 'StorefrontCoupon', docId: couponId, payload: next }],
+      };
+    });
+  },
+
+  validateCoupon(
+    storefrontId: string,
+    code: string,
+    subtotalCents: number,
+  ): { valid: true; coupon: StorefrontCoupon; discountCents: number } | { valid: false; reason: string } {
+    return evaluateCouponInTx(getDB(), storefrontId, code, subtotalCents);
   },
 };

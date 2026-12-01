@@ -19,6 +19,11 @@ export async function generateMetadata({
   const base = (process.env.APP_URL ?? '').replace(/\/$/, '');
   const url = `${base}/s/${storefront.slug}`;
   const title = config.seo.title || config.branding.displayName;
+  const heroImage = config.theme.heroImageUrl
+    ? config.theme.heroImageUrl.startsWith('/')
+      ? `${base}${config.theme.heroImageUrl}`
+      : config.theme.heroImageUrl
+    : undefined;
   return {
     title,
     description: config.seo.description,
@@ -29,8 +34,9 @@ export async function generateMetadata({
       url,
       siteName: config.branding.displayName,
       type: 'website',
+      ...(heroImage ? { images: [{ url: heroImage }] } : {}),
     },
-    twitter: { card: 'summary', title, description: config.seo.description },
+    twitter: { card: heroImage ? 'summary_large_image' : 'summary', title, description: config.seo.description },
   };
 }
 

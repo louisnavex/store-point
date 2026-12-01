@@ -1,6 +1,5 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
-import { format } from 'date-fns';
 import { Check, ChevronRight, Circle } from 'lucide-react';
 import { requireActiveStore, can } from '@/lib/auth/guards';
 import { Permission } from '@/lib/rbac';
@@ -16,10 +15,10 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { StorefrontSettingsForm } from './storefront-settings-form';
 import { ProductPublishList } from './product-publish-list';
-import { OrderActions } from './order-actions';
 import { DomainVerificationPanel } from './domain-verification-panel';
-import { FulfillmentForm } from './fulfillment-form';
 import { StorefrontAdminTabs } from './storefront-admin-tabs';
+import { PromotionsPanel } from './promotions-panel';
+import { OrdersPanel } from './orders-panel';
 
 export const dynamic = 'force-dynamic';
 
@@ -31,8 +30,11 @@ export default async function StorefrontAdminPage() {
   const store = storesRepo.byId(storeId)!;
   const config = storefrontConfig(storefront, store.name);
   const products = productsRepo.list(storeId);
-  const orders = storefrontRepo.listOrders(storeId, 30);
+  const orders = storefrontRepo.listOrders(storeId, 100);
   const counts = storefrontRepo.counts(storeId);
+  const analytics = storefrontRepo.analytics(storeId);
+  const coupons = storefrontRepo.listCoupons(storeId);
+  const activeCouponCount = coupons.filter((c) => c.active === 1).length;
   const appUrl = env().APP_URL.replace(/\/$/, '');
   const publicUrl = `${appUrl}/s/${storefront.slug}`;
   const publishedCount = products.filter((product) => product.onlinePublished === 1 && product.active === 1).length;
@@ -121,31 +123,43 @@ export default async function StorefrontAdminPage() {
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
                   <Card>
                     <CardHeader className="pb-2">
-                      <CardDescription>Pending orders</CardDescription>
-                      <CardTitle className="text-2xl">{counts.pending}</CardTitle>
+                      <CardDescription>Online revenue</CardDescription>
+                      <CardTitle className="text-2xl tabular-nums">
+                        {formatMoney(analytics.totalRevenueCents, store.currency)}
+                      </CardTitle>
                     </CardHeader>
-                    <CardContent className="text-xs text-muted-foreground">Awaiting payment or confirmation</CardContent>
+                    <CardContent className="text-xs text-muted-foreground tabular-nums">
+                      {analytics.paid} paid · avg {formatMoney(analytics.averageOrderCents, store.currency)}
+                    </CardContent>
                   </Card>
                   <Card>
                     <CardHeader className="pb-2">
-                      <CardDescription>Paid orders</CardDescription>
-                      <CardTitle className="text-2xl">{counts.paid}</CardTitle>
+                      <CardDescription>Orders to process</CardDescription>
+                      <CardTitle className="text-2xl tabular-nums">
+                        {analytics.pending + (analytics.paid - analytics.fulfilled)}
+                      </CardTitle>
                     </CardHeader>
-                    <CardContent className="text-xs text-muted-foreground">Posted to sales &amp; the ledger</CardContent>
+                    <CardContent className="text-xs text-muted-foreground tabular-nums">
+                      {counts.pending} awaiting payment · {analytics.paid - analytics.fulfilled} to fulfill
+                    </CardContent>
                   </Card>
                   <Card>
                     <CardHeader className="pb-2">
                       <CardDescription>Products online</CardDescription>
-                      <CardTitle className="text-2xl">{publishedCount}</CardTitle>
+                      <CardTitle className="text-2xl tabular-nums">{publishedCount}</CardTitle>
                     </CardHeader>
-                    <CardContent className="text-xs text-muted-foreground">Visible to customers</CardContent>
+                    <CardContent className="text-xs text-muted-foreground tabular-nums">
+                      {featuredCount} featured · {analytics.activeHoldCount} unit{analytics.activeHoldCount === 1 ? '' : 's'} held
+                    </CardContent>
                   </Card>
                   <Card>
                     <CardHeader className="pb-2">
-                      <CardDescription>Featured</CardDescription>
-                      <CardTitle className="text-2xl">{featuredCount}</CardTitle>
+                      <CardDescription>Active promos</CardDescription>
+                      <CardTitle className="text-2xl tabular-nums">{activeCouponCount}</CardTitle>
                     </CardHeader>
-                    <CardContent className="text-xs text-muted-foreground">Highlighted on the homepage</CardContent>
+                    <CardContent className="text-xs text-muted-foreground tabular-nums">
+                      {analytics.fulfilled} order{analytics.fulfilled === 1 ? '' : 's'} fulfilled
+                    </CardContent>
                   </Card>
                 </div>
 
@@ -238,6 +252,7 @@ export default async function StorefrontAdminPage() {
                   <CardContent>
                     <StorefrontSettingsForm
                       storeId={storeId}
+                      storefrontId={storefront.id}
                       onlinePaymentsConfigured={isOpenPayConfigured()}
                       initial={{
                         slug: storefront.slug,
@@ -260,7 +275,7 @@ export default async function StorefrontAdminPage() {
             id: 'products',
             label: 'Products',
             badge: String(publishedCount),
-            description: 'Choose what is listed, set online prices, add photos, and feature products.',
+            description: 'Choose what is listed, set online & compare-at prices, add up to 6 photos, and feature products.',
             content: (
               <Card>
                 <CardHeader>
@@ -279,6 +294,7 @@ export default async function StorefrontAdminPage() {
                       name: product.name,
                       cataloguePriceCents: product.sellCents,
                       onlinePriceCents: product.onlinePriceCents,
+                      onlineCompareAtCents: product.onlineCompareAtCents ?? null,
                       onlineImagesJson: product.onlineImagesJson,
                       stockQty: product.stockQty,
                       active: product.active,
@@ -291,10 +307,24 @@ export default async function StorefrontAdminPage() {
             ),
           },
           {
+            id: 'promotions',
+            label: 'Promotions',
+            badge: activeCouponCount > 0 ? String(activeCouponCount) : undefined,
+            description: 'Create and manage discount promo codes for your online shoppers.',
+            content: (
+              <PromotionsPanel
+                storeId={storeId}
+                currency={store.currency}
+                coupons={coupons}
+                canManage={canManage}
+              />
+            ),
+          },
+          {
             id: 'orders',
             label: 'Orders',
             badge: String(counts.pending),
-            description: 'Confirm payments, cancel unpaid orders, and add tracking.',
+            description: 'Confirm payments, cancel unpaid orders, filter statuses, and add tracking.',
             content: (
               <Card>
                 <CardHeader>
@@ -305,89 +335,14 @@ export default async function StorefrontAdminPage() {
                   </CardDescription>
                 </CardHeader>
                 <CardContent>
-                  {orders.length === 0 ? (
-                    <p className="py-6 text-center text-sm text-muted-foreground">No online orders yet.</p>
-                  ) : (
-                    <ul className="divide-y">
-                      {orders.map((order) => {
-                        const items = storefrontRepo.orderItems(order.id);
-                        return (
-                          <li key={order.id}>
-                            <details className="group rounded-lg border border-transparent px-2 py-3 open:border-border open:bg-muted/20">
-                              <summary className="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 [&::-webkit-details-marker]:hidden">
-                                <span className="flex min-w-0 flex-wrap items-center gap-2">
-                                  <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground transition group-open:rotate-90" />
-                                  <span className="font-medium">{order.number}</span>
-                                  <Badge
-                                    variant={
-                                      order.status === 'paid'
-                                        ? 'success'
-                                        : order.status === 'cancelled'
-                                          ? 'destructive'
-                                          : 'warning'
-                                    }
-                                  >
-                                    {order.status === 'pending' ? 'Awaiting payment' : order.status}
-                                  </Badge>
-                                  {order.fulfilledAt ? <Badge variant="secondary">Fulfilled</Badge> : null}
-                                  <span className="text-xs text-muted-foreground">
-                                    {format(new Date(order.createdAt), 'PPp')} · {order.fulfillment}
-                                  </span>
-                                </span>
-                                <span className="ml-6 font-semibold">{formatMoney(order.totalCents, order.currency)}</span>
-                              </summary>
-
-                              <div className="mt-3 space-y-2 pl-6 text-sm">
-                                <div className="text-muted-foreground">
-                                  {order.customerName} · {order.customerEmail}
-                                  {order.customerPhone ? ` · ${order.customerPhone}` : ''}
-                                </div>
-                                <div className="text-xs text-muted-foreground">
-                                  {items.map((item) => `${item.productName} × ${item.qty}`).join(' · ')}
-                                </div>
-                                {order.shippingAddress ? (
-                                  <div className="text-xs text-muted-foreground">Deliver to: {order.shippingAddress}</div>
-                                ) : null}
-                                {order.note ? (
-                                  <div className="text-xs text-muted-foreground">Note: {order.note}</div>
-                                ) : null}
-                                {order.status === 'pending' && canManage ? (
-                                  <OrderActions storeId={storeId} orderId={order.id} />
-                                ) : null}
-                                {order.status === 'paid' && canManage ? (
-                                  <FulfillmentForm
-                                    storeId={storeId}
-                                    orderId={order.id}
-                                    trackingNumber={order.trackingNumber}
-                                    trackingUrl={order.trackingUrl}
-                                    fulfilledAt={order.fulfilledAt}
-                                  />
-                                ) : null}
-                                {order.trackingNumber || order.trackingUrl ? (
-                                  <div className="text-xs text-muted-foreground">
-                                    Tracking: {order.trackingNumber}
-                                    {order.trackingUrl ? (
-                                      <>
-                                        {' '}
-                                        <a className="text-primary underline" href={order.trackingUrl} target="_blank" rel="noreferrer">
-                                          open tracking
-                                        </a>
-                                      </>
-                                    ) : null}
-                                  </div>
-                                ) : null}
-                                {order.status === 'paid' && order.saleId ? (
-                                  <Link href={`/sales/${order.saleId}`} className="inline-block text-xs text-primary underline">
-                                    View recorded sale
-                                  </Link>
-                                ) : null}
-                              </div>
-                            </details>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
+                  <OrdersPanel
+                    storeId={storeId}
+                    canManage={canManage}
+                    rows={orders.map((order) => ({
+                      order,
+                      items: storefrontRepo.orderItems(order.id),
+                    }))}
+                  />
                 </CardContent>
               </Card>
             ),

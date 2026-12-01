@@ -27,6 +27,27 @@ const baseSchema = {
     .transform((v) => v === 'true' || v === 'on'),
 };
 
+const productImageUrlSchema = z
+  .string()
+  .max(400_000, 'Image URL or payload is too large.')
+  .refine(
+    (value) =>
+      /^\/api\/storefront\/media\/[a-zA-Z0-9_-]+$/.test(value) ||
+      /^data:image\/(png|jpe?g|webp|gif);base64,/.test(value) ||
+      /^https:\/\//i.test(value),
+    'Images must be uploaded photos or valid HTTPS image URLs.',
+  );
+
+function parseImagesField(raw: FormDataEntryValue | null): string[] | undefined {
+  if (raw === null) return undefined;
+  const str = String(raw).trim();
+  if (!str) return [];
+  const parsedJson = JSON.parse(str) as unknown;
+  const checked = z.array(productImageUrlSchema).max(6, 'Use up to 6 images per product.').safeParse(parsedJson);
+  if (!checked.success) throw new Error(checked.error.issues[0].message);
+  return checked.data;
+}
+
 function resolveCategoryId(storeId: string, raw: string | null): string | null {
   if (!raw) return null;
   const category = categoriesRepo.byId(storeId, raw);
@@ -62,6 +83,7 @@ export async function createCategory(storeId: string, fd: FormData) {
       metadata: { name: category.name },
     });
     revalidatePath('/products');
+    revalidatePath('/storefront');
     return { ok: true, id: category.id, name: category.name };
   } catch (e) {
     return { error: (e as Error).message };
@@ -90,6 +112,7 @@ export async function createProduct(storeId: string, fd: FormData) {
   });
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   try {
+    const images = parseImagesField(fd.get('imagesJson'));
     const p = productsRepo.create(storeId, {
       sku: parsed.data.sku,
       name: parsed.data.name,
@@ -101,6 +124,7 @@ export async function createProduct(storeId: string, fd: FormData) {
       lowStockThreshold: parsed.data.trackStock ? parsed.data.lowStockThreshold : 0,
       active: parsed.data.active,
       trackStock: parsed.data.trackStock,
+      images,
     });
     auditRepo.record({
       storeId,
@@ -118,6 +142,7 @@ export async function createProduct(storeId: string, fd: FormData) {
       },
     });
     revalidatePath('/products');
+    revalidatePath('/storefront');
     return { ok: true, id: p.id };
   } catch (e) {
     return { error: (e as Error).message };
@@ -149,6 +174,7 @@ export async function updateProduct(storeId: string, fd: FormData) {
 
   try {
     const before = productsRepo.byId(storeId, parsed.data.id);
+    const images = parseImagesField(fd.get('imagesJson'));
     const nextCostCents = can(roles, Permission.ProductsReadCost) ? parsed.data.costCents : before?.costCents;
     const p = productsRepo.update(storeId, parsed.data.id, {
       sku: parsed.data.sku,
@@ -161,6 +187,7 @@ export async function updateProduct(storeId: string, fd: FormData) {
       lowStockThreshold: parsed.data.trackStock ? parsed.data.lowStockThreshold : 0,
       active: parsed.data.active,
       trackStock: parsed.data.trackStock,
+      images,
     });
     auditRepo.record({
       storeId,
@@ -182,11 +209,45 @@ export async function updateProduct(storeId: string, fd: FormData) {
       },
     });
     revalidatePath('/products');
+    revalidatePath('/storefront');
+    revalidatePath('/', 'layout');
     revalidatePath(`/products/${parsed.data.id}/edit`);
     return { ok: true, id: parsed.data.id };
   } catch (e) {
     return { error: (e as Error).message };
   }
+}
+
+export async function saveProductImages(storeId: string, productId: string, images: string[]) {
+  const session = await requireUser();
+  if (!session.userId || !session.activeStoreId) return { error: 'Unauthorized' };
+  if (session.activeStoreId !== storeId) return { error: 'Not allowed' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.ProductsWrite)) return { error: 'Not allowed' };
+
+  const parsed = z
+    .object({
+      productId: z.string().min(1),
+      images: z.array(productImageUrlSchema).max(6, 'Use up to 6 images per product.'),
+    })
+    .safeParse({ productId, images });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  const p = productsRepo.setOnlineImages(storeId, parsed.data.productId, parsed.data.images);
+  if (!p) return { error: 'Product not found.' };
+  auditRepo.record({
+    storeId,
+    actorId: session.userId,
+    actorEmail: session.email ?? null,
+    action: 'product.update',
+    entityType: 'Product',
+    entityId: p.id,
+    metadata: { sku: p.sku, imageCount: parsed.data.images.length },
+  });
+  revalidatePath('/products');
+  revalidatePath('/storefront');
+  revalidatePath('/', 'layout');
+  return { ok: true };
 }
 
 export async function deleteProduct(storeId: string, fd: FormData) {

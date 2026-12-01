@@ -515,7 +515,9 @@ export interface Product {
   onlineFeatured: 0 | 1;
   /** Storefront-only price override in minor units; null uses sellCents. */
   onlinePriceCents: number | null;
-  /** JSON array of small data-URL images shown on the storefront listing. */
+  /** Optional strikethrough / compare-at price in minor units for sale badges. */
+  onlineCompareAtCents?: number | null;
+  /** JSON array of image URLs or data URLs shown on the storefront listing. */
   onlineImagesJson: string;
   createdAt: string;
   updatedAt: string;
@@ -607,6 +609,7 @@ export interface StorefrontTheme {
   heroHeadline: string;
   heroSubhead: string;
   bannerText: string;
+  heroImageUrl?: string;
 }
 
 /** Customer-facing identity, including white-label controls. */
@@ -679,6 +682,9 @@ export interface StorefrontOrder {
   shippingAddress: string;
   note: string;
   subtotalCents: number;
+  discountCents?: number;
+  couponId?: string | null;
+  couponCode?: string;
   shippingCents: number;
   totalCents: number;
   currency: string;
@@ -723,12 +729,54 @@ export interface PublicStorefrontProduct {
   featured: 0 | 1;
   /** Effective online price (storefront override, otherwise sellCents). */
   priceCents: number;
+  /** Optional strikethrough / original price when higher than priceCents. */
+  compareAtPriceCents: number | null;
   /** Physical quantity on hand. */
   stockQty: number;
   /** On-hand minus active checkout holds — the quantity a customer can buy. */
   availableQty: number;
   trackStock: 0 | 1;
   images: string[];
+}
+
+export type MediaAssetOwner = 'product' | 'storefront_logo' | 'storefront_hero';
+
+export interface MediaAsset {
+  id: string;
+  storeId: string;
+  ownerType: MediaAssetOwner;
+  ownerId: string;
+  mimeType: string;
+  fileName: string;
+  byteSize: number;
+  width: number | null;
+  height: number | null;
+  storageKey: string;
+  createdBy: string;
+  createdAt: string;
+  deletedAt: string | null;
+}
+
+export type CouponDiscountType = 'percent' | 'fixed';
+
+export interface StorefrontCoupon {
+  id: string;
+  storeId: string;
+  storefrontId: string;
+  code: string;
+  description: string;
+  discountType: CouponDiscountType;
+  /** Percentage (1..100) for 'percent' or minor units for 'fixed'. */
+  discountValue: number;
+  minOrderCents: number;
+  maxUses: number | null;
+  usedCount: number;
+  startsAt: string | null;
+  expiresAt: string | null;
+  active: 0 | 1;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
 }
 
 export interface OutboxRow {

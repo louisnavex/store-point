@@ -11,6 +11,7 @@ x-shared-env: &shared-env
   MONGODB_URI: ${MONGODB_URI:-}
   MONGODB_DB: ${MONGODB_DB:-storepoint}
   SQLITE_PATH: /app/data/storepoint.db
+  UPLOAD_DIR: /app/data/uploads
   SYNC_INTERVAL_MS: ${SYNC_INTERVAL_MS:-5000}
   SYNC_BATCH_SIZE: ${SYNC_BATCH_SIZE:-200}
   SYNC_BACKOFF_MAX_MS: ${SYNC_BACKOFF_MAX_MS:-60000}

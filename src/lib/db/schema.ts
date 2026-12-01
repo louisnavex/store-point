@@ -1136,6 +1136,74 @@ export const MIGRATIONS: Migration[] = [
         ON products(storeId, categoryId);
     `,
   },
+  {
+    // Storefront media storage metadata (bytes live on UPLOAD_DIR volume),
+    // product compare-at pricing, and promo/coupon discounts.
+    id: '0021_storefront_media_and_promotions',
+    check: (d) => hasTable(d, 'media_assets')
+      && hasIndex(d, 'idx_media_assets_store_owner')
+      && hasIndex(d, 'idx_media_assets_storage')
+      && hasTable(d, 'storefront_coupons')
+      && hasIndex(d, 'idx_storefront_coupons_unique_code')
+      && hasIndex(d, 'idx_storefront_coupons_store')
+      && hasColumn(d, 'products', 'onlineCompareAtCents')
+      && hasColumn(d, 'storefront_orders', 'couponId')
+      && hasColumn(d, 'storefront_orders', 'couponCode')
+      && hasColumn(d, 'storefront_orders', 'discountCents'),
+    sql: `
+      CREATE TABLE IF NOT EXISTS media_assets (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        ownerType TEXT NOT NULL,
+        ownerId TEXT NOT NULL,
+        mimeType TEXT NOT NULL,
+        fileName TEXT NOT NULL,
+        byteSize INTEGER NOT NULL,
+        width INTEGER,
+        height INTEGER,
+        storageKey TEXT NOT NULL,
+        createdBy TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        deletedAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_media_assets_store_owner
+        ON media_assets(storeId, ownerType, ownerId, createdAt);
+      CREATE INDEX IF NOT EXISTS idx_media_assets_storage
+        ON media_assets(storageKey);
+
+      CREATE TABLE IF NOT EXISTS storefront_coupons (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        storefrontId TEXT NOT NULL,
+        code TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        discountType TEXT NOT NULL,
+        discountValue INTEGER NOT NULL,
+        minOrderCents INTEGER NOT NULL DEFAULT 0,
+        maxUses INTEGER,
+        usedCount INTEGER NOT NULL DEFAULT 0,
+        startsAt TEXT,
+        expiresAt TEXT,
+        active INTEGER NOT NULL DEFAULT 1,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        deletedAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(storefrontId) REFERENCES storefronts(id) ON DELETE CASCADE
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_storefront_coupons_unique_code
+        ON storefront_coupons(storefrontId, code COLLATE NOCASE)
+        WHERE deletedAt IS NULL;
+      CREATE INDEX IF NOT EXISTS idx_storefront_coupons_store
+        ON storefront_coupons(storeId, active);
+
+      ALTER TABLE products ADD COLUMN onlineCompareAtCents INTEGER;
+      ALTER TABLE storefront_orders ADD COLUMN couponId TEXT;
+      ALTER TABLE storefront_orders ADD COLUMN couponCode TEXT NOT NULL DEFAULT '';
+      ALTER TABLE storefront_orders ADD COLUMN discountCents INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

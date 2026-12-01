@@ -27,6 +27,7 @@ import { closeDB, getDB } from '../src/lib/db/sqlite';
 import { closeMongo } from '../src/lib/db/mongo';
 import { outboxRepo } from '../src/lib/db/repositories/outbox.repo';
 import { messagingRepo } from '../src/lib/db/repositories/messaging.repo';
+import { mediaRepo } from '../src/lib/db/repositories/media.repo';
 import { formatBytes, sweepOrphanedAttachments } from '../src/lib/messaging/attachments';
 import { drainOutbox } from '../src/lib/sync';
 import { storefrontRepo } from '../src/lib/db/repositories/storefront.repo';
@@ -71,7 +72,11 @@ function sweepStorefrontHolds() {
 
 function sweepAttachmentFiles() {
   try {
-    const report = sweepOrphanedAttachments(messagingRepo.referencedAttachmentStorageKeys());
+    const referenced = new Set<string>([
+      ...messagingRepo.referencedAttachmentStorageKeys(),
+      ...mediaRepo.referencedStorageKeys(),
+    ]);
+    const report = sweepOrphanedAttachments(referenced);
     if (report.deleted > 0 || report.tmpDeleted > 0) {
       console.log(
         `[gc] reclaimed ${report.deleted} orphaned + ${report.tmpDeleted} temp attachment file(s) (${formatBytes(report.bytesFreed)})`,

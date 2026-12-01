@@ -156,19 +156,45 @@ export default async function ProductsPage({
                   const low = tracksStock && p.stockQty <= p.lowStockThreshold;
                   const out = tracksStock && p.stockQty <= 0;
                   const category = p.categoryId ? categoryById.get(p.categoryId) : null;
+                  let productImages: string[] = [];
+                  try {
+                    const parsed = JSON.parse(p.onlineImagesJson || '[]') as unknown;
+                    if (Array.isArray(parsed)) {
+                      productImages = parsed.filter((v): v is string => typeof v === 'string').slice(0, 6);
+                    }
+                  } catch {
+                    productImages = [];
+                  }
                   return (
                     <TableRow key={p.id}>
                       <TableCell>
-                        <div className="font-medium">{p.name}</div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-                          <span>SKU · {p.sku}</span>
-                          {category ? (
-                            <Badge variant="outline" className="px-2 py-0 text-[10px] font-medium">
-                              {category.name}
-                            </Badge>
-                          ) : (
-                            <span className="text-[10px] uppercase tracking-wide opacity-70">Uncategorized</span>
-                          )}
+                        <div className="flex items-center gap-3">
+                          <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-md border bg-muted text-xs font-semibold text-muted-foreground">
+                            {productImages[0] ? (
+                              // eslint-disable-next-line @next/next/no-img-element
+                              <img src={productImages[0]} alt="" className="h-full w-full object-cover" />
+                            ) : (
+                              (p.name.trim()[0] ?? '?').toUpperCase()
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate font-medium">{p.name}</div>
+                            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                              <span>SKU · {p.sku}</span>
+                              {category ? (
+                                <Badge variant="outline" className="px-2 py-0 text-[10px] font-medium">
+                                  {category.name}
+                                </Badge>
+                              ) : (
+                                <span className="text-[10px] uppercase tracking-wide opacity-70">Uncategorized</span>
+                              )}
+                              {productImages.length > 0 ? (
+                                <span className="text-[10px] text-muted-foreground">
+                                  · {productImages.length} photo{productImages.length === 1 ? '' : 's'}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
                         </div>
                       </TableCell>
                       {canSeeCost && (
@@ -192,9 +218,16 @@ export default async function ProductsPage({
                         )}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={p.active ? 'success' : 'muted'}>
-                          {p.active ? 'Active' : 'Inactive'}
-                        </Badge>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge variant={p.active ? 'success' : 'muted'}>
+                            {p.active ? 'Active' : 'Inactive'}
+                          </Badge>
+                          {p.active === 1 && p.onlinePublished === 1 ? (
+                            <Badge variant="outline" className="text-[10px]">
+                              Online
+                            </Badge>
+                          ) : null}
+                        </div>
                       </TableCell>
                       {(canEdit || canAdjust) && (
                         <TableCell className="text-right">
@@ -213,6 +246,7 @@ export default async function ProductsPage({
                                 lowStockThreshold: p.lowStockThreshold,
                                 active: p.active === 1,
                                 trackStock: p.trackStock === 1,
+                                images: productImages,
                               }}
                               storeId={storeId}
                               categories={categories.map(({ id, name }) => ({ id, name }))}

@@ -13,7 +13,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const dbPath = path.resolve(process.cwd(), './data/storefront-test.db');
+const uploadDir = path.resolve(process.cwd(), './data/storefront-test-uploads');
 process.env.SQLITE_PATH = dbPath;
+process.env.UPLOAD_DIR = uploadDir;
 process.env.SESSION_PASSWORD = process.env.SESSION_PASSWORD ?? '12345678901234567890123456789012';
 process.env.OPENPAY_WEBHOOK_SECRET = 'whsec_storefront_test';
 process.env.OPENPAY_SECRET_KEY = 'sk_test_storefront';
@@ -22,6 +24,7 @@ process.env.APP_URL = 'https://storepoint.test';
 for (const suffix of ['', '-wal', '-shm']) {
   try { fs.unlinkSync(dbPath + suffix); } catch { /* already absent */ }
 }
+try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* already absent */ }
 
 import { closeDB, getDB } from '../src/lib/db/sqlite';
 import { usersRepo } from '../src/lib/db/repositories/users.repo';
@@ -36,6 +39,16 @@ import {
   storefrontConfig,
   storefrontRepo,
 } from '../src/lib/db/repositories/storefront.repo';
+import {
+  hasValidImageSignature,
+  mediaAssetUrl,
+  mediaRepo,
+} from '../src/lib/db/repositories/media.repo';
+import {
+  readAttachmentBytes,
+  sweepOrphanedAttachments,
+  writeAttachmentBytes,
+} from '../src/lib/messaging/attachments';
 import { can, Permission } from '../src/lib/rbac';
 import { searchProducts } from '../src/lib/storefront/search';
 import { computeWebhookSignature } from '@fiatden/openpay';
@@ -188,17 +201,92 @@ async function main() {
       'category counts should include assigned products',
     );
 
-    // Per-product storefront price override + media gallery.
+    // Per-product storefront price override, compare-at pricing, + 6-photo media gallery + container UPLOAD_DIR.
+    const pngSignatureBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    assert(hasValidImageSignature(pngSignatureBytes, 'image/png'), 'valid PNG magic bytes must pass');
+    assert(!hasValidImageSignature(Buffer.from('not-an-image-at-all'), 'image/png'), 'invalid PNG bytes must fail');
+
     const mediaProduct = productsRepo.create(store.id, {
       sku: 'SF-3', name: 'Media Widget', costCents: 100, sellCents: 700, stockQty: 4,
     });
+    const mediaId = 'media-prod-1';
+    const mediaStorageKey = writeAttachmentBytes(store.id, mediaId, pngSignatureBytes);
+    const createdAsset = mediaRepo.create({
+      id: mediaId,
+      storeId: store.id,
+      ownerType: 'product',
+      ownerId: mediaProduct.id,
+      mimeType: 'image/png',
+      fileName: 'widget.png',
+      byteSize: pngSignatureBytes.byteLength,
+      width: 640,
+      height: 640,
+      storageKey: mediaStorageKey,
+      createdBy: manager.id,
+    });
+    assert(mediaRepo.byIdForStore(store.id, createdAsset.id)?.storageKey === mediaStorageKey, 'media metadata should persist');
+    const readBack = readAttachmentBytes(mediaStorageKey);
+    assert(!!readBack && readBack.equals(pngSignatureBytes), 'media bytes should stream from UPLOAD_DIR');
+
+    const sixImages = [
+      mediaAssetUrl(createdAsset.id),
+      'data:image/png;base64,iVBORw0KGgo=1',
+      'data:image/png;base64,iVBORw0KGgo=2',
+      'data:image/png;base64,iVBORw0KGgo=3',
+      'data:image/png;base64,iVBORw0KGgo=4',
+      'data:image/png;base64,iVBORw0KGgo=5',
+      'data:image/png;base64,iVBORw0KGgo=6-dropped',
+    ];
     storefrontRepo.updateStorefrontProduct(store.id, mediaProduct.id, {
       onlinePriceCents: 900,
-      images: ['data:image/png;base64,iVBORw0KGgo='],
+      onlineCompareAtCents: 1200,
+      images: sixImages,
     });
     const mediaListing = storefrontRepo.publicProducts(store.id).find((row) => row.id === mediaProduct.id);
     assert(mediaListing?.priceCents === 900, 'online price overrides should be used on the storefront');
-    assert(mediaListing?.images.length === 1, 'storefront images should be returned publicly');
+    assert(mediaListing?.compareAtPriceCents === 1200, 'compare-at price should expose publicly when higher than price');
+    assert(mediaListing?.images.length === 6, 'storefront product galleries should retain up to 6 photos');
+
+    // Compare-at prices <= effective price must be suppressed cleanly.
+    storefrontRepo.updateStorefrontProduct(store.id, mediaProduct.id, {
+      onlinePriceCents: 900,
+      onlineCompareAtCents: 900,
+      images: sixImages,
+    });
+    assert(
+      storefrontRepo.publicProducts(store.id).find((row) => row.id === mediaProduct.id)?.compareAtPriceCents === null,
+      'compare-at price equal to sell price must not advertise a fake discount',
+    );
+    storefrontRepo.updateStorefrontProduct(store.id, mediaProduct.id, {
+      onlinePriceCents: 900,
+      onlineCompareAtCents: 1200,
+      images: sixImages,
+    });
+
+    // Logo / hero assets & orphan GC sweep.
+    const orphanAssetId = 'media-hero-orphan';
+    const orphanKey = writeAttachmentBytes(store.id, orphanAssetId, pngSignatureBytes);
+    mediaRepo.create({
+      id: orphanAssetId,
+      storeId: store.id,
+      ownerType: 'storefront_hero',
+      ownerId: storefront.id,
+      mimeType: 'image/png',
+      fileName: 'hero.png',
+      byteSize: pngSignatureBytes.byteLength,
+      width: 1200,
+      height: 600,
+      storageKey: orphanKey,
+      createdBy: manager.id,
+    });
+    assert(mediaRepo.referencedStorageKeys().has(orphanKey), 'live asset key must be protected from GC');
+    mediaRepo.softDelete(store.id, orphanAssetId);
+    assert(!mediaRepo.referencedStorageKeys().has(orphanKey), 'soft-deleted asset key must become eligible for GC');
+    const gcReport = sweepOrphanedAttachments(mediaRepo.referencedStorageKeys(), { tmpMaxAgeMs: 0 });
+    assert(gcReport.deleted >= 1, 'orphan sweep should reclaim unreferenced disk files');
+    assert(mediaRepo.referencedStorageKeys().has(mediaStorageKey), 'live product media must survive GC');
 
     // Featured merchandising is a public listing flag and does not affect stock.
     storefrontRepo.setProductFeatured(store.id, mediaProduct.id, true);
@@ -496,12 +584,97 @@ async function main() {
     assert(hints.reference === 'chg_test_123', 'webhook hints should expose the charge reference');
     assert(hints.orderId === onlineOrder.order.id, 'webhook hints should expose the order id');
 
+    // --- Promo coupons + ledger integration + self-service order lookup ---
+    const coupon = storefrontRepo.createCoupon(store.id, storefront.id, {
+      code: 'SAVE10',
+      description: '10% off orders $5+',
+      discountType: 'percent',
+      discountValue: 10,
+      minOrderCents: 500,
+      maxUses: 2,
+    });
+    assert(coupon.code === 'SAVE10', 'coupon code should normalize to uppercase');
+    const validCheck = storefrontRepo.validateCoupon(storefront.id, 'save10', 1000);
+    assert(validCheck.valid && validCheck.discountCents === 100, 'percent coupon should compute discount');
+    const minSpendFail = storefrontRepo.validateCoupon(storefront.id, 'SAVE10', 400);
+    assert(!minSpendFail.valid, 'coupon should enforce minimum order amount');
+
+    const expiredCoupon = storefrontRepo.createCoupon(store.id, storefront.id, {
+      code: 'OLD20',
+      discountType: 'fixed',
+      discountValue: 200,
+      expiresAt: '2000-01-01T00:00:00.000Z',
+    });
+    assert(!storefrontRepo.validateCoupon(storefront.id, expiredCoupon.code, 1000).valid, 'expired coupons must fail');
+
+    const promoOrder = storefrontRepo.createOrder({
+      storefrontId: storefront.id,
+      customerName: 'Promo Buyer',
+      customerEmail: 'promo@example.com',
+      fulfillment: 'pickup',
+      lines: [{ productId: product.id, qty: 1 }],
+      couponCode: 'save10',
+    });
+    assert(promoOrder.order.discountCents === 100, 'promo discount should persist on order');
+    assert(promoOrder.order.totalCents === 900, 'promo discount should reduce order total');
+    assert(
+      storefrontRepo.listCoupons(store.id).find((c) => c.id === coupon.id)?.usedCount === 1,
+      'creating an order with a promo must increment usedCount',
+    );
+    storefrontRepo.cancelOrder(store.id, promoOrder.order.id);
+    assert(
+      storefrontRepo.listCoupons(store.id).find((c) => c.id === coupon.id)?.usedCount === 0,
+      'cancelling a promo order must release usedCount',
+    );
+
+    const promoPaidOrder = storefrontRepo.createOrder({
+      storefrontId: storefront.id,
+      customerName: 'Promo Paid Buyer',
+      customerEmail: 'PromoPaid@Example.com',
+      fulfillment: 'pickup',
+      lines: [{ productId: product.id, qty: 2 }],
+      couponCode: 'SAVE10',
+    });
+    assert(promoPaidOrder.order.discountCents === 200 && promoPaidOrder.order.totalCents === 1800, 'promo order math should match');
+    const paidWithPromo = storefrontRepo.markPaid({
+      orderId: promoPaidOrder.order.id,
+      actorId: manager.id,
+      paymentReference: 'chg_promo_123',
+    });
+    const promoSale = salesRepo.byId(store.id, paidWithPromo.saleId!)!;
+    assert(promoSale.discountCents === 200, 'sale must record promo discountCents');
+    assert(promoSale.totalCents === 1800, 'sale total must match discounted storefront order total');
+
+    // Customer self-service order lookup requires matching order number + email.
+    assert(
+      storefrontRepo.lookupCustomerOrder(storefront.id, promoPaidOrder.order.number.toLowerCase(), 'promopaid@example.com')?.id ===
+        promoPaidOrder.order.id,
+      'customer order lookup should succeed case-insensitively when email matches',
+    );
+    assert(
+      storefrontRepo.lookupCustomerOrder(storefront.id, promoPaidOrder.order.number, 'wrong@example.com') === undefined,
+      'customer order lookup must reject mismatched emails',
+    );
+
+    const analytics = storefrontRepo.analytics(store.id);
+    assert(analytics.paid === 3, 'analytics should count all paid orders');
+    assert(analytics.fulfilled === 1, 'analytics should count fulfilled orders');
+    assert(analytics.totalRevenueCents === 2000 + 900 + 1800, 'analytics revenue should sum paid order totals');
+
     // --- Outbox + settings persistence -----------------------------------
     const collections = new Set(
       (getDB().prepare<[], { collection: string }>('SELECT DISTINCT collection FROM outbox').all() as Array<{ collection: string }>)
         .map((row) => row.collection),
     );
-    for (const collection of ['Storefront', 'StorefrontOrder', 'StorefrontOrderItem', 'Product', 'ProductCategory']) {
+    for (const collection of [
+      'Storefront',
+      'StorefrontOrder',
+      'StorefrontOrderItem',
+      'StorefrontCoupon',
+      'MediaAsset',
+      'Product',
+      'ProductCategory',
+    ]) {
       assert(collections.has(collection), `sync outbox should include ${collection}`);
     }
 
@@ -514,7 +687,7 @@ async function main() {
 
     // --- Audit trail (via actions is out of scope here) -------------------
     const agentOrders = storefrontRepo.listOrders(store.id);
-    assert(agentOrders.length === 7, 'all orders should be listed for the store');
+    assert(agentOrders.length === 9, 'all orders should be listed for the store');
     assert(agentOrders.every((row) => row.storeId === store.id), 'order listing must be store-scoped');
 
     console.log('✅ storefront test passed');
@@ -523,6 +696,7 @@ async function main() {
     for (const suffix of ['', '-wal', '-shm']) {
       try { fs.unlinkSync(dbPath + suffix); } catch { /* already absent */ }
     }
+    try { fs.rmSync(uploadDir, { recursive: true, force: true }); } catch { /* already absent */ }
   }
 }
 

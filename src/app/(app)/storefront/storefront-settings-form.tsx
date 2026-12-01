@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input';
 import { FormLabel } from '@/components/ui/label';
 import { SelectInput } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { Save } from 'lucide-react';
+import { Save, Trash2, UploadCloud } from 'lucide-react';
 import type {
   StorefrontBranding,
   StorefrontPayment,
@@ -17,6 +17,7 @@ import type {
   StorefrontTheme,
 } from '@/lib/types';
 import { saveStorefront } from './actions';
+import { deleteRemovedMediaAssets, uploadMediaFile } from '@/components/storefront/product-media-uploader';
 
 export interface StorefrontFormInitial {
   slug: string;
@@ -34,20 +35,26 @@ const ACCENTS = ['#0ea5e9', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899
 
 export function StorefrontSettingsForm({
   storeId,
+  storefrontId,
   initial,
   onlinePaymentsConfigured,
 }: {
   storeId: string;
+  storefrontId: string;
   initial: StorefrontFormInitial;
   onlinePaymentsConfigured: boolean;
 }) {
   const router = useRouter();
   const [values, setValues] = React.useState(initial);
+  const [savedMedia, setSavedMedia] = React.useState<string[]>(() =>
+    [initial.branding.logoDataUrl, initial.theme.heroImageUrl ?? ''].filter(Boolean),
+  );
   const [flatRate, setFlatRate] = React.useState((initial.shipping.flatRateCents / 100).toFixed(2));
   const [freeOver, setFreeOver] = React.useState(
     (initial.shipping.freeDeliveryOverCents / 100).toFixed(2),
   );
   const [busy, setBusy] = React.useState(false);
+  const [uploading, setUploading] = React.useState<'logo' | 'hero' | null>(null);
 
   function setTheme(patch: Partial<StorefrontTheme>) {
     setValues((v) => ({ ...v, theme: { ...v.theme, ...patch } }));
@@ -65,14 +72,22 @@ export function StorefrontSettingsForm({
     setValues((v) => ({ ...v, seo: { ...v.seo, ...patch } }));
   }
 
-  function readLogo(file: File) {
-    if (file.size > 200_000) {
-      toast.error('Logo must be under 200KB');
-      return;
+  async function uploadBrandingAsset(file: File, target: 'logo' | 'hero') {
+    setUploading(target);
+    try {
+      const uploaded = await uploadMediaFile(
+        file,
+        target === 'logo' ? 'storefront_logo' : 'storefront_hero',
+        storefrontId,
+      );
+      if (target === 'logo') setBranding({ logoDataUrl: uploaded.url });
+      else setTheme({ heroImageUrl: uploaded.url });
+      toast.success(target === 'logo' ? 'Logo uploaded — save storefront to publish' : 'Hero image uploaded — save storefront to publish');
+    } catch (err) {
+      toast.error((err as Error).message || 'Upload failed.');
+    } finally {
+      setUploading(null);
     }
-    const reader = new FileReader();
-    reader.onload = () => setBranding({ logoDataUrl: String(reader.result) });
-    reader.readAsDataURL(file);
   }
 
   async function submit(event: React.FormEvent) {
@@ -90,6 +105,9 @@ export function StorefrontSettingsForm({
       toast.error(result.error);
       return;
     }
+    const nextMedia = [values.branding.logoDataUrl, values.theme.heroImageUrl ?? ''].filter(Boolean);
+    void deleteRemovedMediaAssets(savedMedia, nextMedia);
+    setSavedMedia(nextMedia);
     toast.success('Storefront updated');
     router.refresh();
   }
@@ -269,6 +287,51 @@ export function StorefrontSettingsForm({
               maxLength={160}
             />
           </div>
+          <div>
+            <FormLabel hint="Optional editorial cover image (up to 5 MB)">Hero cover image</FormLabel>
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex h-20 w-36 items-center justify-center overflow-hidden rounded-md border bg-muted">
+                {values.theme.heroImageUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={values.theme.heroImageUrl}
+                    alt="Storefront hero"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <span className="px-2 text-center text-xs text-muted-foreground">Default showcase</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm hover:bg-accent/5">
+                  <UploadCloud className="h-4 w-4 text-muted-foreground" />
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    disabled={uploading === 'hero'}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      if (file) void uploadBrandingAsset(file, 'hero');
+                      event.target.value = '';
+                    }}
+                  />
+                  {uploading === 'hero' ? 'Uploading…' : 'Upload cover'}
+                </label>
+                {values.theme.heroImageUrl ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-destructive"
+                    onClick={() => setTheme({ heroImageUrl: '' })}
+                  >
+                    <Trash2 className="h-4 w-4" /> Remove
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -288,17 +351,20 @@ export function StorefrontSettingsForm({
               <span className="text-xs text-muted-foreground">No logo</span>
             )}
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm">
+          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm hover:bg-accent/5">
+            <UploadCloud className="h-4 w-4 text-muted-foreground" />
             <input
               type="file"
-              accept="image/*"
+              accept="image/png,image/jpeg,image/webp,image/gif"
               className="hidden"
+              disabled={uploading === 'logo'}
               onChange={(event) => {
                 const file = event.target.files?.[0];
-                if (file) readLogo(file);
+                if (file) void uploadBrandingAsset(file, 'logo');
+                event.target.value = '';
               }}
             />
-            Upload logo
+            {uploading === 'logo' ? 'Uploading…' : 'Upload logo'}
           </label>
           {values.branding.logoDataUrl ? (
             <Button

@@ -21,11 +21,15 @@ if (fs.existsSync(envPath)) {
 
 import { closeDB, getDB } from '../src/lib/db/sqlite';
 import { messagingRepo } from '../src/lib/db/repositories/messaging.repo';
+import { mediaRepo } from '../src/lib/db/repositories/media.repo';
 import { formatBytes, sweepOrphanedAttachments } from '../src/lib/messaging/attachments';
 
 function main() {
   getDB();
-  const referenced = messagingRepo.referencedAttachmentStorageKeys();
+  const referenced = new Set<string>([
+    ...messagingRepo.referencedAttachmentStorageKeys(),
+    ...mediaRepo.referencedStorageKeys(),
+  ]);
   const report = sweepOrphanedAttachments(referenced);
   console.log(
     `[attachments-gc] scanned ${report.scanned} file(s) · referenced ${referenced.size} · deleted ` +

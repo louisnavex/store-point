@@ -19,6 +19,7 @@ const schema = z.object({
   fulfillment: z.enum(['pickup', 'delivery']),
   shippingAddress: z.string().trim().max(300).optional().default(''),
   note: z.string().trim().max(500).optional().default(''),
+  couponCode: z.string().trim().max(32).optional().default(''),
   lines: z
     .array(
       z.object({
@@ -31,10 +32,20 @@ const schema = z.object({
   idempotencyKey: z.string().trim().min(8).max(120).optional(),
 });
 
+async function clientIp(): Promise<string> {
+  const requestHeaders = await headers();
+  return (
+    requestHeaders.get('x-forwarded-for')?.split(',')[0]?.trim() ||
+    requestHeaders.get('x-real-ip') ||
+    'unknown'
+  );
+}
+
 /**
  * Public checkout. This action is unauthenticated by design, so it validates
- * the live storefront, rate-limits per client, recomputes every price and
- * shipping charge server-side, and never trusts totals from the browser.
+ * the live storefront, rate-limits per client, recomputes every price,
+ * discount, and shipping charge server-side, and never trusts totals from
+ * the browser.
  */
 export async function placeStorefrontOrder(
   slug: string,
@@ -48,11 +59,7 @@ export async function placeStorefrontOrder(
   const store = storesRepo.byId(storefront.storeId);
   if (!store) return { error: 'Store not found.' };
 
-  const requestHeaders = await headers();
-  const ip =
-    requestHeaders.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    requestHeaders.get('x-real-ip') ||
-    'unknown';
+  const ip = await clientIp();
   const limit = take(`storefront-order:${storefront.id}:${ip}`, {
     windowMs: 10 * 60_000,
     maxHits: 12,
@@ -76,6 +83,7 @@ export async function placeStorefrontOrder(
       fulfillment: parsed.data.fulfillment,
       shippingAddress: parsed.data.shippingAddress,
       note: parsed.data.note,
+      couponCode: parsed.data.couponCode || undefined,
       lines: parsed.data.lines,
       idempotencyKey: parsed.data.idempotencyKey ?? null,
     });
@@ -127,4 +135,97 @@ export async function placeStorefrontOrder(
   }
 
   return { orderNumber: created.order.number, redirectUrl };
+}
+
+export async function validateStorefrontCoupon(
+  slug: string,
+  code: string,
+  subtotalCents: number,
+): Promise<
+  | {
+      ok: true;
+      code: string;
+      description: string;
+      discountType: 'percent' | 'fixed';
+      discountValue: number;
+      minOrderCents: number;
+      discountCents: number;
+    }
+  | { error: string }
+> {
+  const storefront = storefrontRepo.publicBySlug(slug);
+  if (!storefront) return { error: 'This storefront is not open right now.' };
+
+  const ip = await clientIp();
+  const limit = take(`storefront-coupon:${storefront.id}:${ip}`, {
+    windowMs: 5 * 60_000,
+    maxHits: 30,
+  });
+  if (!limit.allowed) {
+    return { error: 'Too many promo checks. Please wait a moment.' };
+  }
+
+  const parsed = z
+    .object({
+      code: z.string().trim().min(1, 'Enter a promo code.').max(32),
+      subtotalCents: z.coerce.number().int().nonnegative().max(1_000_000_000),
+    })
+    .safeParse({ code, subtotalCents });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  const check = storefrontRepo.validateCoupon(
+    storefront.id,
+    parsed.data.code,
+    parsed.data.subtotalCents,
+  );
+  if (!check.valid) return { error: check.reason };
+  return {
+    ok: true,
+    code: check.coupon.code,
+    description: check.coupon.description,
+    discountType: check.coupon.discountType,
+    discountValue: check.coupon.discountValue,
+    minOrderCents: check.coupon.minOrderCents,
+    discountCents: check.discountCents,
+  };
+}
+
+export async function lookupStorefrontOrder(
+  slug: string,
+  orderNumber: string,
+  email: string,
+): Promise<{ ok: true; redirectUrl: string } | { error: string }> {
+  const storefront = storefrontRepo.publicBySlug(slug);
+  if (!storefront) return { error: 'This storefront is not open right now.' };
+
+  const ip = await clientIp();
+  const limit = take(`storefront-lookup:${storefront.id}:${ip}`, {
+    windowMs: 10 * 60_000,
+    maxHits: 20,
+  });
+  if (!limit.allowed) {
+    return { error: 'Too many lookups from this connection. Please wait a few minutes.' };
+  }
+
+  const parsed = z
+    .object({
+      orderNumber: z.string().trim().min(3, 'Enter your order number.').max(64),
+      email: z.string().trim().email('Enter the email used at checkout.').max(160),
+    })
+    .safeParse({ orderNumber, email });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  const order = storefrontRepo.lookupCustomerOrder(
+    storefront.id,
+    parsed.data.orderNumber,
+    parsed.data.email,
+  );
+  if (!order) {
+    return { error: 'No matching order was found for that order number and email.' };
+  }
+
+  return {
+    ok: true,
+    redirectUrl: `/s/${storefront.slug}/orders/${encodeURIComponent(order.number)}`,
+  };
 }

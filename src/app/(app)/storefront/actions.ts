@@ -32,6 +32,19 @@ const hexColor = z.string().regex(/^#([0-9a-fA-F]{6})$/, 'Use a hex colour like 
 const nonNegativeInt = z.coerce.number().int().nonnegative();
 const cents = z.coerce.number().int().nonnegative().max(100_000_000);
 
+const mediaUrlOrEmpty = z
+  .string()
+  .max(400_000)
+  .default('')
+  .refine(
+    (value) =>
+      value === '' ||
+      /^\/api\/storefront\/media\/[a-zA-Z0-9_-]+$/.test(value) ||
+      /^data:image\/(png|jpe?g|webp|gif);base64,/.test(value) ||
+      /^https:\/\//i.test(value),
+    'Use an uploaded image (PNG, JPEG, WebP, or GIF) or HTTPS URL.',
+  );
+
 const inputSchema = z.object({
   slug: z.string().trim().min(2).max(48),
   status: z.enum(['draft', 'live', 'paused']),
@@ -44,12 +57,13 @@ const inputSchema = z.object({
     layout: z.enum(['grid', 'list']),
     heroHeadline: z.string().trim().max(120).default(''),
     heroSubhead: z.string().trim().max(240).default(''),
+    heroImageUrl: mediaUrlOrEmpty,
     bannerText: z.string().trim().max(160).default(''),
   }),
   branding: z.object({
     displayName: z.string().trim().min(1).max(80),
     tagline: z.string().trim().max(160).default(''),
-    logoDataUrl: z.string().max(400_000).default(''),
+    logoDataUrl: mediaUrlOrEmpty,
     whiteLabel: z.coerce.number().int().min(0).max(1),
     footerText: z.string().trim().max(240).default(''),
     supportEmail: z.string().trim().max(160).default(''),
@@ -203,25 +217,36 @@ export async function verifyDomainDns(
 export async function saveStorefrontProduct(
   storeId: string,
   productId: string,
-  input: { onlinePriceCents: number | null; images: string[] },
+  input: { onlinePriceCents: number | null; onlineCompareAtCents?: number | null; images: string[] },
 ): Promise<ActionResult> {
   const auth = await authorize(storeId, Permission.StorefrontManage);
   if ('error' in auth) return { error: auth.error };
   const imageSchema = z
     .string()
-    .max(400_000, 'Each image must be under 300KB.')
-    .regex(/^data:image\/(png|jpe?g|webp|gif);base64,/, 'Images must be PNG, JPEG, WebP, or GIF.');
+    .max(400_000, 'Image URL or payload is too large.')
+    .refine(
+      (value) =>
+        /^\/api\/storefront\/media\/[a-zA-Z0-9_-]+$/.test(value) ||
+        /^data:image\/(png|jpe?g|webp|gif);base64,/.test(value) ||
+        /^https:\/\//i.test(value),
+      'Images must be uploaded PNG, JPEG, WebP, or GIF photos.',
+    );
   const parsed = z
     .object({
       productId: z.string().min(1),
       onlinePriceCents: z.union([z.null(), z.coerce.number().int().nonnegative().max(100_000_000)]),
-      images: z.array(imageSchema).max(3, 'Use up to 3 images per product.'),
+      onlineCompareAtCents: z
+        .union([z.undefined(), z.null(), z.coerce.number().int().nonnegative().max(100_000_000)])
+        .optional(),
+      images: z.array(imageSchema).max(6, 'Use up to 6 images per product.'),
     })
     .safeParse({ productId, ...input });
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   try {
     const product = storefrontRepo.updateStorefrontProduct(storeId, parsed.data.productId, {
       onlinePriceCents: parsed.data.onlinePriceCents,
+      onlineCompareAtCents:
+        parsed.data.onlineCompareAtCents === undefined ? undefined : parsed.data.onlineCompareAtCents,
       images: parsed.data.images,
     });
     if (!product) return { error: 'Product not found.' };
@@ -235,6 +260,7 @@ export async function saveStorefrontProduct(
       metadata: {
         sku: product.sku,
         onlinePriceCents: product.onlinePriceCents,
+        onlineCompareAtCents: product.onlineCompareAtCents ?? null,
         imageCount: parsed.data.images.length,
       },
     });
@@ -411,4 +437,117 @@ export async function cancelStorefrontOrder(storeId: string, orderId: string): P
   } catch (error) {
     return { error: (error as Error).message };
   }
+}
+
+export async function createStorefrontCoupon(
+  storeId: string,
+  input: {
+    code: string;
+    description?: string;
+    discountType: 'percent' | 'fixed';
+    discountValue: number;
+    minOrderCents?: number;
+    maxUses?: number | null;
+    expiresAt?: string | null;
+  },
+): Promise<ActionResult> {
+  const auth = await authorize(storeId, Permission.StorefrontManage);
+  if ('error' in auth) return { error: auth.error };
+  const parsed = z
+    .object({
+      code: z.string().trim().min(2, 'Enter a code (2–32 characters).').max(32),
+      description: z.string().trim().max(160).optional().default(''),
+      discountType: z.enum(['percent', 'fixed']),
+      discountValue: z.coerce.number().int().positive(),
+      minOrderCents: z.coerce.number().int().nonnegative().max(100_000_000).optional().default(0),
+      maxUses: z.union([z.null(), z.coerce.number().int().positive().max(1_000_000)]).optional().default(null),
+      expiresAt: z.union([z.null(), z.string().trim().max(64)]).optional().default(null),
+    })
+    .safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  try {
+    const storefront = storefrontRepo.ensureForStore(storeId, auth.session.userId!);
+    let normalizedExpiresAt: string | null = null;
+    if (parsed.data.expiresAt) {
+      const dt = new Date(parsed.data.expiresAt);
+      if (Number.isNaN(dt.getTime())) return { error: 'Enter a valid expiration date.' };
+      // Set end of day if a plain YYYY-MM-DD date string was submitted.
+      if (/^\d{4}-\d{2}-\d{2}$/.test(parsed.data.expiresAt)) {
+        dt.setUTCHours(23, 59, 59, 999);
+      }
+      normalizedExpiresAt = dt.toISOString();
+    }
+    const coupon = storefrontRepo.createCoupon(storeId, storefront.id, {
+      code: parsed.data.code,
+      description: parsed.data.description,
+      discountType: parsed.data.discountType,
+      discountValue: parsed.data.discountValue,
+      minOrderCents: parsed.data.minOrderCents,
+      maxUses: parsed.data.maxUses,
+      expiresAt: normalizedExpiresAt,
+    });
+    auditRepo.record({
+      storeId,
+      actorId: auth.session.userId,
+      actorEmail: auth.session.email ?? null,
+      action: 'storefront.settings',
+      entityType: 'StorefrontCoupon',
+      entityId: coupon.id,
+      metadata: {
+        event: 'coupon_create',
+        code: coupon.code,
+        discountType: coupon.discountType,
+        discountValue: coupon.discountValue,
+      },
+    });
+    refreshStorefront();
+    return { ok: true };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
+export async function toggleStorefrontCoupon(
+  storeId: string,
+  couponId: string,
+  active: boolean,
+): Promise<ActionResult> {
+  const auth = await authorize(storeId, Permission.StorefrontManage);
+  if ('error' in auth) return { error: auth.error };
+  const parsed = z.object({ couponId: z.string().min(1), active: z.boolean() }).safeParse({ couponId, active });
+  if (!parsed.success) return { error: 'Invalid promo code.' };
+  const coupon = storefrontRepo.setCouponActive(storeId, parsed.data.couponId, parsed.data.active);
+  if (!coupon) return { error: 'Promo code not found.' };
+  auditRepo.record({
+    storeId,
+    actorId: auth.session.userId,
+    actorEmail: auth.session.email ?? null,
+    action: 'storefront.settings',
+    entityType: 'StorefrontCoupon',
+    entityId: coupon.id,
+    metadata: { event: 'coupon_toggle', code: coupon.code, active: parsed.data.active },
+  });
+  refreshStorefront();
+  return { ok: true };
+}
+
+export async function deleteStorefrontCoupon(storeId: string, couponId: string): Promise<ActionResult> {
+  const auth = await authorize(storeId, Permission.StorefrontManage);
+  if ('error' in auth) return { error: auth.error };
+  const parsed = z.string().min(1).safeParse(couponId);
+  if (!parsed.success) return { error: 'Missing promo code.' };
+  const ok = storefrontRepo.deleteCoupon(storeId, parsed.data);
+  if (!ok) return { error: 'Promo code not found.' };
+  auditRepo.record({
+    storeId,
+    actorId: auth.session.userId,
+    actorEmail: auth.session.email ?? null,
+    action: 'storefront.settings',
+    entityType: 'StorefrontCoupon',
+    entityId: parsed.data,
+    metadata: { event: 'coupon_delete' },
+  });
+  refreshStorefront();
+  return { ok: true };
 }

@@ -43,7 +43,18 @@ export async function StorefrontView({ storefront }: { storefront: Storefront })
     ...(config.branding.supportPhone ? { telephone: config.branding.supportPhone } : {}),
     makesOffer: products.map((product) => ({
       '@type': 'Offer',
-      itemOffered: { '@type': 'Product', name: product.name, sku: product.sku },
+      itemOffered: {
+        '@type': 'Product',
+        name: product.name,
+        sku: product.sku,
+        ...(product.images[0]
+          ? {
+              image: product.images[0].startsWith('/')
+                ? `${appBase}${product.images[0]}`
+                : product.images[0],
+            }
+          : {}),
+      },
       price: (product.priceCents / 100).toFixed(2),
       priceCurrency: store.currency,
       availability:

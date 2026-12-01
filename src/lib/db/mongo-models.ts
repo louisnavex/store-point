@@ -335,6 +335,7 @@ const ProductSchema = new Schema(
     onlinePublished: { type: Boolean, default: true },
     onlineFeatured: { type: Boolean, default: false },
     onlinePriceCents: { type: Number, default: null },
+    onlineCompareAtCents: { type: Number, default: null },
     onlineImagesJson: { type: String, default: '[]' },
     createdAt: ts,
     updatedAt: ts,
@@ -459,6 +460,9 @@ const StorefrontOrderSchema = new Schema(
     shippingAddress: { type: String, default: '' },
     note: { type: String, default: '' },
     subtotalCents: { type: Number, default: 0 },
+    discountCents: { type: Number, default: 0 },
+    couponId: { type: String, default: null },
+    couponCode: { type: String, default: '' },
     shippingCents: { type: Number, default: 0 },
     totalCents: { type: Number, required: true },
     currency: { type: String, required: true },
@@ -494,6 +498,47 @@ const StorefrontOrderItemSchema = new Schema(
     lineTotalCents: { type: Number, required: true },
   },
   { _id: false, versionKey: false, strict: false },
+);
+
+const MediaAssetSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    ownerType: { type: String, required: true, index: true },
+    ownerId: { type: String, required: true, index: true },
+    mimeType: { type: String, required: true },
+    fileName: { type: String, required: true },
+    byteSize: { type: Number, required: true },
+    width: Number,
+    height: Number,
+    storageKey: { type: String, required: true },
+    createdBy: { type: String, required: true },
+    createdAt: ts,
+    deletedAt: String,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const StorefrontCouponSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    storefrontId: { type: String, required: true, index: true },
+    code: { type: String, required: true },
+    description: { type: String, default: '' },
+    discountType: { type: String, required: true },
+    discountValue: { type: Number, required: true },
+    minOrderCents: { type: Number, default: 0 },
+    maxUses: Number,
+    usedCount: { type: Number, default: 0 },
+    startsAt: String,
+    expiresAt: String,
+    active: { type: Number, default: 1 },
+    createdAt: ts,
+    updatedAt: ts,
+    deletedAt: String,
+  },
+  { _id: false, versionKey: false, strict: false, indexes: [{ key: { storefrontId: 1, code: 1 } }] },
 );
 
 const SupplierSchema = new Schema(
@@ -611,6 +656,8 @@ export const M = {
   Storefront: mongoose.models.Storefront || mongoose.model('Storefront', StorefrontSchema),
   StorefrontOrder: mongoose.models.StorefrontOrder || mongoose.model('StorefrontOrder', StorefrontOrderSchema),
   StorefrontOrderItem: mongoose.models.StorefrontOrderItem || mongoose.model('StorefrontOrderItem', StorefrontOrderItemSchema),
+  MediaAsset: mongoose.models.MediaAsset || mongoose.model('MediaAsset', MediaAssetSchema),
+  StorefrontCoupon: mongoose.models.StorefrontCoupon || mongoose.model('StorefrontCoupon', StorefrontCouponSchema),
   Customer: mongoose.models.Customer || mongoose.model('Customer', CustomerSchema),
   Sale: mongoose.models.Sale || mongoose.model('Sale', SaleSchema),
   SaleItem: mongoose.models.SaleItem || mongoose.model('SaleItem', SaleItemSchema),

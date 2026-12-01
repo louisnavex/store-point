@@ -9,7 +9,12 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { FormLabel } from '@/components/ui/label';
-import { createProduct, updateProduct, deleteProduct } from './actions';
+import { createProduct, updateProduct, deleteProduct, saveProductImages } from './actions';
+import {
+  ProductMediaUploader,
+  deleteRemovedMediaAssets,
+  uploadMediaFile,
+} from '@/components/storefront/product-media-uploader';
 
 const schema = z.object({
   sku: z.string().min(1).max(40),
@@ -37,6 +42,7 @@ interface Initial {
   lowStockThreshold: number;
   active: boolean;
   trackStock: boolean;
+  images?: string[];
 }
 
 export function ProductForm({
@@ -55,6 +61,9 @@ export function ProductForm({
   onClose?: () => void;
 }) {
   const router = useRouter();
+  const initialImages = React.useMemo(() => initial?.images ?? [], [initial]);
+  const [images, setImages] = React.useState<string[]>(initialImages);
+  const [queuedFiles, setQueuedFiles] = React.useState<File[]>([]);
   const {
     register,
     handleSubmit,
@@ -86,13 +95,36 @@ export function ProductForm({
     // Services carry no inventory: zero the stock fields before saving.
     const payload = { ...v, stockQty: v.trackStock ? v.stockQty : 0, lowStockThreshold: v.trackStock ? v.lowStockThreshold : 0 };
     Object.entries(payload).forEach(([k, val]) => fd.append(k, String(val)));
-    if (mode === 'edit' && initial?.id) fd.append('id', initial.id);
+    if (mode === 'edit' && initial?.id) {
+      fd.append('id', initial.id);
+      fd.append('imagesJson', JSON.stringify(images));
+    }
     const result = mode === 'edit' ? await updateProduct(storeId, fd) : await createProduct(storeId, fd);
     if ((result as { error?: string })?.error) {
       setError('name', { message: (result as { error: string }).error });
       toast.error((result as { error: string }).error);
       return;
     }
+
+    if (mode === 'create' && queuedFiles.length > 0 && 'id' in result && result.id) {
+      const uploadedUrls: string[] = [];
+      for (const file of queuedFiles) {
+        try {
+          const uploaded = await uploadMediaFile(file, 'product', result.id);
+          uploadedUrls.push(uploaded.url);
+        } catch (err) {
+          toast.error((err as Error).message || `Could not upload ${file.name}`);
+        }
+      }
+      if (uploadedUrls.length > 0) {
+        await saveProductImages(storeId, result.id, uploadedUrls);
+      }
+    }
+
+    if (mode === 'edit') {
+      void deleteRemovedMediaAssets(initialImages, images);
+    }
+
     toast.success(mode === 'edit' ? 'Product updated' : 'Product created');
     if (mode === 'create' && onClose) {
       router.refresh();
@@ -209,6 +241,18 @@ export function ProductForm({
         {isManagerPlus && (
           <span className="text-xs text-muted-foreground">Current margin: <strong className={margin > 30 ? 'text-success' : margin > 0 ? 'text-amber-600' : 'text-destructive'}>{margin}%</strong></span>
         )}
+      </div>
+
+      <div className="sm:col-span-2">
+        <FormLabel hint="Shown on the online storefront and product table">Product photos</FormLabel>
+        <ProductMediaUploader
+          ownerId={mode === 'edit' ? (initial?.id ?? null) : null}
+          urls={images}
+          onUrlsChange={setImages}
+          queuedFiles={queuedFiles}
+          onQueuedFilesChange={setQueuedFiles}
+          disabled={isSubmitting}
+        />
       </div>
 
       <div className="sm:col-span-2 flex items-center justify-between gap-3 border-t pt-4">

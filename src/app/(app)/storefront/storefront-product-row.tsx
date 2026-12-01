@@ -6,8 +6,12 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { FormLabel } from '@/components/ui/label';
-import { ImagePlus, Save, Star, Trash2 } from 'lucide-react';
+import { Save, Star } from 'lucide-react';
 import { saveStorefrontProduct, setProductFeatured } from './actions';
+import {
+  ProductMediaUploader,
+  deleteRemovedMediaAssets,
+} from '@/components/storefront/product-media-uploader';
 
 export interface StorefrontProductRowData {
   id: string;
@@ -15,6 +19,7 @@ export interface StorefrontProductRowData {
   name: string;
   cataloguePriceCents: number;
   onlinePriceCents: number | null;
+  onlineCompareAtCents: number | null;
   onlineImagesJson: string;
   stockQty: number;
   active: 0 | 1;
@@ -26,7 +31,7 @@ function parseImages(raw: string): string[] {
   try {
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed)
-      ? parsed.filter((value): value is string => typeof value === 'string').slice(0, 3)
+      ? parsed.filter((value): value is string => typeof value === 'string').slice(0, 6)
       : [];
   } catch {
     return [];
@@ -40,27 +45,13 @@ export function StorefrontProductRow({ storeId, product }: { storeId: string; pr
   const [price, setPrice] = React.useState(
     product.onlinePriceCents === null ? '' : (product.onlinePriceCents / 100).toFixed(2),
   );
+  const [compareAt, setCompareAt] = React.useState(
+    product.onlineCompareAtCents === null ? '' : (product.onlineCompareAtCents / 100).toFixed(2),
+  );
+  const [savedImages, setSavedImages] = React.useState<string[]>(() => parseImages(product.onlineImagesJson));
   const [images, setImages] = React.useState<string[]>(() => parseImages(product.onlineImagesJson));
   const [featured, setFeatured] = React.useState(product.onlineFeatured === 1);
   const [featuring, setFeaturing] = React.useState(false);
-
-  function addImage(file: File) {
-    if (images.length >= 3) {
-      toast.error('Up to 3 images per product.');
-      return;
-    }
-    if (file.size > 200_000) {
-      toast.error('Each image must be under 200KB.');
-      return;
-    }
-    if (!/^image\/(png|jpe?g|webp|gif)$/.test(file.type)) {
-      toast.error('Use PNG, JPEG, WebP, or GIF.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => setImages((current) => [...current, String(reader.result)].slice(0, 3));
-    reader.readAsDataURL(file);
-  }
 
   async function toggleFeatured() {
     const next = !featured;
@@ -84,13 +75,32 @@ export function StorefrontProductRow({ storeId, product }: { storeId: string; pr
       toast.error('Enter a valid price or leave it blank to use the catalogue price.');
       return;
     }
+
+    const trimmedCompare = compareAt.trim();
+    const onlineCompareAtCents = trimmedCompare === '' ? null : Math.round(Number(trimmedCompare) * 100);
+    if (onlineCompareAtCents !== null && (!Number.isFinite(onlineCompareAtCents) || onlineCompareAtCents < 0)) {
+      toast.error('Enter a valid compare-at price or leave it blank.');
+      return;
+    }
+    const effectivePrice = onlinePriceCents ?? product.cataloguePriceCents;
+    if (onlineCompareAtCents !== null && onlineCompareAtCents <= effectivePrice) {
+      toast.error('Compare-at price must be higher than the selling price to show a discount.');
+      return;
+    }
+
     setBusy(true);
-    const result = await saveStorefrontProduct(storeId, product.id, { onlinePriceCents, images });
+    const result = await saveStorefrontProduct(storeId, product.id, {
+      onlinePriceCents,
+      onlineCompareAtCents,
+      images,
+    });
     setBusy(false);
     if ('error' in result) {
       toast.error(result.error);
       return;
     }
+    void deleteRemovedMediaAssets(savedImages, images);
+    setSavedImages(images);
     toast.success('Storefront listing updated');
     setOpen(false);
     router.refresh();
@@ -110,8 +120,9 @@ export function StorefrontProductRow({ storeId, product }: { storeId: string; pr
               {product.sku} · {product.stockQty} on hand ·{' '}
               {product.onlinePriceCents === null
                 ? 'catalogue price'
-                : `online price ${(product.onlinePriceCents / 100).toFixed(2)}`}
-              {images.length > 0 ? ` · ${images.length} image${images.length === 1 ? '' : 's'}` : ''}
+                : `online ${(product.onlinePriceCents / 100).toFixed(2)}`}
+              {product.onlineCompareAtCents ? ` (was ${(product.onlineCompareAtCents / 100).toFixed(2)})` : ''}
+              {images.length > 0 ? ` · ${images.length} photo${images.length === 1 ? '' : 's'}` : ''}
               {product.onlineFeatured === 1 ? ' · featured' : ''}
               {product.active === 0 ? ' · inactive (hidden)' : ''}
             </div>
@@ -137,7 +148,7 @@ export function StorefrontProductRow({ storeId, product }: { storeId: string; pr
       </div>
 
       {open ? (
-        <div className="mt-3 space-y-3 rounded-md border bg-muted/30 p-3">
+        <div className="mt-3 space-y-4 rounded-md border bg-muted/30 p-3.5">
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <FormLabel hint={`Catalogue ${(product.cataloguePriceCents / 100).toFixed(2)}`}>
@@ -156,39 +167,29 @@ export function StorefrontProductRow({ storeId, product }: { storeId: string; pr
               </p>
             </div>
             <div>
-              <FormLabel hint={`${images.length}/3`}>Images</FormLabel>
-              <div className="flex flex-wrap items-center gap-2">
-                {images.map((src, index) => (
-                  <div key={`${index}-${src.slice(-8)}`} className="relative h-14 w-14 overflow-hidden rounded-md border">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={src} alt="" className="h-full w-full object-cover" />
-                    <button
-                      type="button"
-                      aria-label="Remove image"
-                      onClick={() => setImages((current) => current.filter((_, i) => i !== index))}
-                      className="absolute right-0 top-0 rounded-bl bg-black/60 p-0.5 text-white"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-                ))}
-                {images.length < 3 ? (
-                  <label className="flex h-14 w-14 cursor-pointer items-center justify-center rounded-md border border-dashed text-muted-foreground">
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
-                      className="hidden"
-                      onChange={(event) => {
-                        const file = event.target.files?.[0];
-                        if (file) addImage(file);
-                      }}
-                    />
-                    <ImagePlus className="h-5 w-5" />
-                  </label>
-                ) : null}
-              </div>
-              <p className="mt-1 text-xs text-muted-foreground">Under 200KB each, stored offline-safe.</p>
+              <FormLabel hint="Strikethrough price for sales">Compare-at price</FormLabel>
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                value={compareAt}
+                placeholder="Optional (e.g. 29.00)"
+                onChange={(event) => setCompareAt(event.target.value)}
+              />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Must exceed selling price to show a discount badge.
+              </p>
             </div>
+          </div>
+          <div>
+            <FormLabel hint={`${images.length}/6`}>Product gallery</FormLabel>
+            <ProductMediaUploader
+              ownerId={product.id}
+              urls={images}
+              onUrlsChange={setImages}
+              disabled={busy}
+              compact
+            />
           </div>
           <div className="flex justify-end gap-2">
             <Button type="button" size="sm" onClick={save} disabled={busy}>

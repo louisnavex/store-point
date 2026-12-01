@@ -6,8 +6,12 @@ import {
   ArrowRight,
   Check,
   ChevronDown,
+  Heart,
+  LayoutGrid,
+  List,
   Mail,
   Minus,
+  PackageSearch,
   Phone,
   Plus,
   Search,
@@ -16,6 +20,7 @@ import {
   Sparkles,
   Star,
   Store,
+  Tag,
   Trash2,
   Truck,
   X,
@@ -30,7 +35,9 @@ import type {
   StorefrontShipping,
   StorefrontTheme,
 } from '@/lib/types';
-import { placeStorefrontOrder } from '@/app/s/[slug]/actions';
+import { placeStorefrontOrder, validateStorefrontCoupon } from '@/app/s/[slug]/actions';
+import { ProductQuickViewModal } from './product-quick-view';
+import { TrackOrderModal } from './track-order-modal';
 
 interface Props {
   storefrontSlug: string;
@@ -49,9 +56,18 @@ interface Props {
 }
 
 type Cart = Record<string, number>;
-type Sort = 'featured' | 'price-asc' | 'price-desc' | 'name';
-type Filter = 'all' | 'in-stock' | 'featured';
+type Sort = 'featured' | 'price-asc' | 'price-desc' | 'name' | 'discount';
+type Filter = 'all' | 'in-stock' | 'featured' | 'on-sale' | 'saved';
 type CheckoutStep = 'bag' | 'details';
+
+interface AppliedCoupon {
+  code: string;
+  description: string;
+  discountType: 'percent' | 'fixed';
+  discountValue: number;
+  minOrderCents: number;
+  discountCents: number;
+}
 
 const FONT_CLASS: Record<StorefrontTheme['font'], string> = {
   sans: 'font-sans',
@@ -63,11 +79,23 @@ function money(cents: number, currency: string) {
   return formatMoney(cents, currency);
 }
 
+function discountPercent(product: PublicStorefrontProduct): number {
+  if (product.compareAtPriceCents === null || product.compareAtPriceCents <= product.priceCents) {
+    return 0;
+  }
+  return Math.round(
+    ((product.compareAtPriceCents - product.priceCents) / product.compareAtPriceCents) * 100,
+  );
+}
+
 function ProductCard({
   product,
   currency,
   isDark,
   list,
+  wishlisted,
+  onToggleWishlist,
+  onQuickView,
   className = '',
   controls,
 }: {
@@ -75,11 +103,15 @@ function ProductCard({
   currency: string;
   isDark: boolean;
   list: boolean;
+  wishlisted: boolean;
+  onToggleWishlist: (productId: string) => void;
+  onQuickView: (product: PublicStorefrontProduct) => void;
   className?: string;
   controls: React.ReactNode;
 }) {
   const soldOut = product.trackStock === 1 && product.availableQty <= 0;
   const lowStock = product.trackStock === 1 && product.availableQty > 0 && product.availableQty <= 3;
+  const pctOff = discountPercent(product);
   const muted = isDark ? 'text-slate-400' : 'text-slate-500';
   const border = isDark ? 'border-white/10' : 'border-slate-200/80';
   const surface = isDark ? 'bg-white/[0.04]' : 'bg-white';
@@ -94,68 +126,103 @@ function ProductCard({
 
   return (
     <article
+      id={product.id}
       className={`group flex overflow-hidden rounded-2xl border ${border} ${surface} ${
         list ? 'sm:flex-row' : 'flex-col'
-      } transition duration-300 hover:-translate-y-1 hover:shadow-[0_24px_60px_-36px_rgba(15,23,42,0.55)] ${className}`}
+      } transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_24px_60px_-36px_rgba(15,23,42,0.45)] ${className}`}
     >
       <div
         className={`relative shrink-0 overflow-hidden ${
           list
-            ? 'aspect-[16/10] sm:aspect-auto sm:w-52 sm:self-stretch'
+            ? 'aspect-[16/10] sm:aspect-auto sm:w-56 sm:self-stretch'
             : 'aspect-[4/3]'
-        } ${soldOut ? 'opacity-70' : ''}`}
+        } ${soldOut ? 'opacity-75' : ''}`}
       >
-        {product.images[0] ? (
-          <>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src={product.images[0]}
-              alt={product.name}
-              className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]"
-            />
-            {product.images[1] ? (
-              // eslint-disable-next-line @next/next/no-img-element
+        <button
+          type="button"
+          onClick={() => onQuickView(product)}
+          aria-label={`Inspect ${product.name}`}
+          className="relative block h-full w-full text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
+        >
+          {product.images[0] ? (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={product.images[1]}
-                alt=""
-                aria-hidden="true"
-                className="absolute inset-0 h-full w-full object-cover opacity-0 transition duration-500 group-hover:opacity-100"
+                src={product.images[0]}
+                alt={product.name}
+                referrerPolicy="no-referrer"
+                className="absolute inset-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.04]"
               />
-            ) : null}
-          </>
-        ) : (
-          <div
-            className="absolute inset-0 flex items-center justify-center"
-            style={{ background: 'var(--store-accent-soft)' }}
-          >
-            <span
-              className="text-5xl font-semibold tracking-tight opacity-70"
-              style={{ color: 'var(--store-accent)' }}
+              {product.images[1] ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={product.images[1]}
+                  alt=""
+                  aria-hidden="true"
+                  referrerPolicy="no-referrer"
+                  className="absolute inset-0 h-full w-full object-cover opacity-0 transition duration-500 group-hover:opacity-100"
+                />
+              ) : null}
+            </>
+          ) : (
+            <div
+              className="absolute inset-0 flex items-center justify-center"
+              style={{ background: 'var(--store-accent-soft)' }}
             >
-              {(product.name.trim()[0] ?? '?').toUpperCase()}
-            </span>
-          </div>
-        )}
+              <span
+                className="text-5xl font-semibold tracking-tight opacity-70"
+                style={{ color: 'var(--store-accent)' }}
+              >
+                {(product.name.trim()[0] ?? '?').toUpperCase()}
+              </span>
+            </div>
+          )}
+        </button>
 
-        <div className="absolute left-3 top-3 flex flex-wrap gap-1.5">
-          {product.featured === 1 ? (
-            <span
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] shadow-sm"
-              style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
-            >
-              <Star className="h-3 w-3 fill-current" /> Featured
-            </span>
-          ) : null}
-          {soldOut ? (
-            <span className="rounded-full bg-slate-950/80 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] text-white shadow-sm">
-              Sold out
-            </span>
-          ) : lowStock ? (
-            <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.08em] text-amber-800 shadow-sm">
-              Low stock
-            </span>
-          ) : null}
-        </div>
+        {/* At most one concise corner tag to keep photography clean */}
+        {soldOut ? (
+          <span className="pointer-events-none absolute left-3 top-3 rounded-md bg-slate-950/85 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+            Sold out
+          </span>
+        ) : pctOff > 0 ? (
+          <span className="pointer-events-none absolute left-3 top-3 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+            −{pctOff}%
+          </span>
+        ) : product.featured === 1 ? (
+          <span
+            className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider shadow-sm"
+            style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+          >
+            <Star className="h-2.5 w-2.5 fill-current" /> Featured
+          </span>
+        ) : null}
+
+        <button
+          type="button"
+          onClick={() => onToggleWishlist(product.id)}
+          aria-pressed={wishlisted}
+          aria-label={wishlisted ? `Remove ${product.name} from saved items` : `Save ${product.name}`}
+          className={`absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-full border backdrop-blur-md transition ${
+            wishlisted
+              ? 'border-rose-300 bg-white/95 text-rose-500 shadow-sm'
+              : isDark
+                ? 'border-white/15 bg-slate-950/65 text-slate-200 hover:bg-slate-900'
+                : 'border-slate-200/80 bg-white/90 text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <Heart className={`h-4 w-4 ${wishlisted ? 'fill-current' : ''}`} />
+        </button>
+
+        {product.images.length > 1 ? (
+          <div className="pointer-events-none absolute bottom-2.5 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full bg-black/40 px-2 py-1 backdrop-blur-sm">
+            {product.images.slice(0, 6).map((_, idx) => (
+              <span
+                key={idx}
+                className={`h-1 w-1 rounded-full ${idx === 0 ? 'bg-white' : 'bg-white/45'}`}
+              />
+            ))}
+          </div>
+        ) : null}
       </div>
 
       <div className="flex min-w-0 flex-1 flex-col p-4 sm:p-5">
@@ -163,15 +230,30 @@ function ProductCard({
           {product.categoryName || product.sku}
         </p>
         <h3 className="mt-1 line-clamp-2 text-[15px] font-semibold leading-snug tracking-tight">
-          {product.name}
+          <button
+            type="button"
+            onClick={() => onQuickView(product)}
+            className="text-left transition hover:opacity-75 focus-visible:outline-none focus-visible:underline"
+          >
+            {product.name}
+          </button>
         </h3>
         {product.description ? (
           <p className={`mt-1.5 line-clamp-2 text-sm leading-relaxed ${muted}`}>
             {product.description}
           </p>
         ) : null}
-        <div className="mt-3 flex items-baseline justify-between gap-2">
-          <p className="text-lg font-semibold tracking-tight">{money(product.priceCents, currency)}</p>
+        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex items-baseline gap-2">
+            <p className="text-lg font-semibold tracking-tight tabular-nums">
+              {money(product.priceCents, currency)}
+            </p>
+            {pctOff > 0 ? (
+              <span className={`text-xs line-through tabular-nums ${muted}`}>
+                {money(product.compareAtPriceCents!, currency)}
+              </span>
+            ) : null}
+          </div>
           <span
             className={`text-[11px] font-medium ${
               soldOut ? 'text-rose-500' : lowStock ? 'text-amber-600' : muted
@@ -203,12 +285,23 @@ export function StorefrontShop({
 }: Props) {
   const isDark = theme.mode === 'dark';
   const [cart, setCart] = React.useState<Cart>({});
+  const [wishlist, setWishlist] = React.useState<string[]>([]);
+  const [hydrated, setHydrated] = React.useState(false);
   const [cartOpen, setCartOpen] = React.useState(false);
+  const [quickView, setQuickView] = React.useState<PublicStorefrontProduct | null>(null);
+  const [trackOpen, setTrackOpen] = React.useState(false);
   const [step, setStep] = React.useState<CheckoutStep>('bag');
   const [query, setQuery] = React.useState('');
   const [sort, setSort] = React.useState<Sort>('featured');
   const [filter, setFilter] = React.useState<Filter>('all');
   const [category, setCategory] = React.useState('all');
+  const [layout, setLayout] = React.useState<'grid' | 'list'>(theme.layout);
+
+  const [couponInput, setCouponInput] = React.useState('');
+  const [appliedCoupon, setAppliedCoupon] = React.useState<AppliedCoupon | null>(null);
+  const [couponBusy, setCouponBusy] = React.useState(false);
+  const [couponError, setCouponError] = React.useState<string | null>(null);
+
   const [form, setForm] = React.useState({
     customerName: '',
     customerEmail: '',
@@ -224,6 +317,60 @@ export function StorefrontShop({
   const searchRef = React.useRef<HTMLInputElement>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
 
+  const cartStorageKey = `storepoint-cart:${storefrontSlug}`;
+  const wishlistStorageKey = `storepoint-wishlist:${storefrontSlug}`;
+
+  React.useEffect(() => {
+    try {
+      const rawCart = window.localStorage.getItem(cartStorageKey);
+      if (rawCart) {
+        const parsed = JSON.parse(rawCart) as Record<string, unknown>;
+        if (parsed && typeof parsed === 'object') {
+          const validIds = new Set(products.map((p) => p.id));
+          const nextCart: Cart = {};
+          for (const [id, qty] of Object.entries(parsed)) {
+            if (!validIds.has(id)) continue;
+            const n = Number(qty);
+            if (Number.isInteger(n) && n > 0) nextCart[id] = Math.min(n, 25);
+          }
+          setCart(nextCart);
+        }
+      }
+      const rawWish = window.localStorage.getItem(wishlistStorageKey);
+      if (rawWish) {
+        const parsedWish = JSON.parse(rawWish) as unknown;
+        if (Array.isArray(parsedWish)) {
+          const validIds = new Set(products.map((p) => p.id));
+          setWishlist(parsedWish.filter((v): v is string => typeof v === 'string' && validIds.has(v)));
+        }
+      }
+    } catch {
+      // Ignore storage access errors in private contexts.
+    } finally {
+      setHydrated(true);
+    }
+  }, [cartStorageKey, wishlistStorageKey, products]);
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(cartStorageKey, JSON.stringify(cart));
+    } catch {
+      // ignore
+    }
+  }, [cart, cartStorageKey, hydrated]);
+
+  React.useEffect(() => {
+    if (!hydrated) return;
+    try {
+      window.localStorage.setItem(wishlistStorageKey, JSON.stringify(wishlist));
+    } catch {
+      // ignore
+    }
+  }, [wishlist, wishlistStorageKey, hydrated]);
+
+  const wishlistSet = React.useMemo(() => new Set(wishlist), [wishlist]);
+
   const lines = React.useMemo(
     () =>
       Object.entries(cart)
@@ -236,6 +383,21 @@ export function StorefrontShop({
   );
 
   const subtotal = lines.reduce((total, line) => total + line.product.priceCents * line.qty, 0);
+
+  // Recalculate client preview discount if cart changes cleanly.
+  const effectiveDiscount = React.useMemo(() => {
+    if (!appliedCoupon || subtotal <= 0) return 0;
+    if (subtotal < appliedCoupon.minOrderCents) return 0;
+    const raw =
+      appliedCoupon.discountType === 'percent'
+        ? Math.floor((subtotal * appliedCoupon.discountValue) / 100)
+        : appliedCoupon.discountValue;
+    return Math.min(raw, subtotal);
+  }, [appliedCoupon, subtotal]);
+
+  const couponBelowMinimum =
+    appliedCoupon !== null && subtotal > 0 && subtotal < appliedCoupon.minOrderCents;
+
   const freeOver = shipping.freeDeliveryOverCents;
   const deliveryFee =
     form.fulfillment === 'delivery' && shipping.deliveryEnabled === 1
@@ -243,7 +405,7 @@ export function StorefrontShop({
         ? 0
         : shipping.flatRateCents
       : 0;
-  const total = subtotal + deliveryFee;
+  const total = Math.max(0, subtotal - effectiveDiscount) + deliveryFee;
   const itemCount = lines.reduce((count, line) => count + line.qty, 0);
   const wouldExceedStock = lines.some(
     (line) => line.product.trackStock === 1 && line.qty > line.product.availableQty,
@@ -251,6 +413,9 @@ export function StorefrontShop({
 
   const featured = products.filter((product) => product.featured === 1);
   const hasFeatured = featured.length > 0;
+  const saleProducts = products.filter((product) => discountPercent(product) > 0);
+  const hasSales = saleProducts.length > 0;
+
   const categories = React.useMemo(() => {
     const counts = new Map<string, { id: string; name: string; count: number }>();
     for (const product of products) {
@@ -270,15 +435,18 @@ export function StorefrontShop({
         if (category !== 'all' && product.categoryId !== category) return false;
         if (filter === 'featured') return product.featured === 1;
         if (filter === 'in-stock') return !(product.trackStock === 1 && product.availableQty <= 0);
+        if (filter === 'on-sale') return discountPercent(product) > 0;
+        if (filter === 'saved') return wishlistSet.has(product.id);
         return true;
       }),
-    [searched, filter, category],
+    [searched, filter, category, wishlistSet],
   );
   const sorted = React.useMemo(() => {
     const rows = filtered.slice();
     if (sort === 'price-asc') rows.sort((a, b) => a.priceCents - b.priceCents);
     else if (sort === 'price-desc') rows.sort((a, b) => b.priceCents - a.priceCents);
     else if (sort === 'name') rows.sort((a, b) => a.name.localeCompare(b.name));
+    else if (sort === 'discount') rows.sort((a, b) => discountPercent(b) - discountPercent(a));
     else rows.sort((a, b) => b.featured - a.featured);
     return rows;
   }, [filtered, sort]);
@@ -316,7 +484,7 @@ export function StorefrontShop({
     text: paymentMode === 'online' ? 'Processed by OpenPay' : 'Pay on collection',
   });
 
-  const cartSignature = lines.map((line) => `${line.product.id}:${line.qty}`).join('|');
+  const cartSignature = `${lines.map((line) => `${line.product.id}:${line.qty}`).join('|')}|${appliedCoupon?.code ?? ''}`;
 
   React.useEffect(() => {
     idempotencyKey.current = null;
@@ -361,12 +529,12 @@ export function StorefrontShop({
     scrollRef.current?.scrollTo({ top: 0 });
   }, [step, cartOpen]);
 
-  function add(product: PublicStorefrontProduct) {
+  function add(product: PublicStorefrontProduct, delta = 1) {
     setCart((current) => {
       const qty = current[product.id] ?? 0;
       const cap = product.trackStock === 1 ? Math.min(25, product.availableQty) : 25;
       if (qty >= cap) return current;
-      return { ...current, [product.id]: qty + 1 };
+      return { ...current, [product.id]: Math.min(cap, qty + delta) };
     });
   }
 
@@ -381,10 +549,51 @@ export function StorefrontShop({
     });
   }
 
+  function toggleWishlist(productId: string) {
+    setWishlist((current) =>
+      current.includes(productId)
+        ? current.filter((id) => id !== productId)
+        : [...current, productId],
+    );
+  }
+
   function openCart(nextStep: CheckoutStep = 'bag') {
     setStep(nextStep);
     setError(null);
     setCartOpen(true);
+  }
+
+  async function applyCoupon(event: React.FormEvent) {
+    event.preventDefault();
+    if (couponBusy) return;
+    const code = couponInput.trim();
+    if (!code) {
+      setCouponError('Enter a promo code.');
+      return;
+    }
+    setCouponBusy(true);
+    setCouponError(null);
+    try {
+      const result = await validateStorefrontCoupon(storefrontSlug, code, subtotal);
+      if ('error' in result) {
+        setCouponError(result.error);
+        setCouponBusy(false);
+        return;
+      }
+      setAppliedCoupon({
+        code: result.code,
+        description: result.description,
+        discountType: result.discountType,
+        discountValue: result.discountValue,
+        minOrderCents: result.minOrderCents,
+        discountCents: result.discountCents,
+      });
+      setCouponInput('');
+      setCouponBusy(false);
+    } catch {
+      setCouponError('Could not validate promo code.');
+      setCouponBusy(false);
+    }
   }
 
   function renderControls(product: PublicStorefrontProduct) {
@@ -425,7 +634,7 @@ export function StorefrontShop({
           </span>
           <button
             type="button"
-            onClick={() => add(product)}
+            onClick={() => add(product, 1)}
             disabled={qty >= cap}
             aria-label={`Add another ${product.name} to cart`}
             className="flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
@@ -439,7 +648,7 @@ export function StorefrontShop({
     return (
       <button
         type="button"
-        onClick={() => add(product)}
+        onClick={() => add(product, 1)}
         className="flex h-10 w-full items-center justify-center gap-2 rounded-full text-sm font-semibold transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] focus-visible:ring-offset-2"
         style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
       >
@@ -482,6 +691,7 @@ export function StorefrontShop({
     try {
       const result = await placeStorefrontOrder(storefrontSlug, {
         ...form,
+        couponCode: appliedCoupon && !couponBelowMinimum ? appliedCoupon.code : '',
         lines: lines.map((line) => ({ productId: line.product.id, qty: line.qty })),
         idempotencyKey: idempotencyKey.current,
       });
@@ -489,6 +699,11 @@ export function StorefrontShop({
         setError(result.error);
         setBusy(false);
         return;
+      }
+      try {
+        window.localStorage.removeItem(cartStorageKey);
+      } catch {
+        // ignore
       }
       window.location.assign(result.paymentUrl ?? result.redirectUrl);
     } catch {
@@ -525,7 +740,7 @@ export function StorefrontShop({
     isDark ? 'border-white/10 bg-white/5 text-slate-100' : 'border-slate-200 bg-white text-slate-900'
   }`;
   const chipBase =
-    'inline-flex h-9 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]';
+    'inline-flex h-9 shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]';
   const chipIdle = isDark
     ? 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25'
     : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300';
@@ -540,6 +755,18 @@ export function StorefrontShop({
         : 'Delivery';
 
   const suggestions = (featured.length > 0 ? featured : products).slice(0, 3);
+  const relatedForQuickView = React.useMemo(() => {
+    if (!quickView) return [];
+    const others = products.filter((p) => p.id !== quickView.id);
+    const sameCategory = others.filter((p) => quickView.categoryId && p.categoryId === quickView.categoryId);
+    const fallback = others.filter((p) => !(quickView.categoryId && p.categoryId === quickView.categoryId));
+    return [...sameCategory, ...fallback].slice(0, 3);
+  }, [quickView, products]);
+
+  const freeDeliveryRemaining =
+    freeOver > 0 && subtotal < freeOver ? freeOver - subtotal : 0;
+  const freeDeliveryProgress =
+    freeOver > 0 ? Math.min(100, Math.round((subtotal / freeOver) * 100)) : 0;
 
   return (
     <div style={accentStyle} className={`${FONT_CLASS[theme.font]} min-h-screen ${pageClass}`}>
@@ -559,17 +786,21 @@ export function StorefrontShop({
         style={{ backgroundColor: isDark ? 'rgba(8, 11, 18, 0.82)' : 'rgba(246, 247, 251, 0.86)' }}
       >
         <div className="mx-auto flex h-16 max-w-7xl items-center gap-3 px-4 sm:px-6">
-          <a href="#top" className="flex min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]">
+          <a
+            href="#top"
+            className="flex min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)]"
+          >
             {branding.logoDataUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={branding.logoDataUrl}
                 alt=""
-                className="h-9 w-9 rounded-xl object-cover ring-1 ring-black/5"
+                referrerPolicy="no-referrer"
+                className="h-9 w-9 shrink-0 rounded-xl object-cover ring-1 ring-black/5"
               />
             ) : (
               <span
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-sm font-bold"
+                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold"
                 style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
               >
                 {(branding.displayName || storeName).slice(0, 1).toUpperCase()}
@@ -586,20 +817,27 @@ export function StorefrontShop({
           </a>
 
           <nav className={`ml-4 hidden items-center gap-1 text-sm lg:flex ${muted}`}>
-            <a href="#shop" className="rounded-full px-3 py-2 transition hover:text-current">
+            <a href="#shop" className="whitespace-nowrap shrink-0 rounded-full px-3 py-2 transition hover:text-current">
               Shop
             </a>
             {hasFeatured ? (
-              <a href="#featured" className="rounded-full px-3 py-2 transition hover:text-current">
+              <a href="#featured" className="whitespace-nowrap shrink-0 rounded-full px-3 py-2 transition hover:text-current">
                 Featured
               </a>
             ) : null}
-            <a href="#contact" className="rounded-full px-3 py-2 transition hover:text-current">
+            <button
+              type="button"
+              onClick={() => setTrackOpen(true)}
+              className="whitespace-nowrap shrink-0 rounded-full px-3 py-2 transition hover:text-current"
+            >
+              Track order
+            </button>
+            <a href="#contact" className="whitespace-nowrap shrink-0 rounded-full px-3 py-2 transition hover:text-current">
               Contact
             </a>
           </nav>
 
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
             <div className="relative hidden md:block">
               <Search className={`pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 ${muted}`} />
               <input
@@ -608,7 +846,7 @@ export function StorefrontShop({
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search products"
-                className={`h-10 w-44 rounded-full border pl-9 pr-8 text-sm outline-none transition focus:w-56 focus:border-[var(--store-accent)] xl:w-56 xl:focus:w-64 ${
+                className={`h-10 w-40 rounded-full border pl-9 pr-8 text-sm outline-none transition focus:w-52 focus:border-[var(--store-accent)] xl:w-52 xl:focus:w-60 ${
                   isDark
                     ? 'border-white/10 bg-white/5 text-slate-100 placeholder:text-slate-500'
                     : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'
@@ -628,9 +866,42 @@ export function StorefrontShop({
 
             <button
               type="button"
+              onClick={() => setTrackOpen(true)}
+              aria-label="Track order"
+              className={`inline-flex h-10 w-10 items-center justify-center rounded-full border transition hover:border-[var(--store-accent)] lg:hidden ${
+                isDark ? 'border-white/10 bg-white/5' : 'border-slate-200 bg-white'
+              }`}
+            >
+              <PackageSearch className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setFilter((current) => (current === 'saved' ? 'all' : 'saved'));
+                document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              aria-label={`Saved items (${wishlist.length})`}
+              aria-pressed={filter === 'saved'}
+              className={`relative inline-flex h-10 items-center gap-1.5 whitespace-nowrap shrink-0 rounded-full border px-3 text-sm font-medium transition hover:border-[var(--store-accent)] ${
+                filter === 'saved'
+                  ? 'border-[var(--store-accent)]'
+                  : isDark
+                    ? 'border-white/10 bg-white/5'
+                    : 'border-slate-200 bg-white'
+              }`}
+            >
+              <Heart className={`h-4 w-4 ${wishlist.length > 0 ? 'fill-rose-500 text-rose-500' : ''}`} />
+              {wishlist.length > 0 ? (
+                <span className="text-xs font-semibold tabular-nums">{wishlist.length}</span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
               onClick={() => openCart()}
               aria-label={`Open cart, ${itemCount} item${itemCount === 1 ? '' : 's'}`}
-              className={`inline-flex h-10 items-center gap-2 rounded-full border px-3.5 text-sm font-semibold transition hover:border-[var(--store-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] ${
+              className={`inline-flex h-10 items-center gap-2 whitespace-nowrap shrink-0 rounded-full border px-3.5 text-sm font-semibold transition hover:border-[var(--store-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] ${
                 isDark ? 'border-white/10 bg-white/5' : 'border-slate-200 bg-white'
               }`}
             >
@@ -661,24 +932,17 @@ export function StorefrontShop({
           />
         </div>
 
-        <div className="mx-auto max-w-7xl px-4 pb-12 pt-12 sm:px-6 sm:pt-16 lg:pb-16 lg:pt-20">
+        <div className="mx-auto max-w-7xl px-4 pb-12 pt-10 sm:px-6 sm:pt-14 lg:pb-16 lg:pt-16">
           <div className="grid items-center gap-10 lg:grid-cols-[1.08fr_0.92fr] lg:gap-14">
             <div>
-              <span
-                className="inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[11px] font-bold uppercase tracking-[0.16em]"
-                style={{
-                  borderColor: 'var(--store-accent-border)',
-                  background: 'var(--store-accent-soft)',
-                }}
+              <p
+                className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em]"
+                style={{ color: 'var(--store-accent)' }}
               >
-                <span
-                  className="h-1.5 w-1.5 rounded-full"
-                  style={{ background: 'var(--store-accent)' }}
-                />
                 Online store · {fulfillmentCopy}
-              </span>
+              </p>
 
-              <h1 className="mt-5 max-w-2xl text-4xl font-semibold leading-[1.05] tracking-[-0.035em] sm:text-5xl lg:text-6xl">
+              <h1 className="mt-4 max-w-2xl text-4xl font-semibold leading-[1.05] tracking-[-0.035em] sm:text-5xl lg:text-6xl">
                 {theme.heroHeadline || `Shop ${branding.displayName || storeName}`}
               </h1>
               {theme.heroSubhead ? (
@@ -692,7 +956,7 @@ export function StorefrontShop({
                   event.preventDefault();
                   document.getElementById('shop')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 }}
-                className={`mt-7 flex items-center gap-2 rounded-2xl border p-1.5 shadow-[0_20px_50px_-30px_rgba(15,23,42,0.5)] ${
+                className={`mt-7 flex items-center gap-2 rounded-2xl border p-1.5 shadow-[0_20px_50px_-30px_rgba(15,23,42,0.45)] ${
                   isDark ? 'border-white/10 bg-white/[0.06]' : 'border-slate-200/80 bg-white'
                 }`}
                 role="search"
@@ -729,7 +993,7 @@ export function StorefrontShop({
                 )}
                 <button
                   type="submit"
-                  className="hidden h-11 items-center gap-2 rounded-xl px-5 text-sm font-semibold transition hover:opacity-90 sm:inline-flex"
+                  className="hidden h-11 shrink-0 items-center gap-2 rounded-xl px-5 text-sm font-semibold transition hover:opacity-90 sm:inline-flex"
                   style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
                 >
                   Search <ArrowRight className="h-4 w-4" />
@@ -747,27 +1011,78 @@ export function StorefrontShop({
                   </a>
                 ) : null}
                 {availableCount > 0 ? (
-                  <span className="inline-flex items-center gap-1.5">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                    {availableCount} available now
-                  </span>
+                  <span className="tabular-nums">{availableCount} available now</span>
                 ) : null}
               </div>
             </div>
 
             <div className="relative">
-              {heroProduct ? (
+              {theme.heroImageUrl ? (
+                <div
+                  className={`relative overflow-hidden rounded-[2rem] border shadow-2xl ${
+                    isDark ? 'border-white/10 bg-white/[0.05]' : 'border-slate-200/80 bg-white'
+                  }`}
+                >
+                  <div className="relative aspect-[4/3] sm:aspect-[5/4]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={theme.heroImageUrl}
+                      alt={branding.displayName || storeName}
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
+                    <div
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-32 bg-gradient-to-t from-slate-950/75 via-slate-950/30 to-transparent"
+                    />
+                    <div className="absolute inset-x-5 bottom-5 flex items-end justify-between gap-4 text-white">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/80">
+                          {branding.displayName || storeName}
+                        </p>
+                        <p className="mt-0.5 truncate text-lg font-semibold">
+                          {heroProduct ? heroProduct.name : `${products.length} curated items`}
+                        </p>
+                      </div>
+                      {heroProduct ? (
+                        <button
+                          type="button"
+                          onClick={() => setQuickView(heroProduct)}
+                          className="shrink-0 rounded-full px-4 py-2 text-xs font-semibold shadow-sm transition hover:opacity-90"
+                          style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                        >
+                          View pick
+                        </button>
+                      ) : (
+                        <a
+                          href="#shop"
+                          className="shrink-0 rounded-full px-4 py-2 text-xs font-semibold shadow-sm transition hover:opacity-90"
+                          style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
+                        >
+                          Shop now
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : heroProduct ? (
                 <div
                   className={`relative rounded-[2rem] border p-2.5 shadow-2xl sm:p-3 ${
                     isDark ? 'border-white/10 bg-white/[0.05]' : 'border-slate-200/80 bg-white'
                   }`}
                 >
-                  <div className="relative aspect-[4/3] overflow-hidden rounded-[1.5rem] sm:aspect-[5/4]">
+                  <button
+                    type="button"
+                    onClick={() => setQuickView(heroProduct)}
+                    aria-label={`Inspect ${heroProduct.name}`}
+                    className="relative block aspect-[4/3] w-full overflow-hidden rounded-[1.5rem] text-left sm:aspect-[5/4]"
+                  >
                     {heroProduct.images[0] ? (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img
                         src={heroProduct.images[0]}
                         alt={heroProduct.name}
+                        referrerPolicy="no-referrer"
                         className="absolute inset-0 h-full w-full object-cover"
                       />
                     ) : (
@@ -789,7 +1104,7 @@ export function StorefrontShop({
                     >
                       <Star className="h-3 w-3 fill-current" /> Handpicked
                     </span>
-                  </div>
+                  </button>
                   <div className="px-1.5 pb-1 pt-4 sm:px-2">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
@@ -800,7 +1115,7 @@ export function StorefrontShop({
                           {heroProduct.name}
                         </p>
                       </div>
-                      <p className="shrink-0 text-lg font-semibold">
+                      <p className="shrink-0 text-lg font-semibold tabular-nums">
                         {money(heroProduct.priceCents, currency)}
                       </p>
                     </div>
@@ -829,7 +1144,7 @@ export function StorefrontShop({
                     <dl className="mt-6 space-y-3 border-t pt-5 text-sm" style={{ borderColor: 'var(--store-accent-border)' }}>
                       <div className="flex items-center justify-between gap-3">
                         <dt className={muted}>Products</dt>
-                        <dd className="font-semibold">{products.length}</dd>
+                        <dd className="font-semibold tabular-nums">{products.length}</dd>
                       </div>
                       <div className="flex items-center justify-between gap-3">
                         <dt className={muted}>Fulfilment</dt>
@@ -904,6 +1219,9 @@ export function StorefrontShop({
                 currency={currency}
                 isDark={isDark}
                 list={false}
+                wishlisted={wishlistSet.has(product.id)}
+                onToggleWishlist={toggleWishlist}
+                onQuickView={setQuickView}
                 controls={renderControls(product)}
                 className="w-[82%] shrink-0 snap-start sm:w-[46%] lg:w-[31.5%]"
               />
@@ -924,17 +1242,61 @@ export function StorefrontShop({
                   ? `Results for “${query.trim()}”`
                   : activeCategory
                     ? activeCategory.name
-                    : filter === 'in-stock'
-                      ? 'Available now'
-                      : filter === 'featured'
-                        ? 'Featured products'
-                        : 'Shop all products'}
+                    : filter === 'saved'
+                      ? 'Saved items'
+                      : filter === 'on-sale'
+                        ? 'On sale'
+                        : filter === 'in-stock'
+                          ? 'Available now'
+                          : filter === 'featured'
+                            ? 'Featured products'
+                            : 'Shop all products'}
               </h2>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <span className={`mr-1 text-xs tabular-nums ${muted}`} aria-live="polite">
                 {sorted.length} {sorted.length === 1 ? 'product' : 'products'}
               </span>
+
+              <div
+                className={`hidden h-10 items-center rounded-full border p-1 sm:inline-flex ${
+                  isDark ? 'border-white/10 bg-white/5' : 'border-slate-200 bg-white'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setLayout('grid')}
+                  aria-label="Grid view"
+                  aria-pressed={layout === 'grid'}
+                  className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
+                    layout === 'grid' ? 'shadow-sm' : muted
+                  }`}
+                  style={
+                    layout === 'grid'
+                      ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                      : undefined
+                  }
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayout('list')}
+                  aria-label="List view"
+                  aria-pressed={layout === 'list'}
+                  className={`flex h-8 w-8 items-center justify-center rounded-full transition ${
+                    layout === 'list' ? 'shadow-sm' : muted
+                  }`}
+                  style={
+                    layout === 'list'
+                      ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                      : undefined
+                  }
+                >
+                  <List className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
               <div className="relative">
                 <select
                   value={sort}
@@ -943,6 +1305,7 @@ export function StorefrontShop({
                   className={selectClass}
                 >
                   <option value="featured">Featured</option>
+                  {hasSales ? <option value="discount">Biggest savings</option> : null}
                   <option value="price-asc">Price: low to high</option>
                   <option value="price-desc">Price: high to low</option>
                   <option value="name">Name A–Z</option>
@@ -992,8 +1355,39 @@ export function StorefrontShop({
                     : undefined
                 }
               >
-                In stock <span className="opacity-70">{availableCount}</span>
+                In stock <span className="tabular-nums opacity-70">{availableCount}</span>
               </button>
+              {hasSales ? (
+                <button
+                  type="button"
+                  onClick={() => setFilter('on-sale')}
+                  aria-pressed={filter === 'on-sale'}
+                  className={`${chipBase} ${filter === 'on-sale' ? chipActive : chipIdle}`}
+                  style={
+                    filter === 'on-sale'
+                      ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                      : undefined
+                  }
+                >
+                  On sale <span className="tabular-nums opacity-70">{saleProducts.length}</span>
+                </button>
+              ) : null}
+              {wishlist.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setFilter('saved')}
+                  aria-pressed={filter === 'saved'}
+                  className={`${chipBase} ${filter === 'saved' ? chipActive : chipIdle}`}
+                  style={
+                    filter === 'saved'
+                      ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                      : undefined
+                  }
+                >
+                  <Heart className="h-3.5 w-3.5" /> Saved{' '}
+                  <span className="tabular-nums opacity-70">{wishlist.length}</span>
+                </button>
+              ) : null}
               {categories.map((item) => (
                 <button
                   key={item.id}
@@ -1007,7 +1401,7 @@ export function StorefrontShop({
                       : undefined
                   }
                 >
-                  {item.name} <span className="opacity-70">{item.count}</span>
+                  {item.name} <span className="tabular-nums opacity-70">{item.count}</span>
                 </button>
               ))}
               {hasFeatured ? (
@@ -1075,9 +1469,13 @@ export function StorefrontShop({
                 <Search className="h-5 w-5" />
               </span>
               <div className="flex-1">
-                <h3 className="text-lg font-semibold">No products match that search</h3>
+                <h3 className="text-lg font-semibold">
+                  {filter === 'saved' ? 'No saved products yet' : 'No products match that search'}
+                </h3>
                 <p className={`mt-1 text-sm ${muted}`}>
-                  Try a different word, a product code, or browse the full collection.
+                  {filter === 'saved'
+                    ? 'Tap the heart on any item to keep a list while you shop.'
+                    : 'Try a different word, a product code, or browse the full collection.'}
                 </p>
               </div>
               <button
@@ -1103,6 +1501,9 @@ export function StorefrontShop({
                       currency={currency}
                       isDark={isDark}
                       list={false}
+                      wishlisted={wishlistSet.has(product.id)}
+                      onToggleWishlist={toggleWishlist}
+                      onQuickView={setQuickView}
                       controls={renderControls(product)}
                     />
                   ))}
@@ -1113,7 +1514,7 @@ export function StorefrontShop({
         ) : (
           <div
             className={`mt-6 grid gap-4 sm:gap-5 ${
-              theme.layout === 'list'
+              layout === 'list'
                 ? 'grid-cols-1'
                 : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
             }`}
@@ -1124,7 +1525,10 @@ export function StorefrontShop({
                 product={product}
                 currency={currency}
                 isDark={isDark}
-                list={theme.layout === 'list'}
+                list={layout === 'list'}
+                wishlisted={wishlistSet.has(product.id)}
+                onToggleWishlist={toggleWishlist}
+                onQuickView={setQuickView}
                 controls={renderControls(product)}
               />
             ))}
@@ -1141,7 +1545,12 @@ export function StorefrontShop({
             <div className="flex items-center gap-2.5">
               {branding.logoDataUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
-                <img src={branding.logoDataUrl} alt="" className="h-9 w-9 rounded-xl object-cover" />
+                <img
+                  src={branding.logoDataUrl}
+                  alt=""
+                  referrerPolicy="no-referrer"
+                  className="h-9 w-9 rounded-xl object-cover"
+                />
               ) : (
                 <span
                   className="flex h-9 w-9 items-center justify-center rounded-xl text-sm font-bold"
@@ -1169,6 +1578,9 @@ export function StorefrontShop({
               {hasFeatured ? (
                 <a href="#featured" className="transition hover:text-current">Featured</a>
               ) : null}
+              <button type="button" onClick={() => setTrackOpen(true)} className="text-left transition hover:text-current">
+                Track an order
+              </button>
               <button type="button" onClick={() => openCart()} className="text-left transition hover:text-current">
                 Your cart
               </button>
@@ -1224,9 +1636,38 @@ export function StorefrontShop({
             <span className="inline-flex items-center gap-2">
               <ShoppingBag className="h-4 w-4" /> View cart · {itemCount}
             </span>
-            <span className="tabular-nums">{money(subtotal, currency)}</span>
+            <span className="tabular-nums">{money(Math.max(0, subtotal - effectiveDiscount), currency)}</span>
           </button>
         </div>
+      ) : null}
+
+      {quickView ? (
+        <ProductQuickViewModal
+          product={quickView}
+          related={relatedForQuickView}
+          currency={currency}
+          isDark={isDark}
+          inCartQty={cart[quickView.id] ?? 0}
+          wishlisted={wishlistSet.has(quickView.id)}
+          onToggleWishlist={toggleWishlist}
+          onAddQty={(product, delta) => add(product, delta)}
+          onBuyNow={(product, delta) => {
+            add(product, delta);
+            setQuickView(null);
+            openCart('details');
+          }}
+          onSelectCategory={(catId) => setCategory(catId)}
+          onSelectRelated={(item) => setQuickView(item)}
+          onClose={() => setQuickView(null)}
+        />
+      ) : null}
+
+      {trackOpen ? (
+        <TrackOrderModal
+          storefrontSlug={storefrontSlug}
+          isDark={isDark}
+          onClose={() => setTrackOpen(false)}
+        />
       ) : null}
 
       {cartOpen ? (
@@ -1288,6 +1729,36 @@ export function StorefrontShop({
             {step === 'bag' ? (
               <>
                 <div ref={scrollRef} className="flex-1 overflow-y-auto px-5 py-4 scroll-thin">
+                  {lines.length > 0 && shipping.deliveryEnabled === 1 && freeOver > 0 ? (
+                    <div
+                      className={`mb-4 rounded-xl border p-3 text-xs ${
+                        isDark ? 'border-white/10 bg-white/[0.03]' : 'border-slate-200 bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 font-medium">
+                        <span>
+                          {freeDeliveryRemaining === 0
+                            ? 'You unlocked free delivery!'
+                            : `Add ${money(freeDeliveryRemaining, currency)} more for free delivery`}
+                        </span>
+                        <span className="tabular-nums opacity-70">{freeDeliveryProgress}%</span>
+                      </div>
+                      <div
+                        className={`mt-2 h-1.5 w-full overflow-hidden rounded-full ${
+                          isDark ? 'bg-white/10' : 'bg-slate-200'
+                        }`}
+                      >
+                        <div
+                          className="h-full rounded-full transition-all duration-300"
+                          style={{
+                            width: `${freeDeliveryProgress}%`,
+                            background: 'var(--store-accent)',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : null}
+
                   {lines.length === 0 ? (
                     <div className="flex h-full flex-col items-center justify-center px-6 text-center">
                       <span
@@ -1326,6 +1797,7 @@ export function StorefrontShop({
                               <img
                                 src={line.product.images[0]}
                                 alt=""
+                                referrerPolicy="no-referrer"
                                 className="h-full w-full object-cover"
                               />
                             ) : (
@@ -1396,11 +1868,82 @@ export function StorefrontShop({
 
                 {lines.length > 0 ? (
                   <div className={`border-t px-5 py-4 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
+                    <div className="mb-3">
+                      {appliedCoupon ? (
+                        <div
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                            couponBelowMinimum
+                              ? isDark
+                                ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                                : 'border-amber-200 bg-amber-50 text-amber-800'
+                              : isDark
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          }`}
+                        >
+                          <span className="inline-flex min-w-0 items-center gap-1.5 font-medium">
+                            <Tag className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate font-mono">{appliedCoupon.code}</span>
+                            {couponBelowMinimum ? (
+                              <span>(min {money(appliedCoupon.minOrderCents, currency)})</span>
+                            ) : (
+                              <span className="tabular-nums">· −{money(effectiveDiscount, currency)}</span>
+                            )}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAppliedCoupon(null);
+                              setCouponError(null);
+                            }}
+                            className="shrink-0 font-semibold underline"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ) : (
+                        <form onSubmit={applyCoupon} className="flex gap-2">
+                          <input
+                            value={couponInput}
+                            onChange={(event) => {
+                              setCouponInput(event.target.value.toUpperCase());
+                              setCouponError(null);
+                            }}
+                            placeholder="Promo code"
+                            aria-label="Promo code"
+                            className={`h-9 min-w-0 flex-1 rounded-full border px-3.5 text-xs font-mono uppercase outline-none transition focus:border-[var(--store-accent)] ${
+                              isDark
+                                ? 'border-white/10 bg-white/5 text-slate-100 placeholder:text-slate-500'
+                                : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'
+                            }`}
+                          />
+                          <button
+                            type="submit"
+                            disabled={couponBusy}
+                            className={`h-9 shrink-0 rounded-full border px-4 text-xs font-semibold transition ${
+                              isDark ? 'border-white/15 hover:bg-white/10' : 'border-slate-200 hover:bg-slate-100'
+                            }`}
+                          >
+                            {couponBusy ? 'Checking…' : 'Apply'}
+                          </button>
+                        </form>
+                      )}
+                      {couponError ? (
+                        <p className="mt-1.5 text-xs text-rose-500">{couponError}</p>
+                      ) : null}
+                    </div>
+
                     <dl className="space-y-1.5 text-sm">
                       <div className="flex justify-between">
                         <dt className={muted}>Subtotal</dt>
                         <dd className="font-medium tabular-nums">{money(subtotal, currency)}</dd>
                       </div>
+                      {effectiveDiscount > 0 ? (
+                        <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                          <dt>Discount ({appliedCoupon?.code})</dt>
+                          <dd className="font-medium tabular-nums">−{money(effectiveDiscount, currency)}</dd>
+                        </div>
+                      ) : null}
                       <div className="flex justify-between">
                         <dt className={muted}>
                           {form.fulfillment === 'pickup' ? 'Pickup' : 'Delivery'}
@@ -1600,7 +2143,7 @@ export function StorefrontShop({
                   <section className={`rounded-2xl border p-4 ${softSurface}`}>
                     <div className="flex items-center justify-between text-sm font-semibold">
                       <span>Order summary</span>
-                      <span className={`text-xs font-normal ${muted}`}>{itemCount} items</span>
+                      <span className={`text-xs font-normal tabular-nums ${muted}`}>{itemCount} items</span>
                     </div>
                     <ul className="mt-3 space-y-2 text-sm">
                       {lines.map((line) => (
@@ -1619,6 +2162,12 @@ export function StorefrontShop({
                         <dt className={muted}>Subtotal</dt>
                         <dd className="tabular-nums">{money(subtotal, currency)}</dd>
                       </div>
+                      {effectiveDiscount > 0 ? (
+                        <div className="flex justify-between text-emerald-600 dark:text-emerald-400">
+                          <dt>Discount ({appliedCoupon?.code})</dt>
+                          <dd className="tabular-nums">−{money(effectiveDiscount, currency)}</dd>
+                        </div>
+                      ) : null}
                       <div className="flex justify-between">
                         <dt className={muted}>{form.fulfillment === 'pickup' ? 'Pickup' : 'Delivery'}</dt>
                         <dd className="tabular-nums">

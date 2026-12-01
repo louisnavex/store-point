@@ -24,6 +24,7 @@ interface ProductData {
   lowStockThreshold: number;
   active: boolean;
   trackStock: boolean;
+  images: string[];
 }
 
 export function EditProductDialog({
@@ -69,6 +70,7 @@ export function EditProductDialog({
             lowStockThreshold: product.lowStockThreshold,
             active: product.active,
             trackStock: product.trackStock,
+            images: product.images,
           }}
           onClose={() => setOpen(false)}
         />

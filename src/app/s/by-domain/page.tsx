@@ -19,6 +19,11 @@ export async function generateMetadata(): Promise<Metadata> {
   const config = storefrontConfig(storefront, store?.name ?? 'Store');
   const url = storefront.domain ? `https://${storefront.domain}` : undefined;
   const title = config.seo.title || config.branding.displayName;
+  const heroImage = config.theme.heroImageUrl
+    ? config.theme.heroImageUrl.startsWith('/') && url
+      ? `${url}${config.theme.heroImageUrl}`
+      : config.theme.heroImageUrl
+    : undefined;
   return {
     title,
     description: config.seo.description,
@@ -29,7 +34,9 @@ export async function generateMetadata(): Promise<Metadata> {
       ...(url ? { url } : {}),
       siteName: config.branding.displayName,
       type: 'website',
+      ...(heroImage ? { images: [{ url: heroImage }] } : {}),
     },
+    twitter: { card: heroImage ? 'summary_large_image' : 'summary', title, description: config.seo.description },
   };
 }
 

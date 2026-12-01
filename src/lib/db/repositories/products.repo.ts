@@ -16,6 +16,7 @@ export interface CreateProductInput {
   active?: boolean;
   /** When false, this is a service: no stock tracking. Defaults to true. */
   trackStock?: boolean;
+  images?: string[];
 }
 
 export interface UpdateProductInput {
@@ -29,6 +30,7 @@ export interface UpdateProductInput {
   lowStockThreshold?: number;
   active?: boolean;
   trackStock?: boolean;
+  images?: string[];
 }
 
 export const productsRepo = {
@@ -93,14 +95,15 @@ export const productsRepo = {
         onlinePublished: 1,
         onlineFeatured: 0,
         onlinePriceCents: null,
-        onlineImagesJson: '[]',
+        onlineCompareAtCents: null,
+        onlineImagesJson: JSON.stringify((input.images ?? []).slice(0, 6)),
         createdAt: now,
         updatedAt: now,
         deletedAt: null,
       };
       d.prepare(
-        `INSERT INTO products(id,storeId,sku,name,description,categoryId,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,onlinePublished,onlineFeatured,onlinePriceCents,onlineImagesJson,createdAt,updatedAt)
-         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO products(id,storeId,sku,name,description,categoryId,costCents,sellCents,stockQty,lowStockThreshold,active,trackStock,onlinePublished,onlineFeatured,onlinePriceCents,onlineCompareAtCents,onlineImagesJson,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       ).run(
         p.id,
         p.storeId,
@@ -117,6 +120,7 @@ export const productsRepo = {
         p.onlinePublished,
         p.onlineFeatured,
         p.onlinePriceCents,
+        p.onlineCompareAtCents ?? null,
         p.onlineImagesJson,
         p.createdAt,
         p.updatedAt,
@@ -148,11 +152,15 @@ export const productsRepo = {
         lowStockThreshold: patch.lowStockThreshold ?? cur.lowStockThreshold,
         active: patch.active === undefined ? cur.active : patch.active ? 1 : 0,
         trackStock: patch.trackStock === undefined ? cur.trackStock : patch.trackStock ? 1 : 0,
+        onlineImagesJson:
+          patch.images === undefined
+            ? cur.onlineImagesJson
+            : JSON.stringify(patch.images.slice(0, 6)),
         updatedAt: nowISO(),
       };
       d.prepare(
         `UPDATE products
-         SET sku=?, name=?, description=?, categoryId=?, costCents=?, sellCents=?, stockQty=?, lowStockThreshold=?, active=?, trackStock=?, updatedAt=?
+         SET sku=?, name=?, description=?, categoryId=?, costCents=?, sellCents=?, stockQty=?, lowStockThreshold=?, active=?, trackStock=?, onlineImagesJson=?, updatedAt=?
          WHERE id=?`,
       ).run(
         next.sku,
@@ -165,6 +173,7 @@ export const productsRepo = {
         next.lowStockThreshold,
         next.active,
         next.trackStock,
+        next.onlineImagesJson,
         next.updatedAt,
         id,
       );
@@ -271,6 +280,33 @@ export const productsRepo = {
       const next: Product = { ...cur, onlineFeatured: featured ? 1 : 0, updatedAt: nowISO() };
       d.prepare('UPDATE products SET onlineFeatured=?, updatedAt=? WHERE storeId=? AND id=?').run(
         next.onlineFeatured,
+        next.updatedAt,
+        storeId,
+        id,
+      );
+      return {
+        result: next,
+        outbox: [{ op: 'upsert', collection: 'Product', docId: id, payload: next }],
+      };
+    });
+  },
+
+  /** Replace a product's storefront image gallery URLs without altering pricing. */
+  setOnlineImages(storeId: string, id: string, images: string[]): Product | undefined {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string, string], Product>(
+          'SELECT * FROM products WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, id);
+      if (!cur) return { result: undefined, outbox: [] };
+      const next: Product = {
+        ...cur,
+        onlineImagesJson: JSON.stringify(images.slice(0, 6)),
+        updatedAt: nowISO(),
+      };
+      d.prepare('UPDATE products SET onlineImagesJson=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        next.onlineImagesJson,
         next.updatedAt,
         storeId,
         id,
