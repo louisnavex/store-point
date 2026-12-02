@@ -2,6 +2,7 @@ import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { storefrontRepo, storefrontConfig } from '@/lib/db/repositories/storefront.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
+import { categoriesRepo } from '@/lib/db/repositories/categories.repo';
 import { StorefrontShop } from '@/components/storefront/storefront-shop';
 import { hexToHSL, fgForHSL } from '@/lib/brand';
 import { isOpenPayConfigured } from '@/lib/payments/openpay';
@@ -17,6 +18,7 @@ export async function StorefrontView({ storefront }: { storefront: Storefront })
 
   const config = storefrontConfig(storefront, store.name);
   const products = storefrontRepo.publicProducts(storefront.storeId);
+  const categories = categoriesRepo.list(storefront.storeId);
   const accentHsl = hexToHSL(config.theme.accent || '#0ea5e9');
   const accentFg = fgForHSL(accentHsl);
 
@@ -77,6 +79,7 @@ export async function StorefrontView({ storefront }: { storefront: Storefront })
       storeName={store.name}
       currency={store.currency}
       products={products}
+      allCategories={categories}
       theme={config.theme}
       branding={config.branding}
       shipping={config.shipping}

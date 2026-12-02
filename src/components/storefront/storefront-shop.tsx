@@ -47,6 +47,13 @@ interface Props {
   storeName: string;
   currency: string;
   products: PublicStorefrontProduct[];
+  allCategories?: {
+    id: string;
+    name: string;
+    description?: string;
+    parentId?: string | null;
+    productCount?: number;
+  }[];
   theme: StorefrontTheme;
   branding: StorefrontBranding;
   shipping: StorefrontShipping;
@@ -227,11 +234,19 @@ function ProductCard({
         ) : null}
       </div>
 
-      <div className="flex min-w-0 flex-1 flex-col p-3 sm:p-5">
+      <div className="flex min-w-0 flex-1 flex-col p-3 sm:p-4.5">
         <p className={`truncate text-[10px] font-semibold uppercase tracking-[0.16em] ${muted}`}>
-          {product.categoryName || product.sku}
+          {product.categoryParentName ? (
+            <>
+              <span>{product.categoryParentName}</span>
+              <span className="mx-1 opacity-40">/</span>
+              <span>{product.categoryName}</span>
+            </>
+          ) : (
+            product.categoryName || product.sku
+          )}
         </p>
-        <h3 className="mt-1 line-clamp-2 text-sm font-semibold leading-snug tracking-tight sm:text-[15px]">
+        <h3 className="mt-1 line-clamp-2 text-[13px] sm:text-[15px] font-semibold leading-snug tracking-tight">
           <button
             type="button"
             onClick={() => onQuickView(product)}
@@ -241,13 +256,13 @@ function ProductCard({
           </button>
         </h3>
         {product.description ? (
-          <p className={`mt-1.5 line-clamp-2 text-xs leading-relaxed sm:text-sm ${list ? '' : 'hidden sm:block'} ${muted}`}>
+          <p className={`mt-1 line-clamp-2 text-xs leading-relaxed sm:text-sm ${list ? '' : 'hidden sm:block'} ${muted}`}>
             {product.description}
           </p>
         ) : null}
-        <div className="mt-2.5 flex flex-wrap items-baseline justify-between gap-1.5 sm:mt-3 sm:gap-2">
+        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-1.5 sm:mt-3 sm:gap-2">
           <div className="flex flex-wrap items-baseline gap-1.5 sm:gap-2">
-            <p className="text-base font-semibold tracking-tight tabular-nums sm:text-lg">
+            <p className="text-sm font-semibold tracking-tight tabular-nums sm:text-lg">
               {money(product.priceCents, currency)}
             </p>
             {pctOff > 0 ? (
@@ -257,14 +272,14 @@ function ProductCard({
             ) : null}
           </div>
           <span
-            className={`text-[11px] font-medium ${
+            className={`text-[10px] sm:text-[11px] font-medium ${
               soldOut ? 'text-rose-500' : lowStock ? 'text-amber-600' : muted
             }`}
           >
             {stockLabel}
           </span>
         </div>
-        <div className="mt-auto pt-3 sm:pt-4">{controls}</div>
+        <div className="mt-auto pt-2.5 sm:pt-4">{controls}</div>
       </div>
     </article>
   );
@@ -276,6 +291,7 @@ export function StorefrontShop({
   storeName,
   currency,
   products,
+  allCategories = [],
   theme,
   branding,
   shipping,
@@ -445,23 +461,143 @@ export function StorefrontShop({
   const saleProducts = products.filter((product) => discountPercent(product) > 0);
   const hasSales = saleProducts.length > 0;
 
-  const categories = React.useMemo(() => {
-    const counts = new Map<string, { id: string; name: string; count: number }>();
-    for (const product of products) {
-      if (!product.categoryId || !product.categoryName) continue;
-      const existing = counts.get(product.categoryId);
-      if (existing) existing.count += 1;
-      else counts.set(product.categoryId, { id: product.categoryId, name: product.categoryName, count: 1 });
+  const categoryTaxonomy = React.useMemo(() => {
+    const catMap = new Map<
+      string,
+      {
+        id: string;
+        name: string;
+        parentId: string | null;
+        description?: string;
+        count: number;
+        subcategories: Array<{ id: string; name: string; count: number; description?: string }>;
+      }
+    >();
+
+    if (allCategories && allCategories.length > 0) {
+      for (const cat of allCategories) {
+        catMap.set(cat.id, {
+          id: cat.id,
+          name: cat.name,
+          parentId: cat.parentId ?? null,
+          description: cat.description,
+          count: 0,
+          subcategories: [],
+        });
+      }
     }
-    return Array.from(counts.values()).sort((a, b) => a.name.localeCompare(b.name));
-  }, [products]);
-  const activeCategory = categories.find((item) => item.id === category);
+
+    for (const p of products) {
+      if (p.categoryParentId && p.categoryParentName && !catMap.has(p.categoryParentId)) {
+        catMap.set(p.categoryParentId, {
+          id: p.categoryParentId,
+          name: p.categoryParentName,
+          parentId: null,
+          count: 0,
+          subcategories: [],
+        });
+      }
+      if (p.categoryId && p.categoryName && !catMap.has(p.categoryId)) {
+        catMap.set(p.categoryId, {
+          id: p.categoryId,
+          name: p.categoryName,
+          parentId: p.categoryParentId ?? null,
+          count: 0,
+          subcategories: [],
+        });
+      }
+    }
+
+    for (const p of products) {
+      if (p.categoryId && catMap.has(p.categoryId)) {
+        catMap.get(p.categoryId)!.count += 1;
+      }
+      if (p.categoryParentId && p.categoryParentId !== p.categoryId && catMap.has(p.categoryParentId)) {
+        catMap.get(p.categoryParentId)!.count += 1;
+      }
+    }
+
+    const parents: Array<{
+      id: string;
+      name: string;
+      count: number;
+      description?: string;
+      subcategories: Array<{ id: string; name: string; count: number; description?: string }>;
+    }> = [];
+
+    const orphanSubs: Array<{ id: string; name: string; parentId: string; count: number; description?: string }> = [];
+
+    for (const item of catMap.values()) {
+      if (!item.parentId) {
+        parents.push({
+          id: item.id,
+          name: item.name,
+          count: item.count,
+          description: item.description,
+          subcategories: [],
+        });
+      } else {
+        orphanSubs.push({
+          id: item.id,
+          name: item.name,
+          parentId: item.parentId,
+          count: item.count,
+          description: item.description,
+        });
+      }
+    }
+
+    const parentLookup = new Map(parents.map((p) => [p.id, p]));
+    for (const sub of orphanSubs) {
+      const parent = parentLookup.get(sub.parentId);
+      if (parent) {
+        parent.subcategories.push({
+          id: sub.id,
+          name: sub.name,
+          count: sub.count,
+          description: sub.description,
+        });
+      } else {
+        parents.push({
+          id: sub.id,
+          name: sub.name,
+          count: sub.count,
+          description: sub.description,
+          subcategories: [],
+        });
+      }
+    }
+
+    parents.sort((a, b) => a.name.localeCompare(b.name));
+    for (const p of parents) {
+      p.subcategories.sort((a, b) => a.name.localeCompare(b.name));
+    }
+
+    return {
+      parents,
+      lookup: catMap,
+    };
+  }, [allCategories, products]);
+
+  const activeCategoryObj = categoryTaxonomy.lookup.get(category);
+  const activeParentCategory = activeCategoryObj
+    ? activeCategoryObj.parentId
+      ? categoryTaxonomy.lookup.get(activeCategoryObj.parentId)
+      : activeCategoryObj
+    : null;
+  const availableSubcategories = activeParentCategory
+    ? categoryTaxonomy.parents.find((p) => p.id === activeParentCategory.id)?.subcategories ?? []
+    : [];
 
   const searched = React.useMemo(() => searchProducts(products, query), [products, query]);
   const filtered = React.useMemo(
     () =>
       searched.filter((product) => {
-        if (category !== 'all' && product.categoryId !== category) return false;
+        if (category !== 'all') {
+          const isDirect = product.categoryId === category;
+          const isParent = product.categoryParentId === category;
+          if (!isDirect && !isParent) return false;
+        }
         if (filter === 'featured') return product.featured === 1;
         if (filter === 'in-stock') return !(product.trackStock === 1 && product.availableQty <= 0);
         if (filter === 'on-sale') return discountPercent(product) > 0;
@@ -637,7 +773,7 @@ export function StorefrontShop({
         <button
           type="button"
           disabled
-          className={`flex h-11 w-full items-center justify-center rounded-full border ${border} text-xs font-semibold sm:h-10 sm:text-sm ${muted}`}
+          className={`flex h-9 w-full items-center justify-center rounded-full border ${border} text-xs font-semibold sm:h-10 sm:text-sm ${muted}`}
         >
           Sold out
         </button>
@@ -647,18 +783,18 @@ export function StorefrontShop({
     if (qty > 0) {
       return (
         <div
-          className={`flex h-11 items-center justify-between rounded-full border px-1 sm:h-10 sm:px-1.5 ${border}`}
+          className={`flex h-9 items-center justify-between rounded-full border px-1 sm:h-10 sm:px-1.5 ${border}`}
           style={{ background: 'var(--store-accent-soft)' }}
         >
           <button
             type="button"
             onClick={() => setQty(product.id, qty - 1)}
             aria-label={`Remove one ${product.name} from cart`}
-            className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] sm:h-7 sm:w-7"
+            className="flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-black/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] sm:h-7.5 sm:w-7.5"
           >
-            <Minus className="h-3.5 w-3.5" />
+            <Minus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
           </button>
-          <span className="text-sm font-semibold tabular-nums" aria-live="polite">
+          <span className="text-xs font-semibold tabular-nums sm:text-sm" aria-live="polite">
             {qty}
             <span className="hidden sm:inline"> in cart</span>
           </span>
@@ -667,9 +803,9 @@ export function StorefrontShop({
             onClick={() => add(product, 1)}
             disabled={qty >= cap}
             aria-label={`Add another ${product.name} to cart`}
-            className="flex h-9 w-9 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] sm:h-7 sm:w-7"
+            className="flex h-7 w-7 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] sm:h-7.5 sm:w-7.5"
           >
-            <Plus className="h-3.5 w-3.5" />
+            <Plus className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
           </button>
         </div>
       );
@@ -679,10 +815,10 @@ export function StorefrontShop({
       <button
         type="button"
         onClick={() => add(product, 1)}
-        className="flex h-11 w-full items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] focus-visible:ring-offset-2 sm:h-10 sm:gap-2 sm:text-sm"
+        className="flex h-9 w-full items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] focus-visible:ring-offset-2 sm:h-10 sm:gap-2 sm:text-sm"
         style={{ background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }}
       >
-        <Plus className="h-4 w-4" /> Add to cart
+        <Plus className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> Add to cart
       </button>
     );
   }
@@ -1211,7 +1347,7 @@ export function StorefrontShop({
                 </div>
               ) : heroProduct ? (
                 <div
-                  className={`group/hero relative rounded-[2rem] border p-2.5 shadow-2xl transition sm:p-3 ${
+                  className={`group/hero relative mx-auto w-full max-w-md lg:max-w-none rounded-[1.75rem] sm:rounded-[2rem] border p-2.5 shadow-2xl transition sm:p-3 ${
                     isDark ? 'border-white/10 bg-white/[0.05]' : 'border-slate-200/80 bg-white'
                   }`}
                   onMouseEnter={() => setIsHeroHovered(true)}
@@ -1220,7 +1356,7 @@ export function StorefrontShop({
                   onBlur={() => setIsHeroHovered(false)}
                 >
                   <div
-                    className="relative aspect-[4/3] w-full overflow-hidden rounded-[1.5rem] select-none sm:aspect-[5/4]"
+                    className="relative aspect-[16/11] sm:aspect-[4/3] lg:aspect-[5/4] w-full overflow-hidden rounded-[1.25rem] sm:rounded-[1.5rem] select-none"
                     onTouchStart={handleHeroTouchStart}
                     onTouchMove={handleHeroTouchMove}
                     onTouchEnd={handleHeroTouchEnd}
@@ -1339,7 +1475,7 @@ export function StorefrontShop({
                       </>
                     )}
                   </div>
-                  <div className="px-1.5 pb-1 pt-4 sm:px-2">
+                  <div className="px-1.5 pb-1 pt-3 sm:pt-4 sm:px-2">
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
@@ -1352,15 +1488,15 @@ export function StorefrontShop({
                             </span>
                           )}
                         </div>
-                        <p className="mt-1 truncate text-lg font-semibold tracking-tight">
+                        <p className="mt-0.5 truncate text-base font-semibold tracking-tight sm:text-lg">
                           {heroProduct.name}
                         </p>
                       </div>
-                      <p className="shrink-0 text-lg font-semibold tabular-nums">
+                      <p className="shrink-0 text-base font-semibold tabular-nums sm:text-lg">
                         {money(heroProduct.priceCents, currency)}
                       </p>
                     </div>
-                    <div className="mt-3.5">{renderControls(heroProduct)}</div>
+                    <div className="mt-2.5 sm:mt-3.5">{renderControls(heroProduct)}</div>
                   </div>
                 </div>
               ) : (
@@ -1452,7 +1588,7 @@ export function StorefrontShop({
             </a>
           </div>
 
-          <div className="storefront-scroll -mx-4 flex snap-x snap-mandatory gap-4 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6">
+          <div className="storefront-scroll -mx-4 flex snap-x snap-mandatory gap-3 sm:gap-4 overflow-x-auto px-4 pb-2 sm:-mx-6 sm:px-6">
             {featured.slice(0, 6).map((product) => (
               <ProductCard
                 key={product.id}
@@ -1464,7 +1600,7 @@ export function StorefrontShop({
                 onToggleWishlist={toggleWishlist}
                 onQuickView={setQuickView}
                 controls={renderControls(product)}
-                className="w-[82%] shrink-0 snap-start sm:w-[46%] lg:w-[31.5%]"
+                className="w-[72%] min-w-[210px] max-w-[270px] shrink-0 snap-start sm:w-[46%] sm:max-w-none lg:w-[31.5%]"
               />
             ))}
           </div>
@@ -1481,8 +1617,10 @@ export function StorefrontShop({
               <h2 className="mt-1.5 text-2xl font-semibold tracking-tight sm:text-3xl">
                 {query.trim()
                   ? `Results for “${query.trim()}”`
-                  : activeCategory
-                    ? activeCategory.name
+                  : activeCategoryObj
+                    ? activeCategoryObj.parentId && activeCategoryObj.name !== activeParentCategory?.name
+                      ? `${activeParentCategory?.name} — ${activeCategoryObj.name}`
+                      : activeCategoryObj.name
                     : filter === 'saved'
                       ? 'Saved items'
                       : filter === 'on-sale'
@@ -1556,7 +1694,8 @@ export function StorefrontShop({
             </div>
           </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3">
+            {/* Mobile search bar */}
             <div className="relative sm:hidden">
               <Search className={`pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 ${muted}`} />
               <input
@@ -1568,26 +1707,117 @@ export function StorefrontShop({
                 className={`${fieldClass} pl-10`}
               />
             </div>
+
+            {/* Primary Category Strip */}
             <div className="storefront-scroll flex items-center gap-2 overflow-x-auto pb-0.5">
               <button
                 type="button"
-                onClick={() => {
-                  setFilter('all');
-                  setCategory('all');
-                }}
-                aria-pressed={filter === 'all' && category === 'all'}
-                className={`${chipBase} ${filter === 'all' && category === 'all' ? chipActive : chipIdle}`}
+                onClick={() => setCategory('all')}
+                aria-pressed={category === 'all'}
+                className={`${chipBase} ${category === 'all' ? chipActive : chipIdle}`}
                 style={
-                  filter === 'all' && category === 'all'
+                  category === 'all'
                     ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
                     : undefined
                 }
               >
                 All products
+                <span className="tabular-nums opacity-75">{products.length}</span>
               </button>
+
+              {categoryTaxonomy.parents.map((parent) => {
+                const isParentActive =
+                  category === parent.id || (activeCategoryObj && activeCategoryObj.parentId === parent.id);
+                return (
+                  <button
+                    key={parent.id}
+                    type="button"
+                    onClick={() => setCategory(parent.id)}
+                    aria-pressed={isParentActive}
+                    className={`${chipBase} ${isParentActive ? chipActive : chipIdle}`}
+                    style={
+                      isParentActive
+                        ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                        : undefined
+                    }
+                  >
+                    <span>{parent.name}</span>
+                    <span className="tabular-nums opacity-75">{parent.count}</span>
+                    {parent.subcategories.length > 0 && (
+                      <ChevronDown
+                        className={`h-3 w-3 transition-transform ${isParentActive ? 'rotate-180' : 'opacity-60'}`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Subcategories Bar (appears when active parent category has subcategories) */}
+            {activeParentCategory && availableSubcategories.length > 0 ? (
+              <div
+                className={`storefront-scroll flex items-center gap-1.5 overflow-x-auto rounded-2xl border p-1.5 sm:p-2 ${
+                  isDark ? 'border-white/10 bg-white/[0.03]' : 'border-slate-200/80 bg-slate-50/80'
+                }`}
+              >
+                <span className={`shrink-0 px-2 text-[11px] font-semibold uppercase tracking-wider ${muted}`}>
+                  {activeParentCategory.name}:
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCategory(activeParentCategory.id)}
+                  aria-pressed={category === activeParentCategory.id}
+                  className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold transition ${
+                    category === activeParentCategory.id
+                      ? 'shadow-xs'
+                      : isDark
+                        ? 'text-slate-300 hover:bg-white/5 hover:text-white'
+                        : 'text-slate-600 hover:bg-black/5 hover:text-slate-900'
+                  }`}
+                  style={
+                    category === activeParentCategory.id
+                      ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                      : undefined
+                  }
+                >
+                  All {activeParentCategory.name}
+                  <span className="tabular-nums opacity-75">{activeParentCategory.count}</span>
+                </button>
+                {availableSubcategories.map((sub) => {
+                  const isSubActive = category === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      onClick={() => setCategory(sub.id)}
+                      aria-pressed={isSubActive}
+                      className={`inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 text-xs font-semibold transition ${
+                        isSubActive
+                          ? 'shadow-xs'
+                          : isDark
+                            ? 'text-slate-300 hover:bg-white/5 hover:text-white'
+                            : 'text-slate-600 hover:bg-black/5 hover:text-slate-900'
+                      }`}
+                      style={
+                        isSubActive
+                          ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+                          : undefined
+                      }
+                    >
+                      <span>{sub.name}</span>
+                      <span className="tabular-nums opacity-75">{sub.count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+
+            {/* Quick Status / Availability Filter Strip */}
+            <div className="storefront-scroll flex flex-wrap items-center gap-2 pt-0.5">
+              <span className={`text-[11px] font-semibold uppercase tracking-wider ${muted}`}>Filter:</span>
               <button
                 type="button"
-                onClick={() => setFilter('in-stock')}
+                onClick={() => setFilter(filter === 'in-stock' ? 'all' : 'in-stock')}
                 aria-pressed={filter === 'in-stock'}
                 className={`${chipBase} ${filter === 'in-stock' ? chipActive : chipIdle}`}
                 style={
@@ -1601,7 +1831,7 @@ export function StorefrontShop({
               {hasSales ? (
                 <button
                   type="button"
-                  onClick={() => setFilter('on-sale')}
+                  onClick={() => setFilter(filter === 'on-sale' ? 'all' : 'on-sale')}
                   aria-pressed={filter === 'on-sale'}
                   className={`${chipBase} ${filter === 'on-sale' ? chipActive : chipIdle}`}
                   style={
@@ -1616,7 +1846,7 @@ export function StorefrontShop({
               {wishlist.length > 0 ? (
                 <button
                   type="button"
-                  onClick={() => setFilter('saved')}
+                  onClick={() => setFilter(filter === 'saved' ? 'all' : 'saved')}
                   aria-pressed={filter === 'saved'}
                   className={`${chipBase} ${filter === 'saved' ? chipActive : chipIdle}`}
                   style={
@@ -1629,26 +1859,10 @@ export function StorefrontShop({
                   <span className="tabular-nums opacity-70">{wishlist.length}</span>
                 </button>
               ) : null}
-              {categories.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setCategory(item.id)}
-                  aria-pressed={category === item.id}
-                  className={`${chipBase} ${category === item.id ? chipActive : chipIdle}`}
-                  style={
-                    category === item.id
-                      ? { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
-                      : undefined
-                  }
-                >
-                  {item.name} <span className="tabular-nums opacity-70">{item.count}</span>
-                </button>
-              ))}
               {hasFeatured ? (
                 <button
                   type="button"
-                  onClick={() => setFilter('featured')}
+                  onClick={() => setFilter(filter === 'featured' ? 'all' : 'featured')}
                   aria-pressed={filter === 'featured'}
                   className={`${chipBase} ${filter === 'featured' ? chipActive : chipIdle}`}
                   style={
@@ -1664,9 +1878,9 @@ export function StorefrontShop({
                 <button
                   type="button"
                   onClick={clearFilters}
-                  className={`${chipBase} ${chipIdle} ml-1`}
+                  className={`${chipBase} ${chipIdle} ml-auto`}
                 >
-                  <X className="h-3.5 w-3.5" /> Clear
+                  <X className="h-3.5 w-3.5" /> Reset filters
                 </button>
               ) : null}
             </div>

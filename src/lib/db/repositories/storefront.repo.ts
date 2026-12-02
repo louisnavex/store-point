@@ -579,6 +579,8 @@ export const storefrontRepo = {
         description: string;
         categoryId: string | null;
         categoryName: string | null;
+        categoryParentId: string | null;
+        categoryParentName: string | null;
         priceCents: number;
         onlineCompareAtCents: number | null;
         stockQty: number;
@@ -589,6 +591,8 @@ export const storefrontRepo = {
       }>(
         `SELECT p.id, p.sku, p.name, p.description,
                 p.categoryId, c.name AS categoryName,
+                c.parentId AS categoryParentId,
+                parent.name AS categoryParentName,
                 COALESCE(p.onlinePriceCents, p.sellCents) AS priceCents,
                 p.onlineCompareAtCents,
                 p.stockQty, p.trackStock, p.onlineFeatured, p.onlineImagesJson,
@@ -600,6 +604,8 @@ export const storefrontRepo = {
          FROM products p
          LEFT JOIN product_categories c
            ON c.id = p.categoryId AND c.storeId = p.storeId AND c.deletedAt IS NULL
+         LEFT JOIN product_categories parent
+           ON parent.id = c.parentId AND parent.storeId = p.storeId AND parent.deletedAt IS NULL
          WHERE p.storeId=? AND p.deletedAt IS NULL AND p.active=1 AND p.onlinePublished=1
          ORDER BY p.onlineFeatured DESC, p.name COLLATE NOCASE ASC`,
       )
@@ -617,6 +623,8 @@ export const storefrontRepo = {
         description: row.description,
         categoryId: row.categoryId,
         categoryName: row.categoryName ?? '',
+        categoryParentId: row.categoryParentId ?? null,
+        categoryParentName: row.categoryParentName ?? null,
         priceCents,
         compareAtPriceCents: rawCompare !== null && rawCompare > priceCents ? rawCompare : null,
         stockQty: Number(row.stockQty),

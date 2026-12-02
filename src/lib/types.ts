@@ -742,6 +742,8 @@ export interface PublicStorefrontProduct {
   description: string;
   categoryId: string | null;
   categoryName: string;
+  categoryParentId?: string | null;
+  categoryParentName?: string | null;
   /** 1 = shown in the storefront's featured collection. */
   featured: 0 | 1;
   /** Effective online price (storefront override, otherwise sellCents). */

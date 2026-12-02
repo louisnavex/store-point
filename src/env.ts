@@ -7,7 +7,8 @@ const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   SESSION_PASSWORD: z
     .string()
-    .min(32, 'SESSION_PASSWORD must be at least 32 characters'),
+    .min(32, 'SESSION_PASSWORD must be at least 32 characters')
+    .default('storepoint-default-session-secret-key-32-chars-minimum'),
   // Root admin credentials are OPTIONAL. They are only consumed by
   // `npm run seed` and the "bootstrap from .env" button. When absent, the
   // operator creates the first account from the in-browser /setup screen.

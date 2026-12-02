@@ -190,17 +190,35 @@ export function ProductQuickViewModal({
             <div className="flex flex-col">
               <div className="flex flex-wrap items-center gap-2 pr-11 text-xs">
                 {product.categoryId && product.categoryName ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onSelectCategory(product.categoryId!);
-                      onClose();
-                    }}
-                    className="rounded-full px-2.5 py-1 font-semibold transition hover:opacity-80"
-                    style={{ background: 'var(--store-accent-soft)', color: 'var(--store-accent)' }}
-                  >
-                    {product.categoryName}
-                  </button>
+                  <div className="inline-flex items-center gap-1.5 font-medium">
+                    {product.categoryParentId && product.categoryParentName ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectCategory(product.categoryParentId!);
+                            onClose();
+                          }}
+                          className="rounded-full px-2.5 py-1 font-semibold transition hover:opacity-80"
+                          style={{ background: 'var(--store-accent-soft)', color: 'var(--store-accent)' }}
+                        >
+                          {product.categoryParentName}
+                        </button>
+                        <span className={`text-xs ${muted}`}>/</span>
+                      </>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSelectCategory(product.categoryId!);
+                        onClose();
+                      }}
+                      className="rounded-full px-2.5 py-1 font-semibold transition hover:opacity-80"
+                      style={{ background: 'var(--store-accent-soft)', color: 'var(--store-accent)' }}
+                    >
+                      {product.categoryName}
+                    </button>
+                  </div>
                 ) : null}
                 <span className={`font-mono ${muted}`}>SKU {product.sku}</span>
               </div>

@@ -10,6 +10,8 @@ export interface SearchableProduct {
   name: string;
   sku: string;
   description: string;
+  categoryName?: string;
+  categoryParentName?: string | null;
 }
 
 /** Lowercase, strip accents and punctuation so "Café" matches "cafe". */
@@ -68,9 +70,19 @@ export function searchProducts<T extends SearchableProduct>(products: T[], query
     const name = fold(product.name);
     const sku = fold(product.sku);
     const description = fold(product.description);
+    const categoryName = fold(product.categoryName ?? '');
+    const parentCategoryName = fold(product.categoryParentName ?? '');
     const nameWords = name.split(' ').filter(Boolean);
+    const catWords = categoryName.split(' ').filter(Boolean);
+    const parentWords = parentCategoryName.split(' ').filter(Boolean);
     const allWords = Array.from(
-      new Set([...nameWords, ...sku.split(' '), ...description.split(' ')].filter(Boolean)),
+      new Set([
+        ...nameWords,
+        ...sku.split(' '),
+        ...description.split(' '),
+        ...catWords,
+        ...parentWords,
+      ].filter(Boolean)),
     );
 
     let score = 0;
@@ -83,6 +95,18 @@ export function searchProducts<T extends SearchableProduct>(products: T[], query
       else if (name.startsWith(token)) tokenScore = Math.max(tokenScore, 85);
       else if (nameWords.some((word) => word.startsWith(token))) tokenScore = Math.max(tokenScore, 70);
       else if (name.includes(token)) tokenScore = Math.max(tokenScore, 50);
+
+      if (categoryName && (categoryName === token || catWords.includes(token))) {
+        tokenScore = Math.max(tokenScore, 65);
+      } else if (categoryName.includes(token)) {
+        tokenScore = Math.max(tokenScore, 45);
+      }
+
+      if (parentCategoryName && (parentCategoryName === token || parentWords.includes(token))) {
+        tokenScore = Math.max(tokenScore, 60);
+      } else if (parentCategoryName.includes(token)) {
+        tokenScore = Math.max(tokenScore, 40);
+      }
 
       if (tokenScore === 0 && description.includes(token)) tokenScore = 30;
       if (tokenScore === 0 && typoMatches(allWords, token)) tokenScore = 20;
