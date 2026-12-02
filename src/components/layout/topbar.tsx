@@ -3,8 +3,9 @@ import * as React from 'react';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ChevronDown, LogOut, Cloud, CloudOff, CheckCircle2, LayoutGrid, Search } from 'lucide-react';
+import { ChevronDown, LogOut, Cloud, CloudOff, CheckCircle2, LayoutGrid, Menu, Search } from 'lucide-react';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { useMobileNav } from './mobile-nav-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -34,6 +35,7 @@ export function Topbar({
   activeRoles,
   isMultiStore,
   syncStatus,
+  unreadMessages = 0,
 }: {
   user: { name: string; email: string };
   memberships: Membership[];
@@ -41,8 +43,10 @@ export function Topbar({
   activeRoles: Role[];
   isMultiStore: boolean;
   syncStatus: { state: 'online' | 'offline'; pending: number };
+  unreadMessages?: number;
 }) {
   const router = useRouter();
+  const mobileNav = useMobileNav();
   const [poster, setPoster] = useState(syncStatus);
   const [storeQuery, setStoreQuery] = useState('');
 
@@ -85,15 +89,30 @@ export function Topbar({
 
   return (
     <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/85 px-3 backdrop-blur md:gap-3 md:px-6">
-      {/* Mobile: show store name */}
-      <div className="min-w-0 flex-1 pl-11 md:hidden">
-        <span className="block truncate text-sm font-semibold">
+      {/* Mobile: drawer toggle + store name */}
+      <div className="flex min-w-0 flex-1 items-center gap-2 md:hidden">
+        {mobileNav && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => mobileNav.setOpen(true)}
+            className="relative -ml-1 h-10 w-10 shrink-0"
+            aria-label={unreadMessages > 0 ? `Open navigation menu (${unreadMessages} unread messages)` : 'Open navigation menu'}
+          >
+            <Menu className="h-5 w-5" />
+            {unreadMessages > 0 && (
+              <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-primary ring-2 ring-background" aria-hidden="true" />
+            )}
+          </Button>
+        )}
+        <span className="min-w-0 truncate text-sm font-semibold">
           {activeStore?.storeName ?? 'Store'}
         </span>
       </div>
 
       <div className="ml-auto flex items-center gap-1.5 md:gap-2">
-        <ThemeToggle />
+        <ThemeToggle className="flex h-9 w-9 items-center justify-center p-0 sm:h-8 sm:w-8" />
 
         {/* Sync status */}
         <Badge
@@ -121,7 +140,7 @@ export function Topbar({
         {isMultiStore ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-8 gap-1 px-2 md:gap-2 md:px-3">
+              <Button variant="outline" size="sm" className="h-9 gap-1 px-2.5 sm:h-8 md:gap-2 md:px-3">
                 <span className="hidden text-[10px] text-muted-foreground sm:inline">Store:</span>
                 <span className="max-w-[6rem] truncate text-xs font-medium md:max-w-[10rem] md:text-sm">
                   {activeStore?.storeName ?? '—'}
@@ -177,7 +196,7 @@ export function Topbar({
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
-          <Badge variant="secondary" className="h-8 max-w-[7.5rem] px-3 text-xs font-medium sm:max-w-[10rem]">
+          <Badge variant="secondary" className="h-9 max-w-[7.5rem] px-3 text-xs font-medium sm:h-8 sm:max-w-[10rem]">
             <span className="truncate">{activeStore?.storeName ?? '—'}</span>
           </Badge>
         )}
@@ -185,7 +204,7 @@ export function Topbar({
         {/* User menu */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="h-8 gap-1.5 px-2 md:gap-2">
+            <Button variant="ghost" size="sm" className="h-9 gap-1.5 px-2 sm:h-8 md:gap-2">
               <Avatar name={user.name} size="xs" className="md:hidden" />
               <Avatar name={user.name} size="sm" className="hidden md:inline-flex" />
               <div className="hidden text-left sm:block">

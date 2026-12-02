@@ -86,8 +86,8 @@ export default async function CashUpPage() {
                   {paymentRows.map((r) => (
                     <TableRow key={r.method}>
                       <TableCell className="capitalize">{r.method}</TableCell>
-                      <TableCell className="text-right">{r.count}</TableCell>
-                      <TableCell className="text-right font-medium">{formatMoney(r.cents, store.currency, sym)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{r.count}</TableCell>
+                      <TableCell className="text-right font-medium tabular-nums">{formatMoney(r.cents, store.currency, sym)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -103,13 +103,13 @@ export default async function CashUpPage() {
           </CardHeader>
           <CardContent>
             {lowStock.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No alerts. You're well stocked! 🎉</p>
+              <p className="text-sm text-muted-foreground">No alerts. You&apos;re well stocked! 🎉</p>
             ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Product</TableHead>
-                    <TableHead>SKU</TableHead>
+                    <TableHead className="hidden sm:table-cell">SKU</TableHead>
                     <TableHead className="text-right">Stock</TableHead>
                     <TableHead className="text-right">Threshold</TableHead>
                   </TableRow>
@@ -117,10 +117,13 @@ export default async function CashUpPage() {
                 <TableBody>
                   {lowStock.map((p) => (
                     <TableRow key={p.id}>
-                      <TableCell className="font-medium">{p.name}</TableCell>
-                      <TableCell className="text-muted-foreground">{p.sku}</TableCell>
-                      <TableCell className="text-right"><Badge variant="warning">{p.stockQty}</Badge></TableCell>
-                      <TableCell className="text-right">{p.lowStockThreshold}</TableCell>
+                      <TableCell>
+                        <div className="font-medium">{p.name}</div>
+                        <div className="text-xs text-muted-foreground sm:hidden">{p.sku}</div>
+                      </TableCell>
+                      <TableCell className="hidden text-muted-foreground sm:table-cell">{p.sku}</TableCell>
+                      <TableCell className="text-right"><Badge variant="warning" className="tabular-nums">{p.stockQty}</Badge></TableCell>
+                      <TableCell className="text-right tabular-nums">{p.lowStockThreshold}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -157,7 +160,7 @@ function Stat({
       <CardContent className="flex items-start justify-between gap-2 p-4 sm:p-5">
         <div className="min-w-0">
           <div className="truncate text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">{title}</div>
-          <div className="mt-1 break-words text-xl font-semibold tracking-tight sm:text-2xl">{value}</div>
+          <div className="mt-1 break-words text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">{value}</div>
           <div className="mt-1 text-[11px] text-muted-foreground sm:text-xs">{subtitle}</div>
         </div>
         <div className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-md sm:flex ${ring}`}>{icon}</div>

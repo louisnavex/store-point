@@ -19,7 +19,7 @@ export const ROLES: Role[] = [
 export type PaymentMethod = 'cash' | 'mobile' | 'card' | 'other';
 export type SaleStatus = 'completed' | 'refunded' | 'partial_refund';
 export type ChannelKind = 'general' | 'announcement' | 'direct';
-export type MessageAuditAction = 'created' | 'edited' | 'deleted' | 'reaction_added' | 'reaction_removed' | 'pinned' | 'unpinned' | 'read' | 'acknowledged' | 'attachment_added' | 'attachment_removed';
+export type MessageAuditAction = 'created' | 'edited' | 'deleted' | 'reaction_added' | 'reaction_removed' | 'pinned' | 'unpinned' | 'read' | 'acknowledged' | 'attachment_added' | 'attachment_removed' | 'channel_created' | 'channel_deleted';
 export type AttachmentKind = 'image' | 'video' | 'audio' | 'document';
 
 /**

@@ -67,6 +67,8 @@ export default async function MessagesPage({ searchParams }: PageProps) {
     };
   });
   const unread = messagingRepo.unreadSummary(storeId, session.userId!);
+  const previewsMap = messagingRepo.listChannelPreviews(storeId);
+  const channelPreviews = Object.fromEntries(previewsMap.entries());
   // The messaging audit trail is root-admin only — store managers do not
   // see it. (The component itself is collapsed by default and expands on click.)
   const audit = actorIsRoot
@@ -79,17 +81,25 @@ export default async function MessagesPage({ searchParams }: PageProps) {
   return (
     <div>
       <PageHeader
+        className="mb-3 sm:mb-4 md:mb-5"
         title="Messages"
         description={
           <span className="flex flex-wrap items-center gap-2">
-            Coordinate store operations in one place.
-            <Badge variant="secondary"><MessageSquare className="mr-1 h-3 w-3" /> {unread.total} unread</Badge>
-            {can(roles, Permission.MessagingAudit) && <Badge variant="outline"><ShieldCheck className="mr-1 h-3 w-3" /> Audit enabled</Badge>}
+            <span>Coordinate store operations in one place.</span>
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-foreground tabular-nums">
+              <MessageSquare className="h-3.5 w-3.5 text-primary" /> {unread.total} unread
+            </span>
+            {can(roles, Permission.MessagingAudit) && (
+              <Badge variant="outline" className="text-[11px]">
+                <ShieldCheck className="mr-1 h-3 w-3" /> Audit enabled
+              </Badge>
+            )}
           </span>
         }
       />
       <MessagingWorkspace
         channels={channels}
+        channelPreviews={channelPreviews}
         directConversations={directConversations}
         directTargets={directTargets}
         selectedDirect={selectedDirect}

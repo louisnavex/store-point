@@ -65,6 +65,51 @@ export async function startDirectConversation(targetUserId: string): Promise<Act
   }
 }
 
+const channelSchema = z.object({
+  name: z.string().trim().min(2, 'Channel name must be at least 2 characters.').max(48),
+  description: z.string().trim().max(160).optional().default(''),
+});
+
+export async function createChannel(input: {
+  name: string;
+  description?: string;
+}): Promise<ActionResult & { channelId?: string }> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  if (!can(ctx.roles, Permission.MessagingModerate)) {
+    return { ok: false, error: 'Only managers can create store channels.' };
+  }
+  const parsed = channelSchema.safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
+  try {
+    const channel = messagingRepo.createChannel(ctx.storeId, {
+      name: parsed.data.name,
+      description: parsed.data.description,
+      createdById: ctx.userId,
+    });
+    revalidatePath('/messages');
+    return { ok: true, channelId: channel.id };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+}
+
+export async function deleteChannel(channelId: string): Promise<ActionResult> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  if (!can(ctx.roles, Permission.MessagingModerate)) {
+    return { ok: false, error: 'Only managers can archive custom channels.' };
+  }
+  try {
+    const ok = messagingRepo.deleteChannel(ctx.storeId, channelId, ctx.userId);
+    if (!ok) return { ok: false, error: 'Channel not found.' };
+    revalidatePath('/messages');
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+}
+
 export async function sendMessage(input: {
   channelId: string;
   body: string;

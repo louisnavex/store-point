@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { Sidebar } from '@/components/layout/sidebar';
 import { Topbar } from '@/components/layout/topbar';
+import { MobileNavProvider } from '@/components/layout/mobile-nav-context';
 import { OfflineBanner } from '@/components/OfflineBanner';
 import { isRootUser, requireUser } from '@/lib/auth/guards';
 import { storesRepo, parseBrand } from '@/lib/db/repositories/stores.repo';
@@ -67,22 +68,25 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <OfflineBanner />
       <NotificationCenter />
       <GlobalAnnouncementBanner announcements={globalAnnouncements} />
-      <div className="flex min-h-screen">
-        <Sidebar roles={activeRoles} storeName={store.name} storeLogo={brand.logoDataUrl} isMultiStore={isMultiStore} unreadMessages={unreadMessages} />
-        <div className="flex min-w-0 flex-1 flex-col">
-          <Topbar
-            user={{ name: session.name ?? '', email: session.email ?? '' }}
-            memberships={freshMemberships}
-            activeStoreId={session.activeStoreId}
-            activeRoles={activeRoles}
-            isMultiStore={isMultiStore}
-            syncStatus={{ state: online ? 'online' : 'offline', pending }}
-          />
-          <main className="flex-1 bg-muted/20 p-3 pb-20 md:p-8 md:pb-8">
-            <div className="mx-auto w-full max-w-7xl">{children}</div>
-          </main>
+      <MobileNavProvider>
+        <div className="flex min-h-screen">
+          <Sidebar roles={activeRoles} storeName={store.name} storeLogo={brand.logoDataUrl} isMultiStore={isMultiStore} unreadMessages={unreadMessages} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <Topbar
+              user={{ name: session.name ?? '', email: session.email ?? '' }}
+              memberships={freshMemberships}
+              activeStoreId={session.activeStoreId}
+              activeRoles={activeRoles}
+              isMultiStore={isMultiStore}
+              syncStatus={{ state: online ? 'online' : 'offline', pending }}
+              unreadMessages={unreadMessages}
+            />
+            <main className="flex-1 bg-muted/20 p-3 pb-20 md:p-8 md:pb-8">
+              <div className="mx-auto w-full max-w-7xl">{children}</div>
+            </main>
+          </div>
         </div>
-      </div>
+      </MobileNavProvider>
     </div>
   );
 }

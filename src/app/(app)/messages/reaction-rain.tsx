@@ -151,6 +151,9 @@ export function useWorkspaceRain(containerHeightRef?: React.RefObject<number>) {
   }, []);
 
   const triggerRain = React.useCallback((emoji: string, count = 28) => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
     const fallHeight = (containerHeightRef?.current ?? 650) + 60;
     const batch: WorkspaceRainDrop[] = Array.from({ length: count }, (_, index) => ({
       id: ++idRef.current,
@@ -175,9 +178,10 @@ export function useWorkspaceRain(containerHeightRef?: React.RefObject<number>) {
 }
 
 /**
- * Checks if a string contains celebration emojis (e.g. 🎉, 🔥, ❤️, 🚀, 👏, 🥳, 🎊, etc.)
+ * Checks if a string contains celebration or team-ops emojis so sent messages
+ * and incoming reactions rain smoothly across the conversation.
  */
-const CELEBRATION_REGEX = /(🎉|🥳|🔥|❤️|🚀|👏|🍾|🎊|💯|🤩|✨|🍻|🙌|🏆|💖|🎈)/u;
+const CELEBRATION_REGEX = /(🎉|🥳|🔥|❤️|🚀|👏|🍾|🎊|💯|🤩|✨|🍻|🙌|🏆|💖|🎈|👍|✅|🙏|⭐|📦|💰|⚡|🫡|🤝)/u;
 
 export function getCelebrationEmoji(text: string): string | null {
   const match = text.match(CELEBRATION_REGEX);

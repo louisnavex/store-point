@@ -13,7 +13,6 @@ import {
   Home,
   Landmark,
   LayoutDashboard,
-  Menu,
   Palette,
   PanelLeftClose,
   PanelLeft,
@@ -35,6 +34,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/comp
 import { cn } from '@/lib/utils';
 import type { Role } from '@/lib/types';
 import { can, Permission, type PermissionKey } from '@/lib/rbac';
+import { useMobileNav } from './mobile-nav-context';
 
 type NavCategory = 'Overview' | 'Communication' | 'Operations' | 'Reports' | 'Administration' | 'Account';
 
@@ -184,8 +184,8 @@ function NavItems({
                       onClick={onNavigate}
                       aria-label={collapsed ? it.label : undefined}
                       className={cn(
-                        'group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
-                        collapsed && 'justify-center px-2',
+                        'group relative flex items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium transition-colors md:py-2',
+                        collapsed && 'justify-center px-2 py-2',
                         active
                           ? 'bg-primary/10 text-primary'
                           : 'text-muted-foreground hover:bg-muted hover:text-foreground',
@@ -283,7 +283,10 @@ export function Sidebar({
     saveCollapsed(v);
   }, []);
   const [openGroups, setOpenGroups] = useState<Record<NavCategory, boolean>>(() => loadOpenGroups());
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const mobileNav = useMobileNav();
+  const [localMobileOpen, setLocalMobileOpen] = useState(false);
+  const mobileOpen = mobileNav ? mobileNav.open : localMobileOpen;
+  const setMobileOpen = mobileNav ? mobileNav.setOpen : setLocalMobileOpen;
   const initialPathname = useRef(pathname);
   const items = NAV.filter(
     (n) =>
@@ -366,16 +369,6 @@ export function Sidebar({
             bottom slot is no longer needed. */}
       </aside>
 
-      {/* Mobile hamburger — fixed at top-left, above the topbar */}
-      <button
-        type="button"
-        onClick={() => setMobileOpen(true)}
-        className="fixed left-2.5 top-2 z-50 flex h-10 w-10 items-center justify-center rounded-md bg-primary text-primary-foreground shadow-md transition-transform hover:scale-105 active:scale-95 md:hidden"
-        aria-label="Open navigation menu"
-      >
-        <Menu className="h-4 w-4" />
-      </button>
-
       {/* Mobile drawer */}
       <DialogPrimitive.Root open={mobileOpen} onOpenChange={setMobileOpen} modal={false}>
         <DialogPrimitive.Portal>
@@ -394,10 +387,9 @@ export function Sidebar({
               Store navigation links for {storeName}
             </DialogPrimitive.Description>
 
-            {/* Header */}
-            <div className="flex items-center justify-between border-b px-5 py-4">
+            <div className="flex items-center justify-between border-b px-5 py-3.5">
               <LogoBlock storeName={storeName} storeLogo={storeLogo} collapsed={false} />
-              <DialogPrimitive.Close className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+              <DialogPrimitive.Close className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
                 <X className="h-5 w-5" />
                 <span className="sr-only">Close</span>
               </DialogPrimitive.Close>

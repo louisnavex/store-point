@@ -334,7 +334,7 @@ export function PosClient({
                   type="button"
                   onClick={() => setSelectedCategory('all')}
                   className={cn(
-                    'inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-xs font-medium whitespace-nowrap transition',
+                    'inline-flex h-10 shrink-0 items-center rounded-full border px-3.5 text-xs font-medium whitespace-nowrap transition',
                     selectedCategory === 'all'
                       ? 'border-primary bg-primary text-primary-foreground'
                       : 'border-border bg-background text-muted-foreground hover:text-foreground',
@@ -348,7 +348,7 @@ export function PosClient({
                     type="button"
                     onClick={() => setSelectedCategory(cat.id)}
                     className={cn(
-                      'inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-xs font-medium whitespace-nowrap transition',
+                      'inline-flex h-10 shrink-0 items-center rounded-full border px-3.5 text-xs font-medium whitespace-nowrap transition',
                       selectedCategory === cat.id
                         ? 'border-primary bg-primary text-primary-foreground'
                         : 'border-border bg-background text-muted-foreground hover:text-foreground',
@@ -362,7 +362,7 @@ export function PosClient({
                     type="button"
                     onClick={() => setSelectedCategory('uncategorized')}
                     className={cn(
-                      'inline-flex h-8 shrink-0 items-center rounded-full border px-3 text-xs font-medium whitespace-nowrap transition',
+                      'inline-flex h-10 shrink-0 items-center rounded-full border px-3.5 text-xs font-medium whitespace-nowrap transition',
                       selectedCategory === 'uncategorized'
                         ? 'border-primary bg-primary text-primary-foreground'
                         : 'border-border bg-background text-muted-foreground hover:text-foreground',

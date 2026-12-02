@@ -235,6 +235,135 @@ export const messagingRepo = {
       .all(storeId);
   },
 
+  /** Latest message body & timestamp per non-direct channel for sidebar/drawer previews. */
+  listChannelPreviews(storeId: string): Map<string, { lastBody: string; lastAt: string }> {
+    const rows = getDB()
+      .prepare<[string], { channelId: string; body: string; createdAt: string }>(
+        `SELECT m.channelId, m.body, m.createdAt
+         FROM messages m
+         JOIN channels c ON c.id=m.channelId AND c.storeId=m.storeId AND c.deletedAt IS NULL AND c.kind <> 'direct'
+         WHERE m.storeId=? AND m.deletedAt IS NULL
+           AND m.id = (
+             SELECT lm.id FROM messages lm
+             WHERE lm.storeId=m.storeId AND lm.channelId=m.channelId AND lm.deletedAt IS NULL
+             ORDER BY lm.createdAt DESC LIMIT 1
+           )`,
+      )
+      .all(storeId);
+    const map = new Map<string, { lastBody: string; lastAt: string }>();
+    for (const row of rows) {
+      map.set(row.channelId, { lastBody: row.body || 'Attachment', lastAt: row.createdAt });
+    }
+    return map;
+  },
+
+  /** Create a custom store operational channel (slug derived safely from name). */
+  createChannel(
+    storeId: string,
+    input: { name: string; description?: string; createdById: string },
+  ): Channel {
+    const cleanName = input.name.trim().slice(0, 48);
+    if (!cleanName) throw new Error('Channel name is required.');
+    const baseSlug = cleanName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40);
+    if (!baseSlug || baseSlug === 'general' || baseSlug === 'announcements') {
+      throw new Error('Choose a unique operational channel name.');
+    }
+
+    return writeTx((d) => {
+      assertActiveMember(d, storeId, input.createdById);
+      const existing = d
+        .prepare<[string, string], Channel>('SELECT * FROM channels WHERE storeId=? AND slug=?')
+        .get(storeId, baseSlug);
+      const now = nowISO();
+      const description = (input.description ?? '').trim().slice(0, 160) || `Team coordination for ${cleanName}.`;
+
+      if (existing && !existing.deletedAt) {
+        throw new Error(`A channel named #${existing.slug} already exists.`);
+      }
+
+      if (existing && existing.deletedAt) {
+        const restored: Channel = {
+          ...existing,
+          name: cleanName,
+          description,
+          deletedAt: null,
+          updatedAt: now,
+        };
+        d.prepare('UPDATE channels SET name=?, description=?, deletedAt=NULL, updatedAt=? WHERE id=? AND storeId=?')
+          .run(restored.name, restored.description, restored.updatedAt, restored.id, storeId);
+        const audit = addAudit(d, {
+          storeId,
+          channelId: restored.id,
+          actorId: input.createdById,
+          action: 'channel_created',
+          metadata: { slug: restored.slug, name: restored.name },
+        });
+        return { result: restored, outbox: [channelOutbox(restored), auditOutbox(audit)] };
+      }
+
+      const channel: Channel = {
+        id: newId(),
+        storeId,
+        slug: baseSlug,
+        name: cleanName,
+        description,
+        kind: 'general',
+        createdById: input.createdById,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      d.prepare(
+        `INSERT INTO channels(id,storeId,slug,name,description,kind,createdById,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      ).run(channel.id, channel.storeId, channel.slug, channel.name, channel.description, channel.kind, channel.createdById, channel.createdAt, channel.updatedAt);
+      const audit = addAudit(d, {
+        storeId,
+        channelId: channel.id,
+        actorId: input.createdById,
+        action: 'channel_created',
+        metadata: { slug: channel.slug, name: channel.name },
+      });
+      return { result: channel, outbox: [channelOutbox(channel), auditOutbox(audit)] };
+    });
+  },
+
+  /** Soft-delete a custom store channel (default #general & #announcements cannot be removed). */
+  deleteChannel(storeId: string, channelId: string, actorId: string): boolean {
+    return writeTx((d) => {
+      assertActiveMember(d, storeId, actorId);
+      const current = d
+        .prepare<[string, string], Channel>('SELECT * FROM channels WHERE storeId=? AND id=? AND deletedAt IS NULL')
+        .get(storeId, channelId);
+      if (!current) return { result: false, outbox: [] };
+      if (current.slug === 'general' || current.slug === 'announcements' || current.kind === 'direct') {
+        throw new Error('Default store channels and direct messages cannot be deleted.');
+      }
+      const deletedAt = nowISO();
+      d.prepare('UPDATE channels SET deletedAt=?, updatedAt=? WHERE storeId=? AND id=?')
+        .run(deletedAt, deletedAt, storeId, channelId);
+      const next: Channel = { ...current, deletedAt, updatedAt: deletedAt };
+      const audit = addAudit(d, {
+        storeId,
+        channelId,
+        actorId,
+        action: 'channel_deleted',
+        metadata: { slug: current.slug, name: current.name },
+      });
+      return {
+        result: true,
+        outbox: [
+          { op: 'soft_delete' as const, collection: 'Channel', docId: channelId, payload: next },
+          auditOutbox(audit),
+        ],
+      };
+    });
+  },
+
   byId(storeId: string, channelId: string): Channel | undefined {
     return getDB()
       .prepare<[string, string], Channel>('SELECT * FROM channels WHERE storeId=? AND id=? AND deletedAt IS NULL')

@@ -159,20 +159,22 @@ export default async function DashboardPage() {
             ) : (
               <ul className="divide-y">
                 {recentSales.map((s) => (
-                  <li key={s.id} className="flex items-center justify-between py-3">
-                    <div>
-                      <div className="text-sm font-medium">{s.receiptNumber}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {new Date(s.createdAt).toLocaleString()} · {s.paymentMethod}
+                  <li key={s.id} className="flex items-center justify-between gap-2 py-3">
+                    <div className="min-w-0">
+                      <Link href={`/sales/${s.id}`} className="text-sm font-medium hover:underline">
+                        {s.receiptNumber}
+                      </Link>
+                      <div className="text-xs text-muted-foreground tabular-nums">
+                        {new Date(s.createdAt).toLocaleString()} · <span className="capitalize">{s.paymentMethod}</span>
                       </div>
                     </div>
-                    <div className="flex items-center gap-3">
+                    <div className="flex shrink-0 items-center gap-3">
                       {s.status !== 'completed' && (
                         <Badge variant={s.status === 'refunded' ? 'destructive' : 'warning'}>
                           {s.status.replace('_', ' ')}
                         </Badge>
                       )}
-                      <span className="font-semibold">{formatMoney(s.totalCents, storeObj?.currency, sym)}</span>
+                      <span className="font-semibold tabular-nums">{formatMoney(s.totalCents, storeObj?.currency, sym)}</span>
                     </div>
                   </li>
                 ))}
@@ -210,9 +212,9 @@ export default async function DashboardPage() {
         </Card>
 
         {lowStock.length > 0 && (
-          <Card className="lg:col-span-3 border-amber-300/60 bg-amber-50">
+          <Card className="lg:col-span-3 border-amber-300/60 bg-amber-50/80 dark:border-amber-800/60 dark:bg-amber-950/20">
             <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-amber-800">
+              <CardTitle className="flex items-center gap-2 text-amber-800 dark:text-amber-300">
                 <AlertTriangle className="h-5 w-5" />
                 Low-stock alerts ({lowStock.length})
               </CardTitle>
@@ -221,12 +223,12 @@ export default async function DashboardPage() {
             <CardContent>
               <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                 {lowStock.map((p) => (
-                  <li key={p.id} className="flex items-center justify-between rounded-md bg-white/70 px-3 py-2 ring-1 ring-amber-200">
-                    <div>
-                      <div className="text-sm font-medium">{p.name}</div>
+                  <li key={p.id} className="flex items-center justify-between gap-2 rounded-md bg-card/85 px-3 py-2 ring-1 ring-amber-200 dark:ring-amber-800/50">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium">{p.name}</div>
                       <div className="text-xs text-muted-foreground">SKU {p.sku}</div>
                     </div>
-                    <Badge variant="warning">Qty: {p.stockQty}</Badge>
+                    <Badge variant="warning" className="shrink-0 tabular-nums">Qty: {p.stockQty}</Badge>
                   </li>
                 ))}
               </ul>
@@ -254,7 +256,7 @@ function Metric({
   const ring = {
     default: 'bg-muted text-foreground',
     success: 'bg-success/15 text-success',
-    warning: 'bg-amber-100 text-amber-700',
+    warning: 'bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300',
     primary: 'bg-primary/15 text-primary',
   }[tone];
   return (
@@ -262,7 +264,7 @@ function Metric({
       <CardContent className="flex items-start justify-between gap-2 p-4 sm:p-5">
         <div className="min-w-0">
           <div className="truncate text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">{title}</div>
-          <div className="mt-1 break-words text-xl font-semibold tracking-tight sm:text-2xl">{value}</div>
+          <div className="mt-1 break-words text-xl font-semibold tracking-tight tabular-nums sm:text-2xl">{value}</div>
           <div className="mt-1 text-[11px] text-muted-foreground sm:text-xs">{subtitle}</div>
         </div>
         <div className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-md sm:flex ${ring}`}>{icon}</div>
