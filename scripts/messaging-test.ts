@@ -21,9 +21,20 @@ import { outboxRepo } from '../src/lib/db/repositories/outbox.repo';
 import { notificationsRepo } from '../src/lib/db/repositories/notifications.repo';
 import { globalAnnouncementsRepo } from '../src/lib/db/repositories/global-announcements.repo';
 import { readAttachmentBytes, writeAttachmentBytes } from '../src/lib/messaging/attachments';
+import { can, Permission } from '../src/lib/rbac';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
+}
+
+function expectThrow(fn: () => unknown, message: string): void {
+  let threw = false;
+  try {
+    fn();
+  } catch {
+    threw = true;
+  }
+  assert(threw, message);
 }
 
 async function main() {
@@ -131,6 +142,104 @@ async function main() {
       rejected = true;
     }
     assert(rejected, 'cross-store channel writes must be rejected');
+
+    // --- RBAC for store messaging customization -------------------------
+    assert(can(['ROOT_ADMIN'], Permission.MessagingCustomize), 'root must customize store messaging');
+    assert(can(['MANAGER'], Permission.MessagingCustomize), 'managers must customize store messaging');
+    for (const role of ['INVENTORY', 'SALES_AGENT', 'VIEWER'] as const) {
+      assert(!can([role], Permission.MessagingCustomize), `${role} must not customize store emojis/quick replies`);
+    }
+
+    // --- Multi-level nested replies (unlimited depth) -------------------
+    const level1 = messagingRepo.createMessage({
+      storeId: store.id,
+      channelId: general.id,
+      authorId: teammate.id,
+      body: 'Reply depth 1',
+      parentId: message.id,
+    });
+    const level2 = messagingRepo.createMessage({
+      storeId: store.id,
+      channelId: general.id,
+      authorId: owner.id,
+      body: 'Reply depth 2',
+      parentId: level1.id,
+    });
+    const level3 = messagingRepo.createMessage({
+      storeId: store.id,
+      channelId: general.id,
+      authorId: teammate.id,
+      body: 'Reply depth 3',
+      parentId: level2.id,
+    });
+    assert(level1.parentId === message.id && level2.parentId === level1.id && level3.parentId === level2.id, 'nested reply chain of arbitrary depth must persist parentId links');
+    expectThrow(
+      () =>
+        messagingRepo.createMessage({
+          storeId: store.id,
+          channelId: announcements.id,
+          authorId: owner.id,
+          body: 'Cross-channel parent',
+          parentId: level1.id,
+        }),
+      'replying across different channels must be rejected',
+    );
+
+    // --- Store custom emojis CRUD + isolation ---------------------------
+    const emojiA = messagingRepo.createStoreEmoji(store.id, {
+      emoji: '🛍️',
+      label: 'Curbside pickup',
+      category: 'ops',
+      actorId: owner.id,
+    });
+    assert(messagingRepo.listStoreEmojis(store.id).some((e) => e.id === emojiA.id), 'created store emoji should list for its store');
+    assert(messagingRepo.listStoreEmojis(otherStore.id).length === 0, 'store emojis must not leak across stores');
+    expectThrow(
+      () => messagingRepo.createStoreEmoji(store.id, { emoji: '🛍️', label: 'Duplicate', category: 'ops', actorId: owner.id }),
+      'duplicate active store emoji must be rejected',
+    );
+    const updatedEmoji = messagingRepo.updateStoreEmoji(store.id, emojiA.id, {
+      label: 'Express pickup',
+      category: 'quick',
+      actorId: owner.id,
+    });
+    assert(updatedEmoji?.label === 'Express pickup' && updatedEmoji?.category === 'quick', 'store emoji update should persist');
+    assert(!messagingRepo.deleteStoreEmoji(otherStore.id, emojiA.id, owner.id), 'other stores cannot delete store emojis');
+    assert(messagingRepo.deleteStoreEmoji(store.id, emojiA.id, owner.id), 'deleteStoreEmoji should succeed for owning store');
+    assert(!messagingRepo.listStoreEmojis(store.id).some((e) => e.id === emojiA.id), 'deleted store emoji should disappear from list');
+
+    // --- Quick responses default seeding + CRUD + no re-seed after delete -
+    const seededReplies = messagingRepo.ensureDefaultQuickReplies(store.id, owner.id);
+    assert(seededReplies.length === 5, 'ensureDefaultQuickReplies should seed 5 default templates');
+    const firstReply = seededReplies[0]!;
+    const updatedQuickReply = messagingRepo.updateQuickReply(store.id, firstReply.id, {
+      title: 'Confirmed & packed',
+      body: 'Confirmed and packed at register 2 ✅',
+      actorId: owner.id,
+    });
+    assert(updatedQuickReply?.title === 'Confirmed & packed', 'quick reply update should persist');
+    const customQuickReply = messagingRepo.createQuickReply(store.id, {
+      title: 'Hold item',
+      body: 'Holding item at customer service desk.',
+      actorId: owner.id,
+    });
+    assert(messagingRepo.listQuickReplies(store.id).some((r) => r.id === customQuickReply.id), 'custom quick reply should appear');
+    // Delete all quick replies and verify defaults are NOT resurrected on reload
+    for (const r of messagingRepo.listQuickReplies(store.id)) {
+      assert(messagingRepo.deleteQuickReply(store.id, r.id, owner.id), 'deleteQuickReply should succeed');
+    }
+    assert(messagingRepo.listQuickReplies(store.id).length === 0, 'all quick replies should be soft-deleted');
+    assert(
+      messagingRepo.ensureDefaultQuickReplies(store.id, owner.id).length === 0,
+      'ensureDefaultQuickReplies must not re-seed defaults once a store has customized/deleted them',
+    );
+
+    const outboxCollections = new Set(outboxRepo.pending(1000).map((row) => row.collection));
+    assert(outboxCollections.has('StoreMessageEmoji'), 'store emojis should enter the outbox');
+    assert(outboxCollections.has('StoreQuickReply'), 'store quick replies should enter the outbox');
+    const audits = messagingRepo.auditForStore(store.id, 50);
+    assert(audits.some((entry) => entry.action === 'emoji_created'), 'emoji_created should be audited');
+    assert(audits.some((entry) => entry.action === 'quick_reply_updated'), 'quick_reply_updated should be audited');
     assert(messagingRepo.auditForStore(store.id).length >= 4, 'message lifecycle should be auditable');
     assert(outboxRepo.pendingCount() > 0, 'messaging writes should enter the outbox');
     console.log('✓ messaging smoke test passed');

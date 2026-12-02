@@ -17,7 +17,7 @@ import {
   mediaAssetUrl,
   mediaRepo,
 } from '@/lib/db/repositories/media.repo';
-import { canAny, Permission, rolesOf } from '@/lib/rbac';
+import { can, canAny, Permission, rolesOf } from '@/lib/rbac';
 import { newId } from '@/lib/ids';
 import { deleteAttachmentBytes, safeFileName, writeAttachmentBytes } from '@/lib/messaging/attachments';
 import type { MediaAssetOwner, Role } from '@/lib/types';
@@ -45,7 +45,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const roles: Role[] = root ? ['ROOT_ADMIN'] : rolesOf(membership);
-  if (!canAny(roles, [Permission.ProductsWrite, Permission.StorefrontManage])) {
+  if (!canAny(roles, [Permission.ProductsWrite, Permission.StorefrontProductsManage, Permission.StorefrontManage])) {
     return NextResponse.json({ error: 'You do not have permission to upload media.' }, { status: 403 });
   }
 
@@ -77,10 +77,16 @@ export async function POST(request: Request) {
   const ownerType: MediaAssetOwner = ownerTypeRaw;
 
   if (ownerType === 'product') {
+    if (!canAny(roles, [Permission.ProductsWrite, Permission.StorefrontProductsManage, Permission.StorefrontManage])) {
+      return NextResponse.json({ error: 'You do not have permission to upload product media.' }, { status: 403 });
+    }
     if (!ownerId || !productsRepo.byId(storeId, ownerId)) {
       return NextResponse.json({ error: 'Product not found in this store.' }, { status: 404 });
     }
   } else {
+    if (!can(roles, Permission.StorefrontManage)) {
+      return NextResponse.json({ error: 'You do not have permission to update storefront branding media.' }, { status: 403 });
+    }
     const storefront = storefrontRepo.byStoreId(storeId);
     if (!storefront || (ownerId && ownerId !== storefront.id)) {
       return NextResponse.json({ error: 'Storefront not found in this store.' }, { status: 404 });

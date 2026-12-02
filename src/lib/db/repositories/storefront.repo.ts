@@ -1693,4 +1693,31 @@ export const storefrontRepo = {
       };
     });
   },
+
+  deleteContact(storeId: string, contactId: string): StorefrontContact | undefined {
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string, string], StorefrontContact>(
+          'SELECT * FROM storefront_contacts WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, contactId);
+      if (!cur) return { result: undefined, outbox: [] };
+      const now = nowISO();
+      const next: StorefrontContact = {
+        ...cur,
+        deletedAt: now,
+        updatedAt: now,
+      };
+      d.prepare('UPDATE storefront_contacts SET deletedAt=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        now,
+        now,
+        storeId,
+        contactId,
+      );
+      return {
+        result: next,
+        outbox: [{ op: 'soft_delete', collection: 'StorefrontContact', docId: contactId, payload: next }],
+      };
+    });
+  },
 };

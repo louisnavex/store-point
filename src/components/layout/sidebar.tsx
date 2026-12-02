@@ -33,7 +33,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { cn } from '@/lib/utils';
 import type { Role } from '@/lib/types';
-import { can, Permission, type PermissionKey } from '@/lib/rbac';
+import { can, canAny, Permission, type PermissionKey } from '@/lib/rbac';
 import { useMobileNav } from './mobile-nav-context';
 
 type NavCategory = 'Overview' | 'Communication' | 'Operations' | 'Reports' | 'Administration' | 'Account';
@@ -47,6 +47,8 @@ interface Item {
   badge?: number;
   /** Optional capability gate — keeps navigation invisible without the permission. */
   perm?: PermissionKey;
+  /** Any of these capabilities grants visibility to the nav link. */
+  perms?: PermissionKey[];
 }
 
 const CATEGORY_ORDER: NavCategory[] = [
@@ -73,22 +75,34 @@ const CATEGORY_META: Record<NavCategory, {
 const NAV: Item[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, category: 'Overview', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
   { href: '/stores', label: 'Stores overview', icon: Home, category: 'Overview', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
-  { href: '/messages', label: 'Messages', icon: MessageSquare, category: 'Communication', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
-  { href: '/settings/announcements', label: 'Global announcements', icon: Megaphone, category: 'Communication', roles: ['ROOT_ADMIN'] },
-  { href: '/pos', label: 'Cash Register (POS)', icon: ScanLine, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'SALES_AGENT'] },
-  { href: '/products', label: 'Products', icon: Boxes, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
-  { href: '/transfers', label: 'Transfers & sync', icon: ArrowLeftRight, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY'], perm: Permission.StockAdjust },
-  { href: '/customers', label: 'Customers', icon: Users, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
+  { href: '/messages', label: 'Messages', icon: MessageSquare, category: 'Communication', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.MessagingRead },
+  { href: '/settings/announcements', label: 'Global announcements', icon: Megaphone, category: 'Communication', roles: ['ROOT_ADMIN'], perm: Permission.GlobalAnnouncementManage },
+  { href: '/pos', label: 'Cash Register (POS)', icon: ScanLine, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'SALES_AGENT'], perm: Permission.SalesCreate },
+  { href: '/products', label: 'Products', icon: Boxes, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.ProductsRead },
+  { href: '/transfers', label: 'Transfers & sync', icon: ArrowLeftRight, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY'], perms: [Permission.StockAdjust, Permission.ProductsWrite] },
+  { href: '/customers', label: 'Customers', icon: Users, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.CustomersRead },
   { href: '/purchases', label: 'Purchases', icon: Truck, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.ProcurementRead },
   { href: '/suppliers', label: 'Suppliers', icon: Building2, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.ProcurementRead },
-  { href: '/sales', label: 'Sales history', icon: ClipboardList, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'SALES_AGENT', 'VIEWER'] },
-  { href: '/reports/cashup', label: 'Daily cash-up', icon: Calculator, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER'] },
-  { href: '/reports/profit', label: 'Profit report', icon: Wallet, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER'] },
+  { href: '/sales', label: 'Sales history', icon: ClipboardList, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'SALES_AGENT', 'VIEWER'], perm: Permission.SalesRead },
+  { href: '/reports/cashup', label: 'Daily cash-up', icon: Calculator, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.ReportsCashup },
+  { href: '/reports/profit', label: 'Profit report', icon: Wallet, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.ReportsProfit },
   { href: '/finance', label: 'Finance & accounts', icon: Landmark, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.FinanceRead },
-  { href: '/users', label: 'Staff & roles', icon: ShoppingCart, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
-  { href: '/storefront', label: 'Online storefront', icon: Globe, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.StorefrontRead },
-  { href: '/settings/brand', label: 'Store branding', icon: Palette, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
-  { href: '/settings/audit', label: 'Audit log', icon: ShieldCheck, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
+  { href: '/users', label: 'Staff & roles', icon: ShoppingCart, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.UsersManage },
+  {
+    href: '/storefront',
+    label: 'Online storefront',
+    icon: Globe,
+    category: 'Operations',
+    roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT'],
+    perms: [
+      Permission.StorefrontRead,
+      Permission.StorefrontProductsManage,
+      Permission.StorefrontOrdersManage,
+      Permission.StorefrontInquiriesRead,
+    ],
+  },
+  { href: '/settings/brand', label: 'Store branding', icon: Palette, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.StoreBrand },
+  { href: '/settings/audit', label: 'Audit log', icon: ShieldCheck, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.AuditRead },
   { href: '/settings/profile', label: 'My profile', icon: Settings, category: 'Account', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
 ];
 
@@ -292,7 +306,8 @@ export function Sidebar({
     (n) =>
       n.roles.some((r) => roles.includes(r)) &&
       ((n.href !== '/stores' && n.href !== '/transfers') || isMultiStore) &&
-      (!n.perm || can(roles, n.perm)),
+      (!n.perm || can(roles, n.perm)) &&
+      (!n.perms || canAny(roles, n.perms)),
   ).map((item) => (item.href === '/messages' ? { ...item, badge: unreadMessages } : item));
   const activeCategory = items.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.category;
 

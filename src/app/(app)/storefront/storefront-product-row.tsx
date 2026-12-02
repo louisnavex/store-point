@@ -44,12 +44,14 @@ export function StorefrontProductRow({
   published,
   toggleBusy,
   onTogglePublished,
+  canManage = true,
 }: {
   storeId: string;
   product: StorefrontProductRowData;
   published?: boolean;
   toggleBusy?: boolean;
   onTogglePublished?: (next: boolean) => void;
+  canManage?: boolean;
 }) {
   const router = useRouter();
   const [open, setOpen] = React.useState(false);
@@ -157,7 +159,7 @@ export function StorefrontProductRow({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onTogglePublished ? (
+          {canManage && onTogglePublished ? (
             <label
               className={`inline-flex h-9 cursor-pointer items-center gap-2 rounded-md border px-3 text-xs font-medium transition ${
                 isPublished
@@ -174,22 +176,36 @@ export function StorefrontProductRow({
               />
               {isPublished ? 'Listed' : 'Hidden'}
             </label>
+          ) : (
+            <span
+              className={`inline-flex h-8 items-center rounded-md border px-2.5 text-xs font-medium ${
+                isPublished
+                  ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-border bg-background text-muted-foreground'
+              }`}
+            >
+              {isPublished ? 'Listed' : 'Hidden'}
+            </span>
+          )}
+          {canManage ? (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant={featured ? 'default' : 'outline'}
+                aria-pressed={featured}
+                disabled={featuring}
+                onClick={toggleFeatured}
+                title="Highlight this product in the storefront's featured collection"
+              >
+                <Star className={`h-4 w-4 ${featured ? 'fill-current' : ''}`} />
+                {featured ? 'Featured' : 'Feature'}
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setOpen((value) => !value)}>
+                {open ? 'Close editor' : 'Edit listing'}
+              </Button>
+            </>
           ) : null}
-          <Button
-            type="button"
-            size="sm"
-            variant={featured ? 'default' : 'outline'}
-            aria-pressed={featured}
-            disabled={featuring}
-            onClick={toggleFeatured}
-            title="Highlight this product in the storefront's featured collection"
-          >
-            <Star className={`h-4 w-4 ${featured ? 'fill-current' : ''}`} />
-            {featured ? 'Featured' : 'Feature'}
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => setOpen((value) => !value)}>
-            {open ? 'Close editor' : 'Edit listing'}
-          </Button>
         </div>
       </div>
 

@@ -48,10 +48,22 @@ export const Permission = {
   ProcurementReceive: 'procurement:receive',
   /** Pay a supplier from a finance account (also needs FinanceTransactionWrite). */
   ProcurementPay: 'procurement:pay',
-  /** View the public storefront configuration and online orders. */
+  /** View the public storefront configuration, branding, analytics, and settings. */
   StorefrontRead: 'storefront:read',
-  /** Configure domain, theme, white-label, payments, and publish products. */
+  /** Configure domain, theme, white-label branding, checkout/payments, and shipping. */
   StorefrontManage: 'storefront:manage',
+  /** Publish/unpublish, feature, price, and add gallery photos for storefront products. */
+  StorefrontProductsManage: 'storefront:products',
+  /** Confirm payment, cancel unpaid orders, and record fulfillment/tracking for online orders. */
+  StorefrontOrdersManage: 'storefront:orders',
+  /** Create, toggle, and remove storefront promo codes. */
+  StorefrontPromotionsManage: 'storefront:promotions',
+  /** View customer inquiries submitted via the storefront contact form. */
+  StorefrontInquiriesRead: 'storefront:inquiries-read',
+  /** Triage customer inquiries (mark read, unread, replied). */
+  StorefrontInquiriesManage: 'storefront:inquiries-manage',
+  /** Soft-delete customer inquiries (spam / resolved cleanup; kept in audit log). */
+  StorefrontInquiriesDelete: 'storefront:inquiries-delete',
   SyncStatus: 'sync:status',
   MessagingRead: 'messaging:read',
   MessagingWrite: 'messaging:write',
@@ -59,6 +71,8 @@ export const Permission = {
   MessagingAnnouncement: 'messaging:announcement',
   MessagingModerate: 'messaging:moderate',
   MessagingAudit: 'messaging:audit',
+  /** Add, edit, and remove store custom emojis and quick responses. */
+  MessagingCustomize: 'messaging:customize',
   GlobalAnnouncementManage: 'global-announcement:manage',
   AuditRead: 'audit:read',
 } as const;
@@ -95,12 +109,19 @@ export const ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     Permission.ProcurementPay,
     Permission.StorefrontRead,
     Permission.StorefrontManage,
+    Permission.StorefrontProductsManage,
+    Permission.StorefrontOrdersManage,
+    Permission.StorefrontPromotionsManage,
+    Permission.StorefrontInquiriesRead,
+    Permission.StorefrontInquiriesManage,
+    Permission.StorefrontInquiriesDelete,
     Permission.MessagingRead,
     Permission.MessagingWrite,
     Permission.MessagingDirect,
     Permission.MessagingAnnouncement,
     Permission.MessagingModerate,
     Permission.MessagingAudit,
+    Permission.MessagingCustomize,
     Permission.AuditRead,
   ],
   INVENTORY: [
@@ -111,6 +132,7 @@ export const ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     Permission.ProcurementRead,
     Permission.ProcurementManage,
     Permission.ProcurementReceive,
+    Permission.StorefrontProductsManage,
     Permission.MessagingRead,
     Permission.MessagingWrite,
   ],
@@ -124,6 +146,9 @@ export const ROLE_PERMISSIONS: Record<Role, PermissionKey[]> = {
     // (previously manager-only, which left agents unable to correct a sale).
     Permission.SalesRefund,
     Permission.SalesRead,
+    Permission.StorefrontOrdersManage,
+    Permission.StorefrontInquiriesRead,
+    Permission.StorefrontInquiriesManage,
     Permission.MessagingRead,
     Permission.MessagingWrite,
   ],

@@ -18,7 +18,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { formatMoney } from '@/lib/utils';
-import { rolesLabel } from '@/lib/rbac';
+import { can, Permission, rolesLabel } from '@/lib/rbac';
 import type { CurrencyAggregate, StoreOverviewCard } from '@/lib/db/repositories/multistore.repo';
 import { SwitchStoreButton } from './switch-store-button';
 import { EditStoreDialog } from './edit-store-dialog';
@@ -194,7 +194,7 @@ export function StoresCommandCenter({
             const { store, brand, roles } = item;
             const active = store.id === activeStoreId;
             const sym = brand.currencySymbol;
-            const canEditStore = isRoot || roles.includes('MANAGER');
+            const canEditStore = isRoot || can(roles, Permission.StoreBrand);
 
             return (
               <Card

@@ -1,3 +1,4 @@
+import { redirect } from 'next/navigation';
 import { requireActiveStore, can } from '@/lib/auth/guards';
 import { Permission, primaryRole, rolesOf } from '@/lib/rbac';
 import { usersRepo } from '@/lib/db/repositories/users.repo';
@@ -16,8 +17,11 @@ interface PageProps {
 export default async function MessagesPage({ searchParams }: PageProps) {
   const sp = await searchParams;
   const { storeId, roles, session } = await requireActiveStore();
+  if (!can(roles, Permission.MessagingRead)) redirect('/dashboard');
   const actorIsRoot = roles.includes('ROOT_ADMIN');
   const channels = messagingRepo.ensureDefaultChannels(storeId, session.userId!);
+  const storeEmojis = messagingRepo.listStoreEmojis(storeId);
+  const quickReplies = messagingRepo.ensureDefaultQuickReplies(storeId, session.userId!);
   const directConversations = messagingRepo.listDirectConversations(storeId, session.userId!);
   const selectedDirect = sp.dm ? directConversations.find((conversation) => conversation.channel.id === sp.dm) ?? null : null;
   const selected = selectedDirect?.channel ?? channels.find((channel) => channel.id === sp.channel) ?? channels.find((channel) => channel.slug === 'general') ?? channels[0];
@@ -114,6 +118,9 @@ export default async function MessagesPage({ searchParams }: PageProps) {
         canAnnounce={can(roles, Permission.MessagingAnnouncement)}
         canModerate={can(roles, Permission.MessagingModerate)}
         canAudit={can(roles, Permission.MessagingAudit)}
+        canCustomize={can(roles, Permission.MessagingCustomize)}
+        storeEmojis={storeEmojis}
+        quickReplies={quickReplies}
         audit={audit}
         totalMembers={membershipsRepo.forStore(storeId).length}
       />

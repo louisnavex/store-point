@@ -3,23 +3,30 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Mail, MessageSquare, Phone, CheckCircle2, Clock, Check } from 'lucide-react';
+import { Mail, MessageSquare, Phone, CheckCircle2, Trash2 } from 'lucide-react';
 import type { StorefrontContact } from '@/lib/types';
-import { updateContactStatusAction } from './actions';
+import { deleteContactAction, updateContactStatusAction } from './actions';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 
 export function InquiriesPanel({
   storeId,
   contacts,
+  canManage = true,
+  canDelete = false,
 }: {
   storeId: string;
   contacts: StorefrontContact[];
+  canManage?: boolean;
+  canDelete?: boolean;
 }) {
   const router = useRouter();
   const [filter, setFilter] = React.useState<'all' | 'unread' | 'read' | 'replied'>('all');
   const [busyId, setBusyId] = React.useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<StorefrontContact | null>(null);
+  const [deleting, setDeleting] = React.useState(false);
 
   const filtered = contacts.filter((c) => (filter === 'all' ? true : c.status === filter));
   const unreadCount = contacts.filter((c) => c.status === 'unread').length;
@@ -33,6 +40,20 @@ export function InquiriesPanel({
       return;
     }
     toast.success('Inquiry status updated');
+    router.refresh();
+  }
+
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    const res = await deleteContactAction(storeId, deleteTarget.id);
+    setDeleting(false);
+    if ('error' in res) {
+      toast.error(res.error);
+      return;
+    }
+    toast.success('Customer inquiry deleted');
+    setDeleteTarget(null);
     router.refresh();
   }
 
@@ -54,7 +75,7 @@ export function InquiriesPanel({
               type="button"
               onClick={() => setFilter(s)}
               className={`rounded-md px-3 py-1 font-medium capitalize transition ${
-                filter === s ? 'bg-background shadow-sm text-foreground' : 'text-muted-foreground hover:text-foreground'
+                filter === s ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               {s}
@@ -79,12 +100,12 @@ export function InquiriesPanel({
         <div className="space-y-3">
           {filtered.map((contact) => {
             const isUnread = contact.status === 'unread';
-            const isBusy = busyId === contact.id;
+            const isBusy = busyId === contact.id || (deleting && deleteTarget?.id === contact.id);
             return (
               <Card key={contact.id} className={isUnread ? 'border-primary/50 bg-primary/[0.02]' : ''}>
                 <CardContent className="p-5">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div>
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-semibold text-foreground">{contact.customerName}</span>
                         <Badge
@@ -92,10 +113,10 @@ export function InquiriesPanel({
                             contact.status === 'unread'
                               ? 'default'
                               : contact.status === 'replied'
-                              ? 'success'
-                              : 'secondary'
+                                ? 'success'
+                                : 'secondary'
                           }
-                          className="capitalize text-[10px]"
+                          className="text-[10px] capitalize"
                         >
                           {contact.status}
                         </Badge>
@@ -118,43 +139,59 @@ export function InquiriesPanel({
                           Subject: {contact.subject}
                         </p>
                       )}
-                      <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground rounded-lg bg-muted/40 p-3 border">
+                      <p className="mt-2 whitespace-pre-wrap rounded-lg border bg-muted/40 p-3 text-sm leading-relaxed text-muted-foreground">
                         {contact.message}
                       </p>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2 pt-2 sm:pt-0">
-                      {contact.status !== 'replied' && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={isBusy}
-                          onClick={() => setStatus(contact.id, 'replied')}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Mark Replied
-                        </Button>
-                      )}
-                      {contact.status !== 'read' && contact.status !== 'replied' && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={isBusy}
-                          onClick={() => setStatus(contact.id, 'read')}
-                        >
-                          Mark Read
-                        </Button>
-                      )}
-                      {contact.status !== 'unread' && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={isBusy}
-                          onClick={() => setStatus(contact.id, 'unread')}
-                        >
-                          Mark Unread
-                        </Button>
-                      )}
-                    </div>
+                    {(canManage || canDelete) && (
+                      <div className="flex shrink-0 flex-wrap items-center gap-2 pt-2 sm:pt-0">
+                        {canManage && contact.status !== 'replied' && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={isBusy}
+                            onClick={() => setStatus(contact.id, 'replied')}
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Mark Replied
+                          </Button>
+                        )}
+                        {canManage && contact.status !== 'read' && contact.status !== 'replied' && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={isBusy}
+                            onClick={() => setStatus(contact.id, 'read')}
+                          >
+                            Mark Read
+                          </Button>
+                        )}
+                        {canManage && contact.status !== 'unread' && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={isBusy}
+                            onClick={() => setStatus(contact.id, 'unread')}
+                          >
+                            Mark Unread
+                          </Button>
+                        )}
+                        {canDelete && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={isBusy}
+                            onClick={() => setDeleteTarget(contact)}
+                            className="text-muted-foreground hover:text-destructive"
+                            aria-label={`Delete inquiry from ${contact.customerName}`}
+                            title="Delete inquiry"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                            <span className="sm:hidden">Delete</span>
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>
@@ -162,6 +199,19 @@ export function InquiriesPanel({
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={deleteTarget ? `Delete inquiry from ${deleteTarget.customerName}?` : 'Delete inquiry?'}
+        description="This removes the inquiry from the inbox while preserving the deletion record in your store audit trail."
+        confirmLabel="Delete inquiry"
+        variant="destructive"
+        busy={deleting}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }

@@ -18,10 +18,21 @@ import {
   validateAttachment,
   writeAttachmentBytes,
 } from '@/lib/messaging/attachments';
-import type { Channel, MessageRevision, Role } from '@/lib/types';
+import type {
+  Channel,
+  EmojiCategory,
+  MessageRevision,
+  Role,
+  StoreMessageEmoji,
+  StoreQuickReply,
+} from '@/lib/types';
 
 const bodySchema = z.string().trim().max(4000, 'Messages must be 4,000 characters or less.');
 const emojiSchema = z.string().trim().min(1).max(12);
+const emojiCategorySchema = z.enum(['quick', 'celebrate', 'ops']);
+const emojiLabelSchema = z.string().trim().max(40, 'Emoji label must be 40 characters or less.');
+const quickReplyTitleSchema = z.string().trim().min(1, 'Enter a short label.').max(60, 'Label must be 60 characters or less.');
+const quickReplyBodySchema = z.string().trim().min(1, 'Enter a quick response message.').max(500, 'Quick response must be 500 characters or less.');
 
 /** Which post permission a channel demands for a top-level or threaded post. */
 function requiredPermission(channel: Channel, parentId: string | null): (typeof Permission)[keyof typeof Permission] {
@@ -362,6 +373,161 @@ export async function acknowledgeAnnouncement(messageId: string): Promise<Action
   const channel = message ? messagingRepo.byId(ctx.storeId, message.channelId) : undefined;
   if (!message || !message.requiresAck || channel?.kind !== 'announcement') return { ok: false, error: 'Announcement not found.' };
   messagingRepo.acknowledge(ctx.storeId, messageId, ctx.userId);
+  revalidatePath('/messages');
+  return { ok: true };
+}
+
+export async function createStoreEmojiAction(input: {
+  emoji: string;
+  label?: string;
+  category?: EmojiCategory;
+}): Promise<ActionResult & { item?: StoreMessageEmoji }> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  if (!can(ctx.roles, Permission.MessagingCustomize)) {
+    return { ok: false, error: 'You do not have permission to customize store emojis.' };
+  }
+  const parsed = z
+    .object({
+      emoji: emojiSchema,
+      label: emojiLabelSchema.optional().default(''),
+      category: emojiCategorySchema.optional().default('ops'),
+    })
+    .safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
+  try {
+    const item = messagingRepo.createStoreEmoji(ctx.storeId, {
+      emoji: parsed.data.emoji,
+      label: parsed.data.label,
+      category: parsed.data.category,
+      actorId: ctx.userId,
+    });
+    revalidatePath('/messages');
+    return { ok: true, item };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+}
+
+export async function updateStoreEmojiAction(
+  emojiId: string,
+  input: { emoji?: string; label?: string; category?: EmojiCategory },
+): Promise<ActionResult & { item?: StoreMessageEmoji }> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  if (!can(ctx.roles, Permission.MessagingCustomize)) {
+    return { ok: false, error: 'You do not have permission to customize store emojis.' };
+  }
+  const parsedId = z.string().min(1).safeParse(emojiId);
+  const parsed = z
+    .object({
+      emoji: emojiSchema.optional(),
+      label: emojiLabelSchema.optional(),
+      category: emojiCategorySchema.optional(),
+    })
+    .safeParse(input);
+  if (!parsedId.success || !parsed.success) {
+    return { ok: false, error: parsed.success ? 'Emoji not found.' : parsed.error.issues[0].message };
+  }
+  try {
+    const item = messagingRepo.updateStoreEmoji(ctx.storeId, parsedId.data, {
+      ...parsed.data,
+      actorId: ctx.userId,
+    });
+    if (!item) return { ok: false, error: 'Emoji not found.' };
+    revalidatePath('/messages');
+    return { ok: true, item };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+}
+
+export async function deleteStoreEmojiAction(emojiId: string): Promise<ActionResult> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  if (!can(ctx.roles, Permission.MessagingCustomize)) {
+    return { ok: false, error: 'You do not have permission to remove store emojis.' };
+  }
+  const parsedId = z.string().min(1).safeParse(emojiId);
+  if (!parsedId.success) return { ok: false, error: 'Emoji not found.' };
+  const ok = messagingRepo.deleteStoreEmoji(ctx.storeId, parsedId.data, ctx.userId);
+  if (!ok) return { ok: false, error: 'Emoji not found.' };
+  revalidatePath('/messages');
+  return { ok: true };
+}
+
+export async function createQuickReplyAction(input: {
+  title: string;
+  body: string;
+}): Promise<ActionResult & { item?: StoreQuickReply }> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  if (!can(ctx.roles, Permission.MessagingCustomize)) {
+    return { ok: false, error: 'You do not have permission to create quick responses.' };
+  }
+  const parsed = z
+    .object({
+      title: quickReplyTitleSchema,
+      body: quickReplyBodySchema,
+    })
+    .safeParse(input);
+  if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
+  try {
+    const item = messagingRepo.createQuickReply(ctx.storeId, {
+      title: parsed.data.title,
+      body: parsed.data.body,
+      actorId: ctx.userId,
+    });
+    revalidatePath('/messages');
+    return { ok: true, item };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+}
+
+export async function updateQuickReplyAction(
+  replyId: string,
+  input: { title: string; body: string },
+): Promise<ActionResult & { item?: StoreQuickReply }> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  if (!can(ctx.roles, Permission.MessagingCustomize)) {
+    return { ok: false, error: 'You do not have permission to edit quick responses.' };
+  }
+  const parsedId = z.string().min(1).safeParse(replyId);
+  const parsed = z
+    .object({
+      title: quickReplyTitleSchema,
+      body: quickReplyBodySchema,
+    })
+    .safeParse(input);
+  if (!parsedId.success || !parsed.success) {
+    return { ok: false, error: parsed.success ? 'Quick response not found.' : parsed.error.issues[0].message };
+  }
+  try {
+    const item = messagingRepo.updateQuickReply(ctx.storeId, parsedId.data, {
+      title: parsed.data.title,
+      body: parsed.data.body,
+      actorId: ctx.userId,
+    });
+    if (!item) return { ok: false, error: 'Quick response not found.' };
+    revalidatePath('/messages');
+    return { ok: true, item };
+  } catch (error) {
+    return { ok: false, error: (error as Error).message };
+  }
+}
+
+export async function deleteQuickReplyAction(replyId: string): Promise<ActionResult> {
+  const ctx = await context();
+  if (!ctx) return { ok: false, error: 'Unauthorized' };
+  if (!can(ctx.roles, Permission.MessagingCustomize)) {
+    return { ok: false, error: 'You do not have permission to delete quick responses.' };
+  }
+  const parsedId = z.string().min(1).safeParse(replyId);
+  if (!parsedId.success) return { ok: false, error: 'Quick response not found.' };
+  const ok = messagingRepo.deleteQuickReply(ctx.storeId, parsedId.data, ctx.userId);
+  if (!ok) return { ok: false, error: 'Quick response not found.' };
   revalidatePath('/messages');
   return { ok: true };
 }

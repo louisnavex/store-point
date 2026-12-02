@@ -11,6 +11,7 @@ import {
   Check,
   CheckCheck,
   ChevronDown,
+  ChevronRight,
   Edit3,
   Hash,
   History,
@@ -26,6 +27,7 @@ import {
   Reply,
   Search,
   Send,
+  Settings2,
   ShieldCheck,
   Smile,
   SmilePlus,
@@ -63,17 +65,24 @@ import type {
   Channel,
   DirectConversation,
   DirectTarget,
+  EmojiCategory,
   Message,
   MessageAudit,
   MessageRevision,
+  StoreMessageEmoji,
+  StoreQuickReply,
   UnreadSummary,
 } from '@/lib/types';
 import {
   acknowledgeAnnouncement,
   createChannel,
+  createQuickReplyAction,
+  createStoreEmojiAction,
   deleteAttachment,
   deleteChannel,
   deleteMessage,
+  deleteQuickReplyAction,
+  deleteStoreEmojiAction,
   editMessage,
   getMessageRevisions,
   markChannelRead,
@@ -81,6 +90,8 @@ import {
   startDirectConversation,
   togglePin,
   toggleReaction,
+  updateQuickReplyAction,
+  updateStoreEmojiAction,
 } from './actions';
 import {
   MessageAttachments,
@@ -123,13 +134,45 @@ const EMOJI_PALETTES = {
   ops: ['📦', '💰', '🏷️', '⚡', '🛒', '⚠️', '📋', '🚚', '🫡', '🤝'] as const,
 };
 
-const QUICK_OPS_REPLIES = [
-  'On it! 🫡',
-  'Order ready ✅',
-  'Stock checked 📦',
-  'Assistance needed ⚠️',
-  'Customer attended 👍',
-] as const;
+type PickerCategory = EmojiCategory | 'store';
+
+function buildCategoryEmojis(
+  category: PickerCategory,
+  storeEmojis: StoreMessageEmoji[],
+): Array<{ emoji: string; label?: string; custom?: boolean }> {
+  if (category === 'store') {
+    return storeEmojis.map((item) => ({ emoji: item.emoji, label: item.label || 'Store emoji', custom: true }));
+  }
+  const byGlyph = new Map<string, { emoji: string; label?: string; custom?: boolean }>();
+  for (const glyph of EMOJI_PALETTES[category]) {
+    byGlyph.set(glyph, { emoji: glyph });
+  }
+  for (const item of storeEmojis) {
+    if (item.category === category) {
+      byGlyph.set(item.emoji, { emoji: item.emoji, label: item.label || 'Store emoji', custom: true });
+    }
+  }
+  return Array.from(byGlyph.values());
+}
+
+function countDescendants(rootId: string, childrenByParent: Map<string, MessageView[]>): number {
+  const visited = new Set<string>([rootId]);
+  const stack = [...(childrenByParent.get(rootId) ?? [])];
+  let total = 0;
+  while (stack.length > 0) {
+    const current = stack.pop()!;
+    if (visited.has(current.message.id)) continue;
+    visited.add(current.message.id);
+    total += 1;
+    const kids = childrenByParent.get(current.message.id);
+    if (kids) {
+      for (const kid of kids) {
+        if (!visited.has(kid.message.id)) stack.push(kid);
+      }
+    }
+  }
+  return total;
+}
 
 /** Day separator between message runs — Today / Yesterday / full date. */
 function DateDivider({ iso }: { iso: string }) {
@@ -162,7 +205,9 @@ function shortTime(iso: string | null | undefined): string {
 type ConfirmRequest =
   | { kind: 'delete-message'; messageId: string; isReply?: boolean }
   | { kind: 'archive-channel'; channel: Channel }
-  | { kind: 'delete-attachment'; attachmentId: string };
+  | { kind: 'delete-attachment'; attachmentId: string }
+  | { kind: 'delete-store-emoji'; item: StoreMessageEmoji }
+  | { kind: 'delete-quick-reply'; item: StoreQuickReply };
 
 export function MessagingWorkspace({
   channels,
@@ -181,6 +226,9 @@ export function MessagingWorkspace({
   canAnnounce,
   canModerate,
   canAudit,
+  canCustomize = false,
+  storeEmojis = [],
+  quickReplies = [],
   audit,
   totalMembers,
 }: {
@@ -200,6 +248,9 @@ export function MessagingWorkspace({
   canAnnounce: boolean;
   canModerate: boolean;
   canAudit: boolean;
+  canCustomize?: boolean;
+  storeEmojis?: StoreMessageEmoji[];
+  quickReplies?: StoreQuickReply[];
   audit: AuditView[];
   totalMembers: number;
 }) {
@@ -213,6 +264,10 @@ export function MessagingWorkspace({
   const [messageFilter, setMessageFilter] = useState<'all' | 'pinned' | 'media'>('all');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [pinnedModalOpen, setPinnedModalOpen] = useState(false);
+  const [customizeModal, setCustomizeModal] = useState<{ open: boolean; tab: 'emojis' | 'replies' }>({
+    open: false,
+    tab: 'emojis',
+  });
   const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
@@ -378,6 +433,28 @@ export function MessagingWorkspace({
         const fallback = channels.find((c) => c.id !== confirmRequest.channel.id);
         if (fallback) chooseChannel(fallback.id);
         else router.refresh();
+        return;
+      }
+      if (confirmRequest.kind === 'delete-store-emoji') {
+        const result = await deleteStoreEmojiAction(confirmRequest.item.id);
+        if (!result.ok) {
+          toast.error(result.error ?? 'Could not delete store emoji.');
+          return;
+        }
+        setConfirmRequest(null);
+        toast.success(`Removed ${confirmRequest.item.emoji} from store emojis`);
+        router.refresh();
+        return;
+      }
+      if (confirmRequest.kind === 'delete-quick-reply') {
+        const result = await deleteQuickReplyAction(confirmRequest.item.id);
+        if (!result.ok) {
+          toast.error(result.error ?? 'Could not delete quick response.');
+          return;
+        }
+        setConfirmRequest(null);
+        toast.success(`Removed quick response "${confirmRequest.item.title}"`);
+        router.refresh();
       }
     } finally {
       setConfirmBusy(false);
@@ -391,23 +468,30 @@ export function MessagingWorkspace({
     return messages;
   }, [messages, messageFilter]);
 
+  const messageById = useMemo(
+    () => new Map(visibleMessages.map((item) => [item.message.id, item])),
+    [visibleMessages],
+  );
+
   const topLevel = useMemo(
     () =>
       visibleMessages.filter(
-        ({ message }) => !message.parentId || !visibleMessages.some((candidate) => candidate.message.id === message.parentId),
+        ({ message }) => !message.parentId || !messageById.has(message.parentId),
       ),
-    [visibleMessages],
+    [visibleMessages, messageById],
   );
-  const replies = useMemo(() => {
+
+  const childrenByParent = useMemo(() => {
     const map = new Map<string, MessageView[]>();
     for (const item of visibleMessages) {
-      if (!item.message.parentId || !visibleMessages.some((candidate) => candidate.message.id === item.message.parentId)) continue;
-      const list = map.get(item.message.parentId) ?? [];
+      const parentId = item.message.parentId;
+      if (!parentId || !messageById.has(parentId)) continue;
+      const list = map.get(parentId) ?? [];
       list.push(item);
-      map.set(item.message.parentId, list);
+      map.set(parentId, list);
     }
     return map;
-  }, [visibleMessages]);
+  }, [visibleMessages, messageById]);
 
   const pinned = messages.filter(({ message }) => message.pinned);
   const mediaCount = messages.filter((m) => m.attachments.length > 0).length;
@@ -929,6 +1013,21 @@ export function MessagingWorkspace({
 
               {/* Header Controls */}
               <div className="flex shrink-0 items-center gap-1.5">
+                {canCustomize && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setCustomizeModal({ open: true, tab: 'emojis' })}
+                    className="h-10 gap-1.5 rounded-lg px-2.5 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground sm:h-9"
+                    title="Manage store emojis & quick responses"
+                    aria-label="Manage store emojis and quick responses"
+                  >
+                    <Settings2 className="h-4 w-4" />
+                    <span className="hidden md:inline">Store kit</span>
+                  </Button>
+                )}
+
                 {/* Rain Celebration Action Button */}
                 <Button
                   type="button"
@@ -1161,13 +1260,17 @@ export function MessagingWorkspace({
                             key={item.message.id}
                             item={item}
                             grouped={itemIndex > 0}
-                            replies={replies.get(item.message.id) ?? []}
+                            childrenByParent={childrenByParent}
+                            messageById={messageById}
                             currentUserId={currentUserId}
                             canWrite={canInteract}
                             canModerate={canModerate}
                             canAudit={canAudit}
-                            onReply={() => {
-                              setReplyTo(item);
+                            canCustomize={canCustomize}
+                            storeEmojis={storeEmojis}
+                            onOpenCustomize={(tab) => setCustomizeModal({ open: true, tab })}
+                            onReply={(target) => {
+                              setReplyTo(target);
                               composerFocusRef.current?.();
                             }}
                             onEdit={() => setEditing(item)}
@@ -1220,6 +1323,10 @@ export function MessagingWorkspace({
               replyTo={replyTo}
               canWrite={canInteract}
               canAnnounce={canAnnounce}
+              canCustomize={canCustomize}
+              storeEmojis={storeEmojis}
+              quickReplies={quickReplies}
+              onOpenCustomize={(tab) => setCustomizeModal({ open: true, tab })}
               onCancelReply={() => setReplyTo(null)}
               registerFocus={(fn) => {
                 composerFocusRef.current = fn;
@@ -1229,7 +1336,8 @@ export function MessagingWorkspace({
               }}
               onSent={(bodyText) => {
                 setReplyTo(null);
-                const emoji = getCelebrationEmoji(bodyText);
+                const customGlyphs = storeEmojis.map((entry) => entry.emoji);
+                const emoji = getCelebrationEmoji(bodyText, customGlyphs);
                 if (emoji) triggerWorkspaceRain(emoji, 32);
                 router.refresh();
               }}
@@ -1328,6 +1436,25 @@ export function MessagingWorkspace({
         </DialogContent>
       </Dialog>
 
+      {/* Store Emoji & Quick Response Manager */}
+      {canCustomize && (
+        <StoreMessagingCustomizeDialog
+          open={
+            customizeModal.open &&
+            confirmRequest?.kind !== 'delete-store-emoji' &&
+            confirmRequest?.kind !== 'delete-quick-reply'
+          }
+          tab={customizeModal.tab}
+          onTabChange={(tab) => setCustomizeModal((prev) => ({ ...prev, tab }))}
+          onOpenChange={(open) => setCustomizeModal((prev) => ({ ...prev, open }))}
+          storeEmojis={storeEmojis}
+          quickReplies={quickReplies}
+          onChanged={() => router.refresh()}
+          onRequestDeleteEmoji={(item) => setConfirmRequest({ kind: 'delete-store-emoji', item })}
+          onRequestDeleteQuickReply={(item) => setConfirmRequest({ kind: 'delete-quick-reply', item })}
+        />
+      )}
+
       {/* Centralized Confirmation Modal */}
       <ConfirmDialog
         open={Boolean(confirmRequest)}
@@ -1339,23 +1466,33 @@ export function MessagingWorkspace({
             ? `Archive #${confirmRequest.channel.name}?`
             : confirmRequest?.kind === 'delete-attachment'
               ? 'Remove this attachment?'
-              : confirmRequest?.isReply
-                ? 'Delete this reply?'
-                : 'Delete this message?'
+              : confirmRequest?.kind === 'delete-store-emoji'
+                ? `Remove ${confirmRequest.item.emoji} from store emojis?`
+                : confirmRequest?.kind === 'delete-quick-reply'
+                  ? `Delete quick response "${confirmRequest.item.title}"?`
+                  : confirmRequest?.isReply
+                    ? 'Delete this reply?'
+                    : 'Delete this message?'
         }
         description={
           confirmRequest?.kind === 'archive-channel'
             ? 'This channel will be archived. Existing messages remain preserved in the audit log.'
             : confirmRequest?.kind === 'delete-attachment'
               ? 'The attachment file will be removed, while the message and its audit trail stay intact.'
-              : 'It will be removed from the conversation and retained in the audit trail.'
+              : confirmRequest?.kind === 'delete-store-emoji'
+                ? 'This custom emoji will no longer appear in the store emoji picker, though past reactions stay intact.'
+                : confirmRequest?.kind === 'delete-quick-reply'
+                  ? 'Team members will no longer see this template in Quick Responses.'
+                  : 'It will be removed from the conversation and retained in the audit trail.'
         }
         confirmLabel={
           confirmRequest?.kind === 'archive-channel'
             ? 'Archive channel'
             : confirmRequest?.kind === 'delete-attachment'
               ? 'Remove attachment'
-              : 'Delete'
+              : confirmRequest?.kind === 'delete-store-emoji'
+                ? 'Remove emoji'
+                : 'Delete'
         }
         variant="destructive"
         busy={confirmBusy}
@@ -1370,6 +1507,10 @@ function Composer({
   replyTo,
   canWrite,
   canAnnounce,
+  canCustomize,
+  storeEmojis,
+  quickReplies,
+  onOpenCustomize,
   onCancelReply,
   registerFocus,
   registerAddFiles,
@@ -1379,6 +1520,10 @@ function Composer({
   replyTo: MessageView | null;
   canWrite: boolean;
   canAnnounce: boolean;
+  canCustomize: boolean;
+  storeEmojis: StoreMessageEmoji[];
+  quickReplies: StoreQuickReply[];
+  onOpenCustomize: (tab: 'emojis' | 'replies') => void;
   onCancelReply: () => void;
   registerFocus?: (fn: () => void) => void;
   registerAddFiles?: (fn: (files: FileList | File[]) => void) => void;
@@ -1389,11 +1534,12 @@ function Composer({
   const [submitting, setSubmitting] = useState(false);
   const [showOpsReplies, setShowOpsReplies] = useState(false);
   const [showEmojiInsert, setShowEmojiInsert] = useState(false);
-  const [emojiCategory, setEmojiCategory] = useState<'quick' | 'celebrate' | 'ops'>('quick');
+  const [emojiCategory, setEmojiCategory] = useState<PickerCategory>('quick');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const recorder = useVoiceRecorder();
   const canPost = channel.kind === 'general' || channel.kind === 'direct' ? canWrite : replyTo ? canWrite : canAnnounce;
+  const activeEmojis = buildCategoryEmojis(emojiCategory, storeEmojis);
 
   useEffect(() => {
     registerFocus?.(() => textareaRef.current?.focus());
@@ -1555,64 +1701,118 @@ function Composer({
       {/* Quick Ops Replies Scroller */}
       {showOpsReplies && (
         <div className="scroll-thin mb-2 flex items-center gap-1.5 overflow-x-auto pb-1">
-          {QUICK_OPS_REPLIES.map((reply) => (
+          {quickReplies.length === 0 ? (
+            <span className="px-1 text-xs text-muted-foreground">No quick responses saved for this store yet.</span>
+          ) : (
+            quickReplies.map((reply) => (
+              <button
+                key={reply.id}
+                type="button"
+                title={reply.body}
+                onClick={() => {
+                  setBody((prev) =>
+                    prev ? `${prev}${prev.endsWith('\n') || prev.endsWith(' ') ? '' : ' '}${reply.body}` : reply.body,
+                  );
+                  setShowOpsReplies(false);
+                  textareaRef.current?.focus();
+                }}
+                className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border bg-muted/40 px-3 text-xs font-medium text-foreground transition-colors hover:bg-primary/10 hover:text-primary active:scale-95"
+              >
+                <span>{reply.title}</span>
+              </button>
+            ))
+          )}
+          {canCustomize && (
             <button
-              key={reply}
               type="button"
               onClick={() => {
-                setBody((prev) => (prev ? `${prev}${prev.endsWith('\n') ? '' : ' '}${reply}` : reply));
                 setShowOpsReplies(false);
-                textareaRef.current?.focus();
+                onOpenCustomize('replies');
               }}
-              className="inline-flex h-9 shrink-0 items-center rounded-full border bg-muted/40 px-3 text-xs font-medium text-foreground transition-colors hover:bg-primary/10 hover:text-primary active:scale-95"
+              className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-dashed px-3 text-xs font-medium text-primary transition-colors hover:bg-primary/10"
             >
-              {reply}
+              <Settings2 className="h-3.5 w-3.5" />
+              <span>Manage</span>
             </button>
-          ))}
+          )}
         </div>
       )}
 
       {/* Composer Inline Emoji Picker */}
       {showEmojiInsert && (
         <div className="mb-2 rounded-xl border bg-background p-2.5 shadow-sm">
-          <div className="mb-2 flex items-center justify-between border-b pb-1.5">
-            <div className="flex gap-1 text-xs font-medium">
-              {(['quick', 'celebrate', 'ops'] as const).map((cat) => (
+          <div className="mb-2 flex items-center justify-between gap-2 border-b pb-1.5">
+            <div className="scroll-thin flex items-center gap-1 overflow-x-auto text-xs font-medium">
+              {(['quick', 'celebrate', 'ops', 'store'] as const).map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setEmojiCategory(cat)}
                   className={cn(
-                    'rounded-md px-2.5 py-1 capitalize transition',
+                    'shrink-0 rounded-md px-2.5 py-1 capitalize transition',
                     emojiCategory === cat ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted',
                   )}
                 >
-                  {cat}
+                  {cat === 'store' ? `Store (${storeEmojis.length})` : cat}
                 </button>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={() => setShowEmojiInsert(false)}
-              className="rounded p-1.5 text-muted-foreground hover:bg-muted"
-              aria-label="Close emoji picker"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-          <div className="grid grid-cols-5 gap-1 sm:grid-cols-10">
-            {EMOJI_PALETTES[emojiCategory].map((emoji) => (
+            <div className="flex shrink-0 items-center gap-1">
+              {canCustomize && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowEmojiInsert(false);
+                    onOpenCustomize('emojis');
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-primary hover:bg-primary/10"
+                >
+                  <Settings2 className="h-3 w-3" /> Manage
+                </button>
+              )}
               <button
-                key={emoji}
                 type="button"
-                onClick={() => insertEmoji(emoji)}
-                className="flex h-10 w-full items-center justify-center rounded-lg text-lg transition-transform hover:scale-115 hover:bg-muted active:scale-95 sm:h-9"
-                title={`Insert ${emoji}`}
+                onClick={() => setShowEmojiInsert(false)}
+                className="rounded p-1.5 text-muted-foreground hover:bg-muted"
+                aria-label="Close emoji picker"
               >
-                {emoji}
+                <X className="h-3.5 w-3.5" />
               </button>
-            ))}
+            </div>
           </div>
+          {activeEmojis.length === 0 ? (
+            <div className="flex items-center justify-between gap-2 px-1 py-2 text-xs text-muted-foreground">
+              <span>No custom store emojis added yet.</span>
+              {canCustomize && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => {
+                    setShowEmojiInsert(false);
+                    onOpenCustomize('emojis');
+                  }}
+                >
+                  Add store emoji
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className="grid grid-cols-5 gap-1 sm:grid-cols-10">
+              {activeEmojis.map((entry) => (
+                <button
+                  key={entry.emoji}
+                  type="button"
+                  onClick={() => insertEmoji(entry.emoji)}
+                  className="flex h-10 w-full items-center justify-center rounded-lg text-lg transition-transform hover:scale-115 hover:bg-muted active:scale-95 sm:h-9"
+                  title={entry.label ? `${entry.label} (${entry.emoji})` : `Insert ${entry.emoji}`}
+                >
+                  {entry.emoji}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1768,12 +1968,16 @@ function Composer({
 
 function MessageItem({
   item,
-  replies,
+  childrenByParent,
+  messageById,
   grouped,
   currentUserId,
   canWrite,
   canModerate,
   canAudit,
+  canCustomize,
+  storeEmojis,
+  onOpenCustomize,
   onReply,
   onEdit,
   onDelete,
@@ -1786,13 +1990,17 @@ function MessageItem({
   onWorkspaceRain,
 }: {
   item: MessageView;
-  replies: MessageView[];
+  childrenByParent: Map<string, MessageView[]>;
+  messageById: Map<string, MessageView>;
   grouped: boolean;
   currentUserId: string;
   canWrite: boolean;
   canModerate: boolean;
   canAudit: boolean;
-  onReply: () => void;
+  canCustomize: boolean;
+  storeEmojis: StoreMessageEmoji[];
+  onOpenCustomize: (tab: 'emojis' | 'replies') => void;
+  onReply: (target: MessageView) => void;
   onEdit: () => void;
   onDelete: () => void;
   onRequestDeleteReply: (replyId: string) => void;
@@ -1808,13 +2016,16 @@ function MessageItem({
   const canEdit = own && !item.seen;
   const canDelete = own || canModerate;
   const requiresAck = message.requiresAck === 1;
+  const directReplies = childrenByParent.get(message.id) ?? [];
+  const totalReplyCount = countDescendants(message.id, childrenByParent);
   const articleRef = useRef<HTMLElement>(null);
   const ackStartedRef = useRef(false);
   const [ackPending, setAckPending] = useState(false);
   const [history, setHistory] = useState<MessageRevision[] | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pickerCategory, setPickerCategory] = useState<'quick' | 'celebrate' | 'ops'>('quick');
+  const [pickerCategory, setPickerCategory] = useState<PickerCategory>('quick');
+  const pickerEmojis = buildCategoryEmojis(pickerCategory, storeEmojis);
 
   // Falling-emoji celebration on the message bubble
   const { drops, observe, celebrate, markSeen } = useReactionRain({
@@ -2015,12 +2226,12 @@ function MessageItem({
 
           <button
             type="button"
-            onClick={onReply}
+            onClick={() => onReply(item)}
             disabled={!canWrite}
             className="inline-flex min-h-[34px] items-center gap-1 rounded-full border bg-background/70 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50 sm:min-h-[28px] sm:px-2"
           >
             <Reply className="h-3 w-3" />
-            <span>Reply{replies.length > 0 ? ` · ${replies.length}` : ''}</span>
+            <span>Reply{totalReplyCount > 0 ? ` · ${totalReplyCount}` : ''}</span>
           </button>
 
           {hasOverflowActions && (
@@ -2115,22 +2326,22 @@ function MessageItem({
 
         {/* Expanded Categorized Reaction & Rain Picker */}
         {pickerOpen && (
-          <div className="mt-2 inline-flex flex-col rounded-xl border bg-card p-2.5 shadow-lg animate-in fade-in zoom-in-95 z-30">
-            <div className="mb-2 flex items-center justify-between border-b pb-1.5 text-xs">
-              <div className="flex gap-1 font-medium">
-                {(['quick', 'celebrate', 'ops'] as const).map((cat) => (
+          <div className="z-30 mt-2 inline-flex flex-col rounded-xl border bg-card p-2.5 shadow-lg animate-in fade-in zoom-in-95">
+            <div className="mb-2 flex items-center justify-between gap-2 border-b pb-1.5 text-xs">
+              <div className="scroll-thin flex gap-1 overflow-x-auto font-medium">
+                {(['quick', 'celebrate', 'ops', 'store'] as const).map((cat) => (
                   <button
                     key={cat}
                     type="button"
                     onClick={() => setPickerCategory(cat)}
                     className={cn(
-                      'rounded-md px-2 py-0.5 capitalize transition',
+                      'shrink-0 rounded-md px-2 py-0.5 capitalize transition',
                       pickerCategory === cat
                         ? 'bg-primary font-semibold text-primary-foreground'
                         : 'text-muted-foreground hover:bg-muted',
                     )}
                   >
-                    {cat}
+                    {cat === 'store' ? `Store (${storeEmojis.length})` : cat}
                   </button>
                 ))}
               </div>
@@ -2144,30 +2355,52 @@ function MessageItem({
               </button>
             </div>
 
-            <div className="grid grid-cols-5 gap-1">
-              {EMOJI_PALETTES[pickerCategory].map((emoji) => (
+            {pickerEmojis.length === 0 ? (
+              <p className="px-1 py-2 text-xs text-muted-foreground">No custom store emojis yet.</p>
+            ) : (
+              <div className="grid grid-cols-5 gap-1">
+                {pickerEmojis.map((entry) => (
+                  <button
+                    key={entry.emoji}
+                    type="button"
+                    disabled={!canWrite}
+                    onClick={() => {
+                      setPickerOpen(false);
+                      handleReactionClick(entry.emoji, true);
+                    }}
+                    title={
+                      entry.label
+                        ? `${entry.label} (${entry.emoji}) — click to react & rain`
+                        : `React with ${entry.emoji} and make emojis rain`
+                    }
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-lg transition-transform hover:scale-125 hover:bg-muted active:scale-95"
+                  >
+                    {entry.emoji}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="mt-2 flex items-center justify-between gap-2 border-t pt-2">
+              {canCustomize ? (
                 <button
-                  key={emoji}
                   type="button"
-                  disabled={!canWrite}
                   onClick={() => {
                     setPickerOpen(false);
-                    handleReactionClick(emoji, true);
+                    onOpenCustomize('emojis');
                   }}
-                  title={`React with ${emoji} and make emojis rain`}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg text-lg transition-transform hover:scale-125 hover:bg-muted active:scale-95"
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
                 >
-                  {emoji}
+                  <Settings2 className="h-3 w-3" /> Manage emojis
                 </button>
-              ))}
-            </div>
-
-            <div className="mt-2 flex justify-end border-t pt-2">
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
                 onClick={() => {
                   setPickerOpen(false);
-                  onWorkspaceRain(EMOJI_PALETTES[pickerCategory][0]);
+                  onWorkspaceRain(pickerEmojis[0]?.emoji ?? EMOJI_PALETTES.quick[0]);
                   toast.success('Emoji rain shower! 🎉');
                 }}
                 className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary hover:bg-primary/20"
@@ -2194,22 +2427,31 @@ function MessageItem({
           </div>
         )}
 
-        {/* Threaded replies */}
-        {replies.length > 0 && (
+        {/* Threaded replies (unlimited recursive depth) */}
+        {directReplies.length > 0 && (
           <div
             className={cn(
-              'mt-2.5 space-y-2 border-l-2 border-primary/20 pl-2.5',
-              own && 'border-l-0 border-r-2 pl-0 pr-2.5',
+              'mt-2.5 space-y-2 border-l-2 border-primary/25 pl-2.5 sm:pl-3',
+              own && 'border-primary/30',
             )}
           >
-            {replies.map((reply) => (
+            {directReplies.map((reply) => (
               <ReplyItem
                 key={reply.message.id}
                 item={reply}
+                parentItem={item}
+                childrenByParent={childrenByParent}
+                messageById={messageById}
+                depth={1}
+                visitedIds={new Set([item.message.id])}
                 currentUserId={currentUserId}
                 canWrite={canWrite}
                 canModerate={canModerate}
-                onDelete={() => onRequestDeleteReply(reply.message.id)}
+                canCustomize={canCustomize}
+                storeEmojis={storeEmojis}
+                onOpenCustomize={onOpenCustomize}
+                onReply={onReply}
+                onDelete={onRequestDeleteReply}
                 onDeleteAttachment={onRequestDeleteAttachment}
                 onRefresh={onRefresh}
                 onWorkspaceRain={onWorkspaceRain}
@@ -2234,19 +2476,37 @@ function MessageItem({
 
 function ReplyItem({
   item,
+  parentItem,
+  childrenByParent,
+  messageById,
+  depth,
+  visitedIds,
   currentUserId,
   canWrite,
   canModerate,
+  canCustomize,
+  storeEmojis,
+  onOpenCustomize,
+  onReply,
   onDelete,
   onDeleteAttachment,
   onRefresh,
   onWorkspaceRain,
 }: {
   item: MessageView;
+  parentItem?: MessageView;
+  childrenByParent: Map<string, MessageView[]>;
+  messageById: Map<string, MessageView>;
+  depth: number;
+  visitedIds: Set<string>;
   currentUserId: string;
   canWrite: boolean;
   canModerate: boolean;
-  onDelete: () => void;
+  canCustomize: boolean;
+  storeEmojis: StoreMessageEmoji[];
+  onOpenCustomize: (tab: 'emojis' | 'replies') => void;
+  onReply: (target: MessageView) => void;
+  onDelete: (replyId: string) => void;
   onDeleteAttachment: (attachmentId: string) => void;
   onRefresh: () => void;
   onWorkspaceRain: (emoji: string) => void;
@@ -2255,7 +2515,20 @@ function ReplyItem({
   const canEdit = own && !item.seen;
   const canDelete = own || canModerate;
   const [editing, setEditing] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  const nextVisited = useMemo(() => {
+    const next = new Set(visitedIds);
+    next.add(item.message.id);
+    return next;
+  }, [visitedIds, item.message.id]);
+
+  const childReplies = (childrenByParent.get(item.message.id) ?? []).filter(
+    (child) => !nextVisited.has(child.message.id),
+  );
+  const nestedCount = countDescendants(item.message.id, childrenByParent);
+  const resolvedParent = parentItem ?? (item.message.parentId ? messageById.get(item.message.parentId) : undefined);
 
   const { drops, observe, celebrate, markSeen } = useReactionRain({
     getElement: () => rootRef.current,
@@ -2268,6 +2541,17 @@ function ReplyItem({
   const [popEmoji, setPopEmoji] = useState<string | null>(null);
   const popTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  const replyQuickEmojis = useMemo(() => {
+    const merged = new Map<string, { emoji: string; label?: string }>();
+    for (const entry of storeEmojis) {
+      merged.set(entry.emoji, { emoji: entry.emoji, label: entry.label || 'Store emoji' });
+    }
+    for (const glyph of EMOJI_PALETTES.quick) {
+      if (!merged.has(glyph)) merged.set(glyph, { emoji: glyph });
+    }
+    return Array.from(merged.values()).slice(0, 12);
+  }, [storeEmojis]);
 
   useEffect(() => {
     observe(item.message.reactions);
@@ -2294,132 +2578,213 @@ function ReplyItem({
     void toggleReaction(item.message.id, emoji).then(onRefresh);
   }
 
+  const indentClass =
+    depth <= 1
+      ? 'mt-2 space-y-2 border-l-2 border-primary/20 pl-2 sm:pl-2.5'
+      : depth === 2
+        ? 'mt-1.5 space-y-1.5 border-l-2 border-border pl-1.5 sm:pl-2'
+        : 'mt-1.5 space-y-1.5 border-l border-border/70 pl-1.5';
+
   return (
-    <div ref={rootRef} className={cn('flex gap-2', own && 'justify-end')}>
-      {!own && <Avatar name={item.authorName} size="xs" className="mt-0.5 shrink-0" />}
-      <div
-        className={cn(
-          'relative min-w-0',
-          own
-            ? 'max-w-[88%] rounded-xl rounded-tr-xs border border-primary/20 bg-primary/[0.08] px-2.5 py-1.5 dark:bg-primary/[0.15]'
-            : 'max-w-[90%] rounded-xl bg-muted/50 px-2.5 py-1.5',
-        )}
-      >
-        <div className={cn('flex flex-wrap items-baseline gap-1.5', own && 'justify-end')}>
-          <span className="text-[11px] font-semibold">{item.authorName}</span>
-          <time className="text-[9px] tabular-nums text-muted-foreground">
-            {new Date(item.message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-          </time>
-          {item.message.editedAt && <span className="text-[9px] text-muted-foreground">(edited)</span>}
-        </div>
+    <div ref={rootRef} className="min-w-0 space-y-1.5">
+      <div className="flex min-w-0 items-start gap-2">
+        <Avatar name={item.authorName} size="xs" className="mt-0.5 shrink-0" />
+        <div
+          className={cn(
+            'relative min-w-0 flex-1 rounded-xl px-2.5 py-1.5',
+            own
+              ? 'border border-primary/20 bg-primary/[0.08] dark:bg-primary/[0.15]'
+              : 'bg-muted/50',
+          )}
+        >
+          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+            <span className="text-[11px] font-semibold">{item.authorName}</span>
+            {depth >= 2 && resolvedParent && (
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-primary/85">
+                <Reply className="h-2.5 w-2.5" />
+                @{resolvedParent.authorName}
+              </span>
+            )}
+            <time className="text-[9px] tabular-nums text-muted-foreground">
+              {new Date(item.message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            </time>
+            {item.message.editedAt && <span className="text-[9px] text-muted-foreground">(edited)</span>}
+          </div>
 
-        {editing ? (
-          <EditBox
-            messageId={item.message.id}
-            initial={item.message.body}
-            onCancel={() => setEditing(false)}
-            onSaved={() => {
-              setEditing(false);
-              onRefresh();
-            }}
-          />
-        ) : item.message.body ? (
-          <p className="whitespace-pre-wrap break-words text-xs text-foreground/90">{item.message.body}</p>
-        ) : null}
+          {editing ? (
+            <EditBox
+              messageId={item.message.id}
+              initial={item.message.body}
+              onCancel={() => setEditing(false)}
+              onSaved={() => {
+                setEditing(false);
+                onRefresh();
+              }}
+            />
+          ) : item.message.body ? (
+            <p className="whitespace-pre-wrap break-words text-xs text-foreground/90">{item.message.body}</p>
+          ) : null}
 
-        {item.attachments.length > 0 && (
-          <MessageAttachments
-            attachments={item.attachments}
-            canModerate={own || canModerate}
-            onDelete={onDeleteAttachment}
-          />
-        )}
-
-        <div className="mt-1 flex flex-wrap items-center gap-1">
-          {Object.entries(item.message.reactions)
-            .sort(([, a], [, b]) => b.length - a.length)
-            .map(([emoji, users]) => {
-              const reacted = users.includes(currentUserId);
-              return (
-                <button
-                  key={emoji}
-                  type="button"
-                  disabled={!canWrite}
-                  onClick={() => handleReaction(emoji)}
-                  className={cn(
-                    'rounded-full border px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50',
-                    reacted && 'border-primary/40 bg-primary/15 font-semibold text-primary',
-                  )}
-                >
-                  <span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span>
-                  <span className="ml-0.5 text-[10px] tabular-nums text-muted-foreground">{users.length}</span>
-                </button>
-              );
-            })}
-
-          {canWrite && !pickerOpen && (
-            <button
-              type="button"
-              onClick={() => setPickerOpen(true)}
-              className="rounded-full border border-dashed px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted"
-              aria-label="Add reaction"
-            >
-              <SmilePlus className="h-3 w-3" />
-            </button>
+          {item.attachments.length > 0 && (
+            <MessageAttachments
+              attachments={item.attachments}
+              canModerate={own || canModerate}
+              onDelete={onDeleteAttachment}
+            />
           )}
 
+          <div className="mt-1 flex flex-wrap items-center gap-1">
+            {Object.entries(item.message.reactions)
+              .sort(([, a], [, b]) => b.length - a.length)
+              .map(([emoji, users]) => {
+                const reacted = users.includes(currentUserId);
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    disabled={!canWrite}
+                    onClick={() => handleReaction(emoji)}
+                    className={cn(
+                      'rounded-full border px-1.5 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50',
+                      reacted && 'border-primary/40 bg-primary/15 font-semibold text-primary',
+                    )}
+                  >
+                    <span className={cn(popEmoji === emoji && 'reaction-chip-pop')}>{emoji}</span>
+                    <span className="ml-0.5 text-[10px] tabular-nums text-muted-foreground">{users.length}</span>
+                  </button>
+                );
+              })}
+
+            {canWrite && !pickerOpen && (
+              <button
+                type="button"
+                onClick={() => setPickerOpen(true)}
+                className="inline-flex min-h-[26px] items-center rounded-full border border-dashed px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted"
+                aria-label="Add reaction"
+              >
+                <SmilePlus className="h-3 w-3" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onReply(item)}
+              disabled={!canWrite}
+              className="inline-flex min-h-[26px] items-center gap-1 rounded-full border bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+              aria-label={`Reply to ${item.authorName}`}
+            >
+              <Reply className="h-2.5 w-2.5" />
+              <span>Reply{childReplies.length > 0 ? ` · ${childReplies.length}` : ''}</span>
+            </button>
+
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setEditing(true)}
+                className="rounded p-1 text-muted-foreground hover:text-foreground"
+                aria-label="Edit reply"
+              >
+                <Edit3 className="h-3 w-3" />
+              </button>
+            )}
+
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => onDelete(item.message.id)}
+                className="rounded p-1 text-muted-foreground hover:text-destructive"
+                aria-label="Delete reply"
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
           {pickerOpen && (
-            <span className="inline-flex items-center gap-0.5 rounded-full border bg-background px-1 py-0.5 shadow-sm">
-              {EMOJI_PALETTES.quick.slice(0, 6).map((emoji) => (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1 rounded-xl border bg-background p-1.5 shadow-sm">
+              {replyQuickEmojis.map((entry) => (
                 <button
-                  key={emoji}
+                  key={entry.emoji}
                   type="button"
                   disabled={!canWrite}
                   onClick={() => {
                     setPickerOpen(false);
-                    handleReaction(emoji);
+                    handleReaction(entry.emoji);
                   }}
-                  className="rounded-full px-1 py-0.5 text-xs transition-transform hover:scale-125 disabled:opacity-50"
+                  title={entry.label ? `${entry.label} (${entry.emoji})` : `React ${entry.emoji}`}
+                  className="rounded-lg px-1.5 py-0.5 text-sm transition-transform hover:scale-120 hover:bg-muted disabled:opacity-50"
                 >
-                  {emoji}
+                  {entry.emoji}
                 </button>
               ))}
+              {canCustomize && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickerOpen(false);
+                    onOpenCustomize('emojis');
+                  }}
+                  className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/10"
+                >
+                  Manage
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setPickerOpen(false)}
-                className="rounded-full p-0.5 text-muted-foreground hover:bg-muted"
+                className="ml-auto rounded-full p-1 text-muted-foreground hover:bg-muted"
                 aria-label="Close"
               >
                 <X className="h-3 w-3" />
               </button>
-            </span>
+            </div>
           )}
 
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => setEditing(true)}
-              className="rounded p-1 text-muted-foreground hover:text-foreground"
-              aria-label="Edit reply"
-            >
-              <Edit3 className="h-3 w-3" />
-            </button>
-          )}
-
-          {canDelete && (
-            <button
-              type="button"
-              onClick={onDelete}
-              className="rounded p-1 text-muted-foreground hover:text-destructive"
-              aria-label="Delete reply"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          )}
+          {drops.length > 0 && <ReactionRain drops={drops} />}
         </div>
-
-        {drops.length > 0 && <ReactionRain drops={drops} />}
       </div>
+
+      {childReplies.length > 0 && (
+        <div className={indentClass}>
+          {depth >= 2 && (
+            <button
+              type="button"
+              onClick={() => setCollapsed((v) => !v)}
+              className="inline-flex items-center gap-1 text-[10px] font-medium text-muted-foreground hover:text-foreground"
+            >
+              {collapsed ? <ChevronRight className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+              <span>
+                {collapsed
+                  ? `Show ${nestedCount} nested ${nestedCount === 1 ? 'reply' : 'replies'}`
+                  : `Hide ${nestedCount === 1 ? 'reply' : 'replies'}`}
+              </span>
+            </button>
+          )}
+          {!collapsed &&
+            childReplies.map((child) => (
+              <ReplyItem
+                key={child.message.id}
+                item={child}
+                parentItem={item}
+                childrenByParent={childrenByParent}
+                messageById={messageById}
+                depth={depth + 1}
+                visitedIds={nextVisited}
+                currentUserId={currentUserId}
+                canWrite={canWrite}
+                canModerate={canModerate}
+                canCustomize={canCustomize}
+                storeEmojis={storeEmojis}
+                onOpenCustomize={onOpenCustomize}
+                onReply={onReply}
+                onDelete={onDelete}
+                onDeleteAttachment={onDeleteAttachment}
+                onRefresh={onRefresh}
+                onWorkspaceRain={onWorkspaceRain}
+              />
+            ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -2685,5 +3050,472 @@ function AuditPreview({ audit }: { audit: AuditView[] }) {
         </CardContent>
       )}
     </Card>
+  );
+}
+
+const SUGGESTED_CUSTOM_EMOJIS = ['🛍️', '📣', '🧾', '⏰', '🎁', '💳', '🧹', '💎'] as const;
+
+function StoreMessagingCustomizeDialog({
+  open,
+  tab,
+  onTabChange,
+  onOpenChange,
+  storeEmojis,
+  quickReplies,
+  onChanged,
+  onRequestDeleteEmoji,
+  onRequestDeleteQuickReply,
+}: {
+  open: boolean;
+  tab: 'emojis' | 'replies';
+  onTabChange: (tab: 'emojis' | 'replies') => void;
+  onOpenChange: (open: boolean) => void;
+  storeEmojis: StoreMessageEmoji[];
+  quickReplies: StoreQuickReply[];
+  onChanged: () => void;
+  onRequestDeleteEmoji: (item: StoreMessageEmoji) => void;
+  onRequestDeleteQuickReply: (item: StoreQuickReply) => void;
+}) {
+  const [newEmoji, setNewEmoji] = useState('');
+  const [newEmojiLabel, setNewEmojiLabel] = useState('');
+  const [newEmojiCategory, setNewEmojiCategory] = useState<EmojiCategory>('ops');
+  const [emojiBusy, setEmojiBusy] = useState(false);
+
+  const [editingEmojiId, setEditingEmojiId] = useState<string | null>(null);
+  const [editEmojiGlyph, setEditEmojiGlyph] = useState('');
+  const [editEmojiLabel, setEditEmojiLabel] = useState('');
+  const [editEmojiCategory, setEditEmojiCategory] = useState<EmojiCategory>('ops');
+
+  const [newReplyTitle, setNewReplyTitle] = useState('');
+  const [newReplyBody, setNewReplyBody] = useState('');
+  const [replyBusy, setReplyBusy] = useState(false);
+
+  const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
+  const [editReplyTitle, setEditReplyTitle] = useState('');
+  const [editReplyBody, setEditReplyBody] = useState('');
+
+  async function addEmoji(event: React.FormEvent) {
+    event.preventDefault();
+    if (!newEmoji.trim() || emojiBusy) return;
+    setEmojiBusy(true);
+    const result = await createStoreEmojiAction({
+      emoji: newEmoji.trim(),
+      label: newEmojiLabel.trim(),
+      category: newEmojiCategory,
+    });
+    setEmojiBusy(false);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success(`Added ${result.item?.emoji ?? newEmoji.trim()} to store emojis`);
+    setNewEmoji('');
+    setNewEmojiLabel('');
+    onChanged();
+  }
+
+  async function saveEditEmoji(id: string) {
+    if (!editEmojiGlyph.trim() || emojiBusy) return;
+    setEmojiBusy(true);
+    const result = await updateStoreEmojiAction(id, {
+      emoji: editEmojiGlyph.trim(),
+      label: editEmojiLabel.trim(),
+      category: editEmojiCategory,
+    });
+    setEmojiBusy(false);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success('Store emoji updated');
+    setEditingEmojiId(null);
+    onChanged();
+  }
+
+  async function addReply(event: React.FormEvent) {
+    event.preventDefault();
+    if (!newReplyTitle.trim() || !newReplyBody.trim() || replyBusy) return;
+    setReplyBusy(true);
+    const result = await createQuickReplyAction({
+      title: newReplyTitle.trim(),
+      body: newReplyBody.trim(),
+    });
+    setReplyBusy(false);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success('Quick response added');
+    setNewReplyTitle('');
+    setNewReplyBody('');
+    onChanged();
+  }
+
+  async function saveEditReply(id: string) {
+    if (!editReplyTitle.trim() || !editReplyBody.trim() || replyBusy) return;
+    setReplyBusy(true);
+    const result = await updateQuickReplyAction(id, {
+      title: editReplyTitle.trim(),
+      body: editReplyBody.trim(),
+    });
+    setReplyBusy(false);
+    if (!result.ok) {
+      toast.error(result.error);
+      return;
+    }
+    toast.success('Quick response updated');
+    setEditingReplyId(null);
+    onChanged();
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:max-w-xl sm:rounded-2xl">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+            <Settings2 className="h-4 w-4 text-primary" /> Store messaging kit
+          </DialogTitle>
+          <DialogDescription className="text-xs">
+            Customize shared store emojis and reusable quick responses for this store’s team.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="flex items-center gap-1 rounded-lg border bg-muted/40 p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => onTabChange('emojis')}
+            className={cn(
+              'flex-1 rounded-md px-3 py-1.5 font-medium transition',
+              tab === 'emojis' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            Store emojis ({storeEmojis.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => onTabChange('replies')}
+            className={cn(
+              'flex-1 rounded-md px-3 py-1.5 font-medium transition',
+              tab === 'replies' ? 'bg-background text-foreground shadow-2xs' : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            Quick responses ({quickReplies.length})
+          </button>
+        </div>
+
+        {tab === 'emojis' ? (
+          <div className="space-y-4">
+            <form onSubmit={addEmoji} className="space-y-3 rounded-xl border bg-muted/20 p-3">
+              <div className="grid gap-2.5 sm:grid-cols-[5.5rem_1fr_7.5rem]">
+                <div>
+                  <label htmlFor="custom-emoji-glyph" className="mb-1 block text-[11px] font-medium">
+                    Emoji
+                  </label>
+                  <Input
+                    id="custom-emoji-glyph"
+                    value={newEmoji}
+                    onChange={(event) => setNewEmoji(event.target.value)}
+                    placeholder="🛍️"
+                    maxLength={12}
+                    className="h-9 text-center text-base"
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="custom-emoji-label" className="mb-1 block text-[11px] font-medium">
+                    Label (optional)
+                  </label>
+                  <Input
+                    id="custom-emoji-label"
+                    value={newEmojiLabel}
+                    onChange={(event) => setNewEmojiLabel(event.target.value)}
+                    placeholder="e.g. Curbside pickup"
+                    maxLength={40}
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="custom-emoji-category" className="mb-1 block text-[11px] font-medium">
+                    Category
+                  </label>
+                  <select
+                    id="custom-emoji-category"
+                    value={newEmojiCategory}
+                    onChange={(event) => setNewEmojiCategory(event.target.value as EmojiCategory)}
+                    className="h-9 w-full rounded-md border border-input bg-background px-2 text-xs focus:outline-none focus:ring-2 focus:ring-primary"
+                  >
+                    <option value="ops">Ops</option>
+                    <option value="quick">Quick</option>
+                    <option value="celebrate">Celebrate</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="text-[11px] text-muted-foreground">Suggestions:</span>
+                  {SUGGESTED_CUSTOM_EMOJIS.map((glyph) => (
+                    <button
+                      key={glyph}
+                      type="button"
+                      onClick={() => setNewEmoji(glyph)}
+                      className="rounded-md px-1.5 py-0.5 text-base hover:bg-muted"
+                      title={`Use ${glyph}`}
+                    >
+                      {glyph}
+                    </button>
+                  ))}
+                </div>
+                <Button type="submit" size="sm" disabled={emojiBusy || !newEmoji.trim()}>
+                  <Plus className="mr-1 h-3.5 w-3.5" /> Add emoji
+                </Button>
+              </div>
+            </form>
+
+            {storeEmojis.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted-foreground">
+                No custom emojis yet. Add emojis your store team uses often for one-tap reactions and rain celebrations.
+              </p>
+            ) : (
+              <div className="divide-y rounded-xl border">
+                {storeEmojis.map((entry) => {
+                  const isEditing = editingEmojiId === entry.id;
+                  return (
+                    <div key={entry.id} className="p-3">
+                      {isEditing ? (
+                        <div className="space-y-2">
+                          <div className="grid gap-2 sm:grid-cols-[5rem_1fr_7rem]">
+                            <Input
+                              value={editEmojiGlyph}
+                              onChange={(event) => setEditEmojiGlyph(event.target.value)}
+                              maxLength={12}
+                              className="h-8 text-center text-base"
+                              aria-label="Edit emoji"
+                            />
+                            <Input
+                              value={editEmojiLabel}
+                              onChange={(event) => setEditEmojiLabel(event.target.value)}
+                              placeholder="Optional label"
+                              maxLength={40}
+                              className="h-8 text-xs"
+                              aria-label="Edit label"
+                            />
+                            <select
+                              value={editEmojiCategory}
+                              onChange={(event) => setEditEmojiCategory(event.target.value as EmojiCategory)}
+                              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                              aria-label="Edit category"
+                            >
+                              <option value="ops">Ops</option>
+                              <option value="quick">Quick</option>
+                              <option value="celebrate">Celebrate</option>
+                            </select>
+                          </div>
+                          <div className="flex justify-end gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => setEditingEmojiId(null)}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="h-7 px-2.5 text-xs"
+                              disabled={emojiBusy || !editEmojiGlyph.trim()}
+                              onClick={() => void saveEditEmoji(entry.id)}
+                            >
+                              Save
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40 text-xl">
+                              {entry.emoji}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-medium">{entry.label || 'Custom store emoji'}</p>
+                              <p className="text-[11px] capitalize text-muted-foreground">{entry.category} palette</p>
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                              onClick={() => {
+                                setEditingEmojiId(entry.id);
+                                setEditEmojiGlyph(entry.emoji);
+                                setEditEmojiLabel(entry.label);
+                                setEditEmojiCategory(entry.category);
+                              }}
+                              aria-label={`Edit ${entry.emoji}`}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                              onClick={() => onRequestDeleteEmoji(entry)}
+                              aria-label={`Delete ${entry.emoji}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <form onSubmit={addReply} className="space-y-2.5 rounded-xl border bg-muted/20 p-3">
+              <div>
+                <label htmlFor="quick-reply-title" className="mb-1 block text-[11px] font-medium">
+                  Chip label
+                </label>
+                <Input
+                  id="quick-reply-title"
+                  value={newReplyTitle}
+                  onChange={(event) => setNewReplyTitle(event.target.value)}
+                  placeholder="e.g. Restock request"
+                  maxLength={60}
+                  className="h-9 text-xs"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="quick-reply-body" className="mb-1 block text-[11px] font-medium">
+                  Message text inserted into composer
+                </label>
+                <Textarea
+                  id="quick-reply-body"
+                  value={newReplyBody}
+                  onChange={(event) => setNewReplyBody(event.target.value)}
+                  placeholder="e.g. Please bring extra stock for SKU # to the front floor 📦"
+                  maxLength={500}
+                  rows={2}
+                  className="text-xs"
+                  required
+                />
+              </div>
+              <div className="flex justify-end">
+                <Button type="submit" size="sm" disabled={replyBusy || !newReplyTitle.trim() || !newReplyBody.trim()}>
+                  <Plus className="mr-1 h-3.5 w-3.5" /> Add quick response
+                </Button>
+              </div>
+            </form>
+
+            {quickReplies.length === 0 ? (
+              <p className="py-4 text-center text-xs text-muted-foreground">
+                No quick responses configured. Add templates above so staff can reply in one tap.
+              </p>
+            ) : (
+              <div className="divide-y rounded-xl border">
+                {quickReplies.map((entry) => {
+                  const isEditing = editingReplyId === entry.id;
+                  return (
+                    <div key={entry.id} className="p-3">
+                      {isEditing ? (
+                        <div className="space-y-2">
+                          <Input
+                            value={editReplyTitle}
+                            onChange={(event) => setEditReplyTitle(event.target.value)}
+                            maxLength={60}
+                            className="h-8 text-xs"
+                            placeholder="Chip label"
+                            aria-label="Edit chip label"
+                          />
+                          <Textarea
+                            value={editReplyBody}
+                            onChange={(event) => setEditReplyBody(event.target.value)}
+                            maxLength={500}
+                            rows={2}
+                            className="text-xs"
+                            placeholder="Message text"
+                            aria-label="Edit quick response message"
+                          />
+                          <div className="flex justify-end gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-xs"
+                              onClick={() => setEditingReplyId(null)}
+                            >
+                              Cancel
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              className="h-7 px-2.5 text-xs"
+                              disabled={replyBusy || !editReplyTitle.trim() || !editReplyBody.trim()}
+                              onClick={() => void saveEditReply(entry.id)}
+                            >
+                              Save
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-semibold text-foreground">{entry.title}</p>
+                            <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                              {entry.body}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1">
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                              onClick={() => {
+                                setEditingReplyId(entry.id);
+                                setEditReplyTitle(entry.title);
+                                setEditReplyBody(entry.body);
+                              }}
+                              aria-label={`Edit ${entry.title}`}
+                            >
+                              <Edit3 className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                              onClick={() => onRequestDeleteQuickReply(entry)}
+                              aria-label={`Delete ${entry.title}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+
+        <DialogFooter>
+          <Button type="button" onClick={() => onOpenChange(false)}>
+            Done
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

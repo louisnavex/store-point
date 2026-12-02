@@ -1313,6 +1313,48 @@ export const MIGRATIONS: Migration[] = [
       END;
     `,
   },
+  {
+    // Store-scoped custom messaging emojis and quick responses.
+    id: '0025_messaging_customization',
+    check: (d) => hasTable(d, 'store_message_emojis')
+      && hasTable(d, 'store_quick_replies')
+      && hasIndex(d, 'idx_store_message_emojis_store')
+      && hasIndex(d, 'idx_store_quick_replies_store'),
+    sql: `
+      CREATE TABLE IF NOT EXISTS store_message_emojis (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        emoji TEXT NOT NULL,
+        label TEXT NOT NULL DEFAULT '',
+        category TEXT NOT NULL DEFAULT 'ops',
+        position INTEGER NOT NULL DEFAULT 0,
+        createdById TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        deletedAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(createdById) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_store_message_emojis_store
+        ON store_message_emojis(storeId, deletedAt, position, createdAt);
+
+      CREATE TABLE IF NOT EXISTS store_quick_replies (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        title TEXT NOT NULL,
+        body TEXT NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        createdById TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        deletedAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(createdById) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_store_quick_replies_store
+        ON store_quick_replies(storeId, deletedAt, position, createdAt);
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

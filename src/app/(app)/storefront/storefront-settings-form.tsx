@@ -38,11 +38,13 @@ export function StorefrontSettingsForm({
   storefrontId,
   initial,
   onlinePaymentsConfigured,
+  canManage = true,
 }: {
   storeId: string;
   storefrontId: string;
   initial: StorefrontFormInitial;
   onlinePaymentsConfigured: boolean;
+  canManage?: boolean;
 }) {
   const router = useRouter();
   const [values, setValues] = React.useState(initial);
@@ -114,6 +116,12 @@ export function StorefrontSettingsForm({
 
   return (
     <form onSubmit={submit} className="space-y-8">
+      {!canManage && (
+        <p className="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          You have read-only access to storefront settings. Ask a store manager or administrator to make changes.
+        </p>
+      )}
+      <fieldset disabled={!canManage} className="space-y-8 disabled:opacity-80">
       <section className="space-y-4">
         <div>
           <h3 className="text-base font-semibold">General & domain</h3>
@@ -302,34 +310,36 @@ export function StorefrontSettingsForm({
                   <span className="px-2 text-center text-xs text-muted-foreground">Default showcase</span>
                 )}
               </div>
-              <div className="flex items-center gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm hover:bg-accent/5">
-                  <UploadCloud className="h-4 w-4 text-muted-foreground" />
-                  <input
-                    type="file"
-                    accept="image/png,image/jpeg,image/webp,image/gif"
-                    className="hidden"
-                    disabled={uploading === 'hero'}
-                    onChange={(event) => {
-                      const file = event.target.files?.[0];
-                      if (file) void uploadBrandingAsset(file, 'hero');
-                      event.target.value = '';
-                    }}
-                  />
-                  {uploading === 'hero' ? 'Uploading…' : 'Upload cover'}
-                </label>
-                {values.theme.heroImageUrl ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="text-destructive"
-                    onClick={() => setTheme({ heroImageUrl: '' })}
-                  >
-                    <Trash2 className="h-4 w-4" /> Remove
-                  </Button>
-                ) : null}
-              </div>
+              {canManage ? (
+                <div className="flex items-center gap-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm hover:bg-accent/5">
+                    <UploadCloud className="h-4 w-4 text-muted-foreground" />
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      className="hidden"
+                      disabled={uploading === 'hero'}
+                      onChange={(event) => {
+                        const file = event.target.files?.[0];
+                        if (file) void uploadBrandingAsset(file, 'hero');
+                        event.target.value = '';
+                      }}
+                    />
+                    {uploading === 'hero' ? 'Uploading…' : 'Upload cover'}
+                  </label>
+                  {values.theme.heroImageUrl ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive"
+                      onClick={() => setTheme({ heroImageUrl: '' })}
+                    >
+                      <Trash2 className="h-4 w-4" /> Remove
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
         </div>
@@ -351,31 +361,35 @@ export function StorefrontSettingsForm({
               <span className="text-xs text-muted-foreground">No logo</span>
             )}
           </div>
-          <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm hover:bg-accent/5">
-            <UploadCloud className="h-4 w-4 text-muted-foreground" />
-            <input
-              type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
-              className="hidden"
-              disabled={uploading === 'logo'}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                if (file) void uploadBrandingAsset(file, 'logo');
-                event.target.value = '';
-              }}
-            />
-            {uploading === 'logo' ? 'Uploading…' : 'Upload logo'}
-          </label>
-          {values.branding.logoDataUrl ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="text-destructive"
-              onClick={() => setBranding({ logoDataUrl: '' })}
-            >
-              Remove
-            </Button>
+          {canManage ? (
+            <>
+              <label className="inline-flex cursor-pointer items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm hover:bg-accent/5">
+                <UploadCloud className="h-4 w-4 text-muted-foreground" />
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  className="hidden"
+                  disabled={uploading === 'logo'}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    if (file) void uploadBrandingAsset(file, 'logo');
+                    event.target.value = '';
+                  }}
+                />
+                {uploading === 'logo' ? 'Uploading…' : 'Upload logo'}
+              </label>
+              {values.branding.logoDataUrl ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="text-destructive"
+                  onClick={() => setBranding({ logoDataUrl: '' })}
+                >
+                  Remove
+                </Button>
+              ) : null}
+            </>
           ) : null}
         </div>
         <div>
@@ -571,11 +585,15 @@ export function StorefrontSettingsForm({
         </div>
       </section>
 
-      <div className="border-t pt-4">
-        <Button type="submit" disabled={busy}>
-          <Save className="h-4 w-4" /> {busy ? 'Saving…' : 'Save storefront'}
-        </Button>
-      </div>
+      </fieldset>
+
+      {canManage ? (
+        <div className="border-t pt-4">
+          <Button type="submit" disabled={busy}>
+            <Save className="h-4 w-4" /> {busy ? 'Saving…' : 'Save storefront'}
+          </Button>
+        </div>
+      ) : null}
     </form>
   );
 }

@@ -19,7 +19,27 @@ export const ROLES: Role[] = [
 export type PaymentMethod = 'cash' | 'mobile' | 'card' | 'other';
 export type SaleStatus = 'completed' | 'refunded' | 'partial_refund';
 export type ChannelKind = 'general' | 'announcement' | 'direct';
-export type MessageAuditAction = 'created' | 'edited' | 'deleted' | 'reaction_added' | 'reaction_removed' | 'pinned' | 'unpinned' | 'read' | 'acknowledged' | 'attachment_added' | 'attachment_removed' | 'channel_created' | 'channel_deleted';
+export type EmojiCategory = 'quick' | 'celebrate' | 'ops';
+export type MessageAuditAction =
+  | 'created'
+  | 'edited'
+  | 'deleted'
+  | 'reaction_added'
+  | 'reaction_removed'
+  | 'pinned'
+  | 'unpinned'
+  | 'read'
+  | 'acknowledged'
+  | 'attachment_added'
+  | 'attachment_removed'
+  | 'channel_created'
+  | 'channel_deleted'
+  | 'emoji_created'
+  | 'emoji_updated'
+  | 'emoji_deleted'
+  | 'quick_reply_created'
+  | 'quick_reply_updated'
+  | 'quick_reply_deleted';
 export type AttachmentKind = 'image' | 'video' | 'audio' | 'document';
 
 /**
@@ -97,7 +117,9 @@ export type AuditAction =
   | 'storefront.product_publish'
   | 'storefront.order_paid'
   | 'storefront.order_cancel'
-  | 'storefront.order_fulfilled';
+  | 'storefront.order_fulfilled'
+  | 'storefront.inquiry_status'
+  | 'storefront.inquiry_delete';
 
 export interface AuditEvent {
   id: string;
@@ -210,6 +232,31 @@ export interface ChannelUnread {
 export interface UnreadSummary {
   total: number;
   channels: ChannelUnread[];
+}
+
+export interface StoreMessageEmoji {
+  id: string;
+  storeId: string;
+  emoji: string;
+  label: string;
+  category: EmojiCategory;
+  position: number;
+  createdById: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface StoreQuickReply {
+  id: string;
+  storeId: string;
+  title: string;
+  body: string;
+  position: number;
+  createdById: string;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
 }
 
 export interface User {

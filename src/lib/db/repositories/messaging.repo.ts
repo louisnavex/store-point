@@ -2,7 +2,24 @@
 // Every method takes storeId so callers cannot accidentally cross a tenant boundary.
 
 import { getDB } from '../sqlite';
-import { nowISO, type AttachmentKind, type Channel, type ChannelKind, type ChannelRead, type DirectConversation, type Message, type MessageAcknowledgment, type MessageAudit, type MessageAuditAction, type MessageAttachment, type MessageRevision, type UnreadSummary } from '../../types';
+import {
+  nowISO,
+  type AttachmentKind,
+  type Channel,
+  type ChannelKind,
+  type ChannelRead,
+  type DirectConversation,
+  type EmojiCategory,
+  type Message,
+  type MessageAcknowledgment,
+  type MessageAttachment,
+  type MessageAudit,
+  type MessageAuditAction,
+  type MessageRevision,
+  type StoreMessageEmoji,
+  type StoreQuickReply,
+  type UnreadSummary,
+} from '../../types';
 import { newId } from '../../ids';
 import { writeTx, type OutboxEntry } from './_tx';
 
@@ -113,6 +130,23 @@ function participantOutbox(participant: { channelId: string; storeId: string; us
 function attachmentOutbox(attachment: MessageAttachment) {
   return { op: 'upsert' as const, collection: 'MessageAttachment', docId: attachment.id, payload: attachment };
 }
+function storeEmojiOutbox(row: StoreMessageEmoji, op: 'upsert' | 'soft_delete' = 'upsert') {
+  return { op, collection: 'StoreMessageEmoji', docId: row.id, payload: row };
+}
+function storeQuickReplyOutbox(row: StoreQuickReply, op: 'upsert' | 'soft_delete' = 'upsert') {
+  return { op, collection: 'StoreQuickReply', docId: row.id, payload: row };
+}
+
+const DEFAULT_STORE_QUICK_REPLIES: Array<{ title: string; body: string }> = [
+  { title: 'On it', body: 'On it! 🫡' },
+  { title: 'Order ready', body: 'Order ready ✅' },
+  { title: 'Stock checked', body: 'Stock checked 📦' },
+  { title: 'Assistance needed', body: 'Assistance needed ⚠️' },
+  { title: 'Customer attended', body: 'Customer attended 👍' },
+];
+
+const MAX_STORE_EMOJIS = 60;
+const MAX_STORE_QUICK_REPLIES = 40;
 
 /** Bytes already written to disk; only metadata is persisted here. */
 export interface AttachmentDraft {
@@ -791,5 +825,350 @@ export const messagingRepo = {
     return getDB().prepare<[string, string], RawChannelRead>(
       'SELECT * FROM channel_reads WHERE channelId=? AND userId=?',
     ).get(channelId, userId);
+  },
+
+  // -------------------------------------------------------------------------
+  // Store-scoped custom emojis
+  // -------------------------------------------------------------------------
+
+  listStoreEmojis(storeId: string): StoreMessageEmoji[] {
+    return getDB()
+      .prepare<[string], StoreMessageEmoji>(
+        'SELECT * FROM store_message_emojis WHERE storeId=? AND deletedAt IS NULL ORDER BY position ASC, createdAt ASC',
+      )
+      .all(storeId);
+  },
+
+  createStoreEmoji(
+    storeId: string,
+    input: { emoji: string; label?: string; category?: EmojiCategory; actorId: string },
+  ): StoreMessageEmoji {
+    return writeTx((d) => {
+      assertActiveMember(d, storeId, input.actorId);
+      const emoji = input.emoji.trim();
+      if (!emoji || emoji.length > 12) {
+        throw new Error('Enter a valid emoji (up to 12 characters).');
+      }
+      const label = (input.label ?? '').trim().slice(0, 40);
+      const category: EmojiCategory =
+        input.category === 'quick' || input.category === 'celebrate' || input.category === 'ops'
+          ? input.category
+          : 'ops';
+
+      const existingCount = d
+        .prepare<[string], { count: number }>(
+          'SELECT COUNT(*) AS count FROM store_message_emojis WHERE storeId=? AND deletedAt IS NULL',
+        )
+        .get(storeId)?.count ?? 0;
+      if (existingCount >= MAX_STORE_EMOJIS) {
+        throw new Error(`A store can save up to ${MAX_STORE_EMOJIS} custom emojis.`);
+      }
+
+      const duplicate = d
+        .prepare<[string, string], { id: string }>(
+          'SELECT id FROM store_message_emojis WHERE storeId=? AND emoji=? AND deletedAt IS NULL',
+        )
+        .get(storeId, emoji);
+      if (duplicate) {
+        throw new Error('This emoji is already saved for this store.');
+      }
+
+      const maxPos = d
+        .prepare<[string], { pos: number | null }>(
+          'SELECT MAX(position) AS pos FROM store_message_emojis WHERE storeId=? AND deletedAt IS NULL',
+        )
+        .get(storeId)?.pos ?? -1;
+
+      const now = nowISO();
+      const row: StoreMessageEmoji = {
+        id: newId(),
+        storeId,
+        emoji,
+        label,
+        category,
+        position: maxPos + 1,
+        createdById: input.actorId,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      d.prepare(
+        `INSERT INTO store_message_emojis(id,storeId,emoji,label,category,position,createdById,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        row.id,
+        row.storeId,
+        row.emoji,
+        row.label,
+        row.category,
+        row.position,
+        row.createdById,
+        row.createdAt,
+        row.updatedAt,
+      );
+      const audit = addAudit(d, {
+        storeId,
+        actorId: input.actorId,
+        action: 'emoji_created',
+        metadata: { emojiId: row.id, emoji: row.emoji, category: row.category },
+      });
+      return { result: row, outbox: [storeEmojiOutbox(row), auditOutbox(audit)] };
+    });
+  },
+
+  updateStoreEmoji(
+    storeId: string,
+    emojiId: string,
+    input: { emoji?: string; label?: string; category?: EmojiCategory; actorId: string },
+  ): StoreMessageEmoji | undefined {
+    return writeTx((d) => {
+      assertActiveMember(d, storeId, input.actorId);
+      const cur = d
+        .prepare<[string, string], StoreMessageEmoji>(
+          'SELECT * FROM store_message_emojis WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, emojiId);
+      if (!cur) return { result: undefined, outbox: [] };
+
+      const emoji = input.emoji !== undefined ? input.emoji.trim() : cur.emoji;
+      if (!emoji || emoji.length > 12) {
+        throw new Error('Enter a valid emoji (up to 12 characters).');
+      }
+      if (emoji !== cur.emoji) {
+        const duplicate = d
+          .prepare<[string, string, string], { id: string }>(
+            'SELECT id FROM store_message_emojis WHERE storeId=? AND emoji=? AND id<>? AND deletedAt IS NULL',
+          )
+          .get(storeId, emoji, emojiId);
+        if (duplicate) {
+          throw new Error('This emoji is already saved for this store.');
+        }
+      }
+      const label = input.label !== undefined ? input.label.trim().slice(0, 40) : cur.label;
+      const category: EmojiCategory =
+        input.category === 'quick' || input.category === 'celebrate' || input.category === 'ops'
+          ? input.category
+          : cur.category;
+
+      const updated: StoreMessageEmoji = {
+        ...cur,
+        emoji,
+        label,
+        category,
+        updatedAt: nowISO(),
+      };
+      d.prepare(
+        'UPDATE store_message_emojis SET emoji=?, label=?, category=?, updatedAt=? WHERE storeId=? AND id=?',
+      ).run(updated.emoji, updated.label, updated.category, updated.updatedAt, storeId, emojiId);
+      const audit = addAudit(d, {
+        storeId,
+        actorId: input.actorId,
+        action: 'emoji_updated',
+        metadata: { emojiId: updated.id, emoji: updated.emoji, category: updated.category },
+      });
+      return { result: updated, outbox: [storeEmojiOutbox(updated), auditOutbox(audit)] };
+    });
+  },
+
+  deleteStoreEmoji(storeId: string, emojiId: string, actorId: string): boolean {
+    return writeTx((d) => {
+      assertActiveMember(d, storeId, actorId);
+      const cur = d
+        .prepare<[string, string], StoreMessageEmoji>(
+          'SELECT * FROM store_message_emojis WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, emojiId);
+      if (!cur) return { result: false, outbox: [] };
+      const now = nowISO();
+      const deleted: StoreMessageEmoji = { ...cur, deletedAt: now, updatedAt: now };
+      d.prepare('UPDATE store_message_emojis SET deletedAt=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        now,
+        now,
+        storeId,
+        emojiId,
+      );
+      const audit = addAudit(d, {
+        storeId,
+        actorId,
+        action: 'emoji_deleted',
+        metadata: { emojiId: cur.id, emoji: cur.emoji },
+      });
+      return {
+        result: true,
+        outbox: [storeEmojiOutbox(deleted, 'soft_delete'), auditOutbox(audit)],
+      };
+    });
+  },
+
+  // -------------------------------------------------------------------------
+  // Store-scoped quick responses
+  // -------------------------------------------------------------------------
+
+  ensureDefaultQuickReplies(storeId: string, createdById: string): StoreQuickReply[] {
+    const existingAny = getDB()
+      .prepare<[string], { count: number }>('SELECT COUNT(*) AS count FROM store_quick_replies WHERE storeId=?')
+      .get(storeId)?.count ?? 0;
+    if (existingAny === 0) {
+      writeTx((d) => {
+        const recheck = d
+          .prepare<[string], { count: number }>('SELECT COUNT(*) AS count FROM store_quick_replies WHERE storeId=?')
+          .get(storeId)?.count ?? 0;
+        if (recheck > 0) return { result: null, outbox: [] };
+        const now = nowISO();
+        const outbox: OutboxEntry[] = [];
+        DEFAULT_STORE_QUICK_REPLIES.forEach((item, index) => {
+          const row: StoreQuickReply = {
+            id: newId(),
+            storeId,
+            title: item.title,
+            body: item.body,
+            position: index,
+            createdById,
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          };
+          d.prepare(
+            `INSERT INTO store_quick_replies(id,storeId,title,body,position,createdById,createdAt,updatedAt)
+             VALUES(?,?,?,?,?,?,?,?)`,
+          ).run(row.id, row.storeId, row.title, row.body, row.position, row.createdById, row.createdAt, row.updatedAt);
+          outbox.push(storeQuickReplyOutbox(row));
+        });
+        return { result: null, outbox };
+      });
+    }
+    return this.listQuickReplies(storeId);
+  },
+
+  listQuickReplies(storeId: string): StoreQuickReply[] {
+    return getDB()
+      .prepare<[string], StoreQuickReply>(
+        'SELECT * FROM store_quick_replies WHERE storeId=? AND deletedAt IS NULL ORDER BY position ASC, createdAt ASC',
+      )
+      .all(storeId);
+  },
+
+  createQuickReply(
+    storeId: string,
+    input: { title: string; body: string; actorId: string },
+  ): StoreQuickReply {
+    return writeTx((d) => {
+      assertActiveMember(d, storeId, input.actorId);
+      const title = input.title.trim().slice(0, 60);
+      const body = input.body.trim().slice(0, 500);
+      if (!title) throw new Error('Quick response label is required.');
+      if (!body) throw new Error('Quick response message is required.');
+
+      const existingCount = d
+        .prepare<[string], { count: number }>(
+          'SELECT COUNT(*) AS count FROM store_quick_replies WHERE storeId=? AND deletedAt IS NULL',
+        )
+        .get(storeId)?.count ?? 0;
+      if (existingCount >= MAX_STORE_QUICK_REPLIES) {
+        throw new Error(`A store can save up to ${MAX_STORE_QUICK_REPLIES} quick responses.`);
+      }
+
+      const maxPos = d
+        .prepare<[string], { pos: number | null }>(
+          'SELECT MAX(position) AS pos FROM store_quick_replies WHERE storeId=? AND deletedAt IS NULL',
+        )
+        .get(storeId)?.pos ?? -1;
+
+      const now = nowISO();
+      const row: StoreQuickReply = {
+        id: newId(),
+        storeId,
+        title,
+        body,
+        position: maxPos + 1,
+        createdById: input.actorId,
+        createdAt: now,
+        updatedAt: now,
+        deletedAt: null,
+      };
+      d.prepare(
+        `INSERT INTO store_quick_replies(id,storeId,title,body,position,createdById,createdAt,updatedAt)
+         VALUES(?,?,?,?,?,?,?,?)`,
+      ).run(row.id, row.storeId, row.title, row.body, row.position, row.createdById, row.createdAt, row.updatedAt);
+      const audit = addAudit(d, {
+        storeId,
+        actorId: input.actorId,
+        action: 'quick_reply_created',
+        metadata: { quickReplyId: row.id, title: row.title },
+      });
+      return { result: row, outbox: [storeQuickReplyOutbox(row), auditOutbox(audit)] };
+    });
+  },
+
+  updateQuickReply(
+    storeId: string,
+    replyId: string,
+    input: { title: string; body: string; actorId: string },
+  ): StoreQuickReply | undefined {
+    return writeTx((d) => {
+      assertActiveMember(d, storeId, input.actorId);
+      const cur = d
+        .prepare<[string, string], StoreQuickReply>(
+          'SELECT * FROM store_quick_replies WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, replyId);
+      if (!cur) return { result: undefined, outbox: [] };
+
+      const title = input.title.trim().slice(0, 60);
+      const body = input.body.trim().slice(0, 500);
+      if (!title) throw new Error('Quick response label is required.');
+      if (!body) throw new Error('Quick response message is required.');
+
+      const updated: StoreQuickReply = {
+        ...cur,
+        title,
+        body,
+        updatedAt: nowISO(),
+      };
+      d.prepare('UPDATE store_quick_replies SET title=?, body=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        updated.title,
+        updated.body,
+        updated.updatedAt,
+        storeId,
+        replyId,
+      );
+      const audit = addAudit(d, {
+        storeId,
+        actorId: input.actorId,
+        action: 'quick_reply_updated',
+        metadata: { quickReplyId: updated.id, title: updated.title },
+      });
+      return { result: updated, outbox: [storeQuickReplyOutbox(updated), auditOutbox(audit)] };
+    });
+  },
+
+  deleteQuickReply(storeId: string, replyId: string, actorId: string): boolean {
+    return writeTx((d) => {
+      assertActiveMember(d, storeId, actorId);
+      const cur = d
+        .prepare<[string, string], StoreQuickReply>(
+          'SELECT * FROM store_quick_replies WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, replyId);
+      if (!cur) return { result: false, outbox: [] };
+      const now = nowISO();
+      const deleted: StoreQuickReply = { ...cur, deletedAt: now, updatedAt: now };
+      d.prepare('UPDATE store_quick_replies SET deletedAt=?, updatedAt=? WHERE storeId=? AND id=?').run(
+        now,
+        now,
+        storeId,
+        replyId,
+      );
+      const audit = addAudit(d, {
+        storeId,
+        actorId,
+        action: 'quick_reply_deleted',
+        metadata: { quickReplyId: cur.id, title: cur.title },
+      });
+      return {
+        result: true,
+        outbox: [storeQuickReplyOutbox(deleted, 'soft_delete'), auditOutbox(audit)],
+      };
+    });
   },
 };

@@ -15,6 +15,7 @@ export function DomainVerificationPanel({
   token,
   verifiedAt,
   lastCheckedAt,
+  canManage = true,
 }: {
   storeId: string;
   domain: string | null;
@@ -22,6 +23,7 @@ export function DomainVerificationPanel({
   token: string;
   verifiedAt: string | null;
   lastCheckedAt: string | null;
+  canManage?: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = React.useState(false);
@@ -108,10 +110,12 @@ export function DomainVerificationPanel({
       </ol>
 
       <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" onClick={verify} disabled={busy}>
-          <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
-          {busy ? 'Checking DNS…' : 'Check DNS now'}
-        </Button>
+        {canManage ? (
+          <Button type="button" onClick={verify} disabled={busy}>
+            <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
+            {busy ? 'Checking DNS…' : 'Check DNS now'}
+          </Button>
+        ) : null}
         {verifiedAt ? (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <ShieldCheck className="h-3.5 w-3.5" /> Verified {new Date(verifiedAt).toLocaleString()}

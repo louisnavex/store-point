@@ -16,6 +16,7 @@ type ActionResult = { ok: true } | { error: string };
 async function authorize(
   storeId: string,
   permission: PermissionKey,
+  deniedMessage = 'You do not have permission for this storefront action.',
 ): Promise<{ error: string } | { session: IronSession<SessionData>; roles: Role[] }> {
   const session = await requireUser();
   if (!session.userId) return { error: 'Unauthorized' };
@@ -24,7 +25,7 @@ async function authorize(
   }
   const roles = await activeRolesFor(session, storeId);
   if (!roles) return { error: 'Not a member of this store.' };
-  if (!can(roles, permission)) return { error: 'You do not have permission for storefront settings.' };
+  if (!can(roles, permission)) return { error: deniedMessage };
   return { session, roles };
 }
 
@@ -219,7 +220,11 @@ export async function saveStorefrontProduct(
   productId: string,
   input: { onlinePriceCents: number | null; onlineCompareAtCents?: number | null; images: string[] },
 ): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontProductsManage,
+    'You do not have permission to manage storefront products.',
+  );
   if ('error' in auth) return { error: auth.error };
   const imageSchema = z
     .string()
@@ -277,7 +282,11 @@ export async function fulfillStorefrontOrder(
   orderId: string,
   input: { trackingNumber?: string; trackingUrl?: string },
 ): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontOrdersManage,
+    'You do not have permission to fulfill storefront orders.',
+  );
   if ('error' in auth) return { error: auth.error };
   const parsed = z
     .object({
@@ -331,7 +340,11 @@ export async function setProductOnline(
   productId: string,
   published: boolean,
 ): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontProductsManage,
+    'You do not have permission to publish or hide storefront products.',
+  );
   if ('error' in auth) return { error: auth.error };
   const parsed = z
     .object({ productId: z.string().min(1), published: z.boolean() })
@@ -362,7 +375,11 @@ export async function setProductFeatured(
   productId: string,
   featured: boolean,
 ): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontProductsManage,
+    'You do not have permission to feature storefront products.',
+  );
   if ('error' in auth) return { error: auth.error };
   const parsed = z
     .object({ productId: z.string().min(1), featured: z.boolean() })
@@ -389,7 +406,11 @@ export async function setProductFeatured(
 }
 
 export async function markStorefrontOrderPaid(storeId: string, orderId: string): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontOrdersManage,
+    'You do not have permission to confirm storefront order payments.',
+  );
   if ('error' in auth) return { error: auth.error };
   const parsed = z.string().min(1).safeParse(orderId);
   if (!parsed.success) return { error: 'Missing order.' };
@@ -418,7 +439,11 @@ export async function markStorefrontOrderPaid(storeId: string, orderId: string):
 }
 
 export async function cancelStorefrontOrder(storeId: string, orderId: string): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontOrdersManage,
+    'You do not have permission to cancel storefront orders.',
+  );
   if ('error' in auth) return { error: auth.error };
   const parsed = z.string().min(1).safeParse(orderId);
   if (!parsed.success) return { error: 'Missing order.' };
@@ -452,7 +477,11 @@ export async function createStorefrontCoupon(
     expiresAt?: string | null;
   },
 ): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontPromotionsManage,
+    'You do not have permission to create storefront promo codes.',
+  );
   if ('error' in auth) return { error: auth.error };
   const parsed = z
     .object({
@@ -514,7 +543,11 @@ export async function toggleStorefrontCoupon(
   couponId: string,
   active: boolean,
 ): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontPromotionsManage,
+    'You do not have permission to update storefront promo codes.',
+  );
   if ('error' in auth) return { error: auth.error };
   const parsed = z.object({ couponId: z.string().min(1), active: z.boolean() }).safeParse({ couponId, active });
   if (!parsed.success) return { error: 'Invalid promo code.' };
@@ -534,7 +567,11 @@ export async function toggleStorefrontCoupon(
 }
 
 export async function deleteStorefrontCoupon(storeId: string, couponId: string): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontPromotionsManage,
+    'You do not have permission to delete storefront promo codes.',
+  );
   if ('error' in auth) return { error: auth.error };
   const parsed = z.string().min(1).safeParse(couponId);
   if (!parsed.success) return { error: 'Missing promo code.' };
@@ -558,7 +595,11 @@ export async function updateContactStatusAction(
   contactId: string,
   status: 'unread' | 'read' | 'replied',
 ): Promise<ActionResult> {
-  const auth = await authorize(storeId, Permission.StorefrontManage);
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontInquiriesManage,
+    'You do not have permission to update customer inquiries.',
+  );
   if ('error' in auth) return { error: auth.error };
   const parsedId = z.string().min(1).safeParse(contactId);
   const parsedStatus = z.enum(['unread', 'read', 'replied']).safeParse(status);
@@ -571,10 +612,43 @@ export async function updateContactStatusAction(
       storeId,
       actorId: auth.session.userId,
       actorEmail: auth.session.email ?? null,
-      action: 'storefront.settings',
+      action: 'storefront.inquiry_status',
       entityType: 'StorefrontContact',
       entityId: updated.id,
       metadata: { status: updated.status },
+    });
+    refreshStorefront();
+    return { ok: true };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function deleteContactAction(storeId: string, contactId: string): Promise<ActionResult> {
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontInquiriesDelete,
+    'You do not have permission to delete customer inquiries.',
+  );
+  if ('error' in auth) return { error: auth.error };
+  const parsedId = z.string().min(1).safeParse(contactId);
+  if (!parsedId.success) return { error: 'Invalid inquiry.' };
+
+  try {
+    const deleted = storefrontRepo.deleteContact(storeId, parsedId.data);
+    if (!deleted) return { error: 'Inquiry not found.' };
+    auditRepo.record({
+      storeId,
+      actorId: auth.session.userId,
+      actorEmail: auth.session.email ?? null,
+      action: 'storefront.inquiry_delete',
+      entityType: 'StorefrontContact',
+      entityId: deleted.id,
+      metadata: {
+        customerEmail: deleted.customerEmail,
+        subject: deleted.subject,
+        status: deleted.status,
+      },
     });
     refreshStorefront();
     return { ok: true };

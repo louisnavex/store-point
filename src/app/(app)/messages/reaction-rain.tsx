@@ -183,9 +183,18 @@ export function useWorkspaceRain(containerHeightRef?: React.RefObject<number>) {
  */
 const CELEBRATION_REGEX = /(🎉|🥳|🔥|❤️|🚀|👏|🍾|🎊|💯|🤩|✨|🍻|🙌|🏆|💖|🎈|👍|✅|🙏|⭐|📦|💰|⚡|🫡|🤝)/u;
 
-export function getCelebrationEmoji(text: string): string | null {
+export function getCelebrationEmoji(text: string, customEmojis: string[] = []): string | null {
   const match = text.match(CELEBRATION_REGEX);
-  return match ? match[1] : null;
+  if (match) return match[1];
+  if (customEmojis.length === 0) return null;
+  const sorted = [...customEmojis]
+    .map((emoji) => emoji.trim())
+    .filter((emoji) => emoji.length > 0)
+    .sort((a, b) => b.length - a.length);
+  for (const emoji of sorted) {
+    if (text.includes(emoji)) return emoji;
+  }
+  return null;
 }
 
 export interface ReactionRainController {

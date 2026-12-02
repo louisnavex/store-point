@@ -7,7 +7,7 @@ import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
 import { storefrontRepo } from '@/lib/db/repositories/storefront.repo';
 import { ALLOWED_STOREFRONT_IMAGE_MIME, mediaRepo } from '@/lib/db/repositories/media.repo';
-import { canAny, Permission, rolesOf } from '@/lib/rbac';
+import { can, canAny, Permission, rolesOf } from '@/lib/rbac';
 import { deleteAttachmentBytes, readAttachmentBytes, safeFileName } from '@/lib/messaging/attachments';
 import type { Role } from '@/lib/types';
 
@@ -77,11 +77,19 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
   const roles: Role[] = root ? ['ROOT_ADMIN'] : rolesOf(membership);
-  if (!canAny(roles, [Permission.ProductsWrite, Permission.StorefrontManage])) {
+  const { id } = await params;
+  const target = mediaRepo.byIdForStore(storeId, id);
+  if (!target) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  }
+  const allowed =
+    target.ownerType === 'product'
+      ? canAny(roles, [Permission.ProductsWrite, Permission.StorefrontProductsManage, Permission.StorefrontManage])
+      : can(roles, Permission.StorefrontManage);
+  if (!allowed) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  const { id } = await params;
   const removed = mediaRepo.softDelete(storeId, id);
   if (!removed) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });

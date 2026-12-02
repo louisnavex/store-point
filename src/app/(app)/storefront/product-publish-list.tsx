@@ -22,9 +22,11 @@ function hasImages(rawJson: string): boolean {
 export function ProductPublishList({
   storeId,
   products,
+  canManage = true,
 }: {
   storeId: string;
   products: StorefrontProductRowData[];
+  canManage?: boolean;
 }) {
   const router = useRouter();
   const [state, setState] = React.useState<Record<string, boolean>>(() =>
@@ -144,9 +146,10 @@ export function ProductPublishList({
               key={product.id}
               storeId={storeId}
               product={product}
+              canManage={canManage}
               published={state[product.id] ?? false}
               toggleBusy={busyId === product.id}
-              onTogglePublished={(next) => toggle(product, next)}
+              onTogglePublished={canManage ? (next) => toggle(product, next) : undefined}
             />
           ))}
         </ul>

@@ -74,12 +74,31 @@ async function main() {
     // --- RBAC matrix ------------------------------------------------------
     assert(can(['ROOT_ADMIN'], Permission.StorefrontRead), 'root must read storefronts');
     assert(can(['ROOT_ADMIN'], Permission.StorefrontManage), 'root must manage storefronts');
+    assert(can(['ROOT_ADMIN'], Permission.StorefrontInquiriesDelete), 'root must delete inquiries');
     assert(can(['MANAGER'], Permission.StorefrontRead), 'managers must read storefronts');
     assert(can(['MANAGER'], Permission.StorefrontManage), 'managers must manage storefronts');
+    assert(can(['MANAGER'], Permission.StorefrontProductsManage), 'managers must manage storefront products');
+    assert(can(['MANAGER'], Permission.StorefrontOrdersManage), 'managers must manage storefront orders');
+    assert(can(['MANAGER'], Permission.StorefrontPromotionsManage), 'managers must manage storefront promotions');
+    assert(can(['MANAGER'], Permission.StorefrontInquiriesRead), 'managers must read storefront inquiries');
+    assert(can(['MANAGER'], Permission.StorefrontInquiriesManage), 'managers must triage storefront inquiries');
+    assert(can(['MANAGER'], Permission.StorefrontInquiriesDelete), 'managers must delete storefront inquiries');
+
     for (const role of ['INVENTORY', 'SALES_AGENT', 'VIEWER'] as const) {
       assert(!can([role], Permission.StorefrontRead), `${role} must not read storefront settings`);
       assert(!can([role], Permission.StorefrontManage), `${role} must not change storefront settings`);
+      assert(!can([role], Permission.StorefrontPromotionsManage), `${role} must not manage promotions`);
+      assert(!can([role], Permission.StorefrontInquiriesDelete), `${role} must not delete customer inquiries`);
     }
+
+    assert(can(['INVENTORY'], Permission.StorefrontProductsManage), 'inventory staff should manage online catalogue listings');
+    assert(!can(['INVENTORY'], Permission.StorefrontOrdersManage), 'inventory staff must not manage orders');
+    assert(!can(['INVENTORY'], Permission.StorefrontInquiriesRead), 'inventory staff must not read inquiries');
+
+    assert(can(['SALES_AGENT'], Permission.StorefrontOrdersManage), 'sales agents must process online orders');
+    assert(can(['SALES_AGENT'], Permission.StorefrontInquiriesRead), 'sales agents must read customer inquiries');
+    assert(can(['SALES_AGENT'], Permission.StorefrontInquiriesManage), 'sales agents must triage customer inquiries');
+    assert(!can(['SALES_AGENT'], Permission.StorefrontProductsManage), 'sales agents must not alter storefront listings');
 
     // --- Fixtures ---------------------------------------------------------
     const manager = await usersRepo.create({
@@ -680,6 +699,31 @@ async function main() {
       'analytics revenue should sum paid order totals',
     );
 
+    // --- Customer inquiries create / triage / soft-delete ----------------
+    const inquiry = storefrontRepo.createContact({
+      storeId: store.id,
+      storefrontId: storefront.id,
+      customerName: 'Sam Shopper',
+      customerEmail: 'sam@example.com',
+      customerPhone: '+15551234',
+      subject: 'Bulk quote',
+      message: 'Do you offer volume pricing?',
+    });
+    assert(inquiry.status === 'unread', 'new customer inquiries should start unread');
+    assert(storefrontRepo.listContacts(store.id).some((c) => c.id === inquiry.id), 'new inquiry should list in store inbox');
+    const updatedInquiry = storefrontRepo.updateContactStatus(store.id, inquiry.id, 'replied');
+    assert(updatedInquiry?.status === 'replied', 'inquiry status should update to replied');
+    assert(
+      storefrontRepo.deleteContact(storeB.id, inquiry.id) === undefined,
+      'other stores must not delete another store inquiry',
+    );
+    const deletedInquiry = storefrontRepo.deleteContact(store.id, inquiry.id);
+    assert(!!deletedInquiry?.deletedAt, 'deleteContact should soft-delete inquiry');
+    assert(
+      !storefrontRepo.listContacts(store.id).some((c) => c.id === inquiry.id),
+      'soft-deleted inquiries must disappear from the inbox',
+    );
+
     // --- Outbox + settings persistence -----------------------------------
     const collections = new Set(
       (getDB().prepare<[], { collection: string }>('SELECT DISTINCT collection FROM outbox').all() as Array<{ collection: string }>)
@@ -690,6 +734,7 @@ async function main() {
       'StorefrontOrder',
       'StorefrontOrderItem',
       'StorefrontCoupon',
+      'StorefrontContact',
       'Customer',
       'MediaAsset',
       'Product',

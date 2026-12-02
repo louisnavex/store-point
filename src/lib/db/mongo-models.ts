@@ -679,6 +679,37 @@ const StockTransferItemSchema = new Schema(
   { _id: false, versionKey: false, strict: false },
 );
 
+const StoreMessageEmojiSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    emoji: { type: String, required: true },
+    label: { type: String, default: '' },
+    category: { type: String, default: 'ops' },
+    position: { type: Number, default: 0 },
+    createdById: { type: String, required: true },
+    createdAt: ts,
+    updatedAt: ts,
+    deletedAt: String,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const StoreQuickReplySchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    title: { type: String, required: true },
+    body: { type: String, required: true },
+    position: { type: Number, default: 0 },
+    createdById: { type: String, required: true },
+    createdAt: ts,
+    updatedAt: ts,
+    deletedAt: String,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
 // reuse same collection name so duplicate model registration errors don't fire
 export const M = {
   User: mongoose.models.User || mongoose.model('User', UserSchema),
@@ -691,6 +722,8 @@ export const M = {
   MessageAcknowledgment: mongoose.models.MessageAcknowledgment || mongoose.model('MessageAcknowledgment', MessageAcknowledgmentSchema),
   MessageAudit: mongoose.models.MessageAudit || mongoose.model('MessageAudit', MessageAuditSchema),
   MessageAttachment: mongoose.models.MessageAttachment || mongoose.model('MessageAttachment', MessageAttachmentSchema),
+  StoreMessageEmoji: mongoose.models.StoreMessageEmoji || mongoose.model('StoreMessageEmoji', StoreMessageEmojiSchema),
+  StoreQuickReply: mongoose.models.StoreQuickReply || mongoose.model('StoreQuickReply', StoreQuickReplySchema),
   InventoryAudit: mongoose.models.InventoryAudit || mongoose.model('InventoryAudit', InventoryAuditSchema),
   AuditEvent: mongoose.models.AuditEvent || mongoose.model('AuditEvent', AuditEventSchema),
   GlobalAnnouncement: mongoose.models.GlobalAnnouncement || mongoose.model('GlobalAnnouncement', GlobalAnnouncementSchema),
