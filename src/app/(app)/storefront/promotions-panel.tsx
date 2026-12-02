@@ -10,6 +10,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { FormLabel } from '@/components/ui/label';
 import { SelectInput } from '@/components/ui/select';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { Check, Copy, Plus, Tag, Trash2 } from 'lucide-react';
 import type { StorefrontCoupon } from '@/lib/types';
 import { formatMoney } from '@/lib/utils';
@@ -41,6 +42,7 @@ export function PromotionsPanel({
   const [busy, setBusy] = React.useState(false);
   const [rowBusyId, setRowBusyId] = React.useState<string | null>(null);
   const [copiedId, setCopiedId] = React.useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = React.useState<StorefrontCoupon | null>(null);
 
   async function onCopyCode(coupon: StorefrontCoupon) {
     try {
@@ -106,8 +108,9 @@ export function PromotionsPanel({
     router.refresh();
   }
 
-  async function onDelete(coupon: StorefrontCoupon) {
-    if (!confirm(`Delete promo code "${coupon.code}"? Past orders will keep their snapshot.`)) return;
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    const coupon = pendingDelete;
     setRowBusyId(coupon.id);
     const result = await deleteStorefrontCoupon(storeId, coupon.id);
     setRowBusyId(null);
@@ -115,6 +118,7 @@ export function PromotionsPanel({
       toast.error(result.error);
       return;
     }
+    setPendingDelete(null);
     toast.success(`${coupon.code} deleted`);
     router.refresh();
   }
@@ -294,7 +298,7 @@ export function PromotionsPanel({
                             variant="ghost"
                             className="text-destructive"
                             disabled={rowBusyId === coupon.id}
-                            onClick={() => onDelete(coupon)}
+                            onClick={() => setPendingDelete(coupon)}
                             aria-label={`Delete ${coupon.code}`}
                           >
                             <Trash2 className="h-4 w-4" />
@@ -309,6 +313,19 @@ export function PromotionsPanel({
           )}
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+        title={pendingDelete ? `Delete promo code "${pendingDelete.code}"?` : 'Delete promo code?'}
+        description="Past orders and receipts will keep their recorded discount snapshot."
+        confirmLabel="Delete code"
+        variant="destructive"
+        busy={Boolean(pendingDelete && rowBusyId === pendingDelete.id)}
+        onConfirm={confirmDelete}
+      />
     </div>
   );
 }

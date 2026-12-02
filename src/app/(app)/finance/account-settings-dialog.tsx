@@ -17,6 +17,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { FINANCE_ACCOUNT_KINDS } from '@/lib/finance-meta';
 import { archiveFinanceAccount, updateFinanceAccount } from './actions';
 
@@ -44,6 +45,7 @@ export function AccountSettingsDialog({
   const [note, setNote] = useState(account.note);
   const [saving, setSaving] = useState(false);
   const [archiving, setArchiving] = useState(false);
+  const [confirmArchiveOpen, setConfirmArchiveOpen] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -67,9 +69,6 @@ export function AccountSettingsDialog({
   }
 
   async function archive() {
-    if (!window.confirm(`Archive "${account.name}"? It must have a zero balance and no active payment routing.`)) {
-      return;
-    }
     setArchiving(true);
     const result = await archiveFinanceAccount(storeId, account.id);
     setArchiving(false);
@@ -77,6 +76,7 @@ export function AccountSettingsDialog({
       toast.error(result.error);
       return;
     }
+    setConfirmArchiveOpen(false);
     toast.success('Account archived');
     setOpen(false);
     router.push('/finance');
@@ -131,7 +131,7 @@ export function AccountSettingsDialog({
               type="button"
               variant="ghost"
               className="text-destructive"
-              onClick={archive}
+              onClick={() => setConfirmArchiveOpen(true)}
               disabled={archiving}
             >
               <Archive className="h-4 w-4" /> {archiving ? 'Archiving…' : 'Archive account'}
@@ -147,6 +147,16 @@ export function AccountSettingsDialog({
           </div>
         </form>
       </DialogContent>
+      <ConfirmDialog
+        open={confirmArchiveOpen}
+        onOpenChange={setConfirmArchiveOpen}
+        title={`Archive "${account.name}"?`}
+        description="This account must have a zero balance and no active payment routing. Ledger history remains preserved."
+        confirmLabel="Archive account"
+        variant="destructive"
+        busy={archiving}
+        onConfirm={archive}
+      />
     </Dialog>
   );
 }

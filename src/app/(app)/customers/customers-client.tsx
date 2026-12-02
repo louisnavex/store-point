@@ -29,6 +29,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { FormLabel } from '@/components/ui/label';
@@ -59,6 +60,8 @@ export function CustomersClient({
   const [segment, setSegment] = useState<'all' | 'repeat' | 'new'>('all');
   const [selected, setSelected] = useState<CustomerWithStats | null>(null);
   const [editing, setEditing] = useState<CustomerWithStats | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<CustomerWithStats | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -82,13 +85,17 @@ export function CustomersClient({
   const repeatCount = useMemo(() => customers.filter((c) => c.orderCount >= 2).length, [customers]);
   const noOrderCount = useMemo(() => customers.filter((c) => c.orderCount === 0).length, [customers]);
 
-  async function onDelete(customer: CustomerWithStats) {
-    if (!window.confirm(`Remove ${customer.name} from active customers? Past sales receipts remain intact.`)) return;
+  async function confirmDelete() {
+    if (!pendingDelete) return;
+    const customer = pendingDelete;
+    setDeleting(true);
     const res = await deleteCustomer(customer.id);
+    setDeleting(false);
     if (!res.ok) {
       toast.error(res.error);
       return;
     }
+    setPendingDelete(null);
     toast.success(`${customer.name} removed`);
     if (selected?.id === customer.id) setSelected(null);
     router.refresh();
@@ -246,7 +253,7 @@ export function CustomersClient({
                           variant="ghost"
                           size="icon"
                           className="h-10 w-10 text-muted-foreground hover:text-destructive"
-                          onClick={() => void onDelete(c)}
+                          onClick={() => setPendingDelete(c)}
                           aria-label={`Remove ${c.name}`}
                         >
                           <Trash2 className="h-4 w-4" />
@@ -323,7 +330,7 @@ export function CustomersClient({
                                 variant="ghost"
                                 size="icon"
                                 className="h-8 w-8 text-muted-foreground hover:text-destructive"
-                                onClick={() => void onDelete(c)}
+                                onClick={() => setPendingDelete(c)}
                                 aria-label={`Remove ${c.name}`}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -457,6 +464,20 @@ export function CustomersClient({
           setEditing(null);
           router.refresh();
         }}
+      />
+
+      {/* Confirm Customer Removal Dialog */}
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+        title={pendingDelete ? `Remove ${pendingDelete.name}?` : 'Remove customer?'}
+        description="This customer will be removed from active customers. Past sales receipts and financial history remain intact."
+        confirmLabel="Remove customer"
+        variant="destructive"
+        busy={deleting}
+        onConfirm={confirmDelete}
       />
     </div>
   );

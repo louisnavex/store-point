@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Ban, Send } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { cancelPurchaseOrder, placePurchaseOrder } from './actions';
 
 export function PlaceOrderButton({ storeId, orderId }: { storeId: string; orderId: string }) {
@@ -32,10 +33,10 @@ export function PlaceOrderButton({ storeId, orderId }: { storeId: string; orderI
 
 export function CancelOrderButton({ storeId, orderId }: { storeId: string; orderId: string }) {
   const router = useRouter();
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [working, setWorking] = useState(false);
 
   async function cancel() {
-    if (!window.confirm('Cancel this purchase order? This cannot be undone.')) return;
     setWorking(true);
     const result = await cancelPurchaseOrder(storeId, orderId);
     setWorking(false);
@@ -43,13 +44,27 @@ export function CancelOrderButton({ storeId, orderId }: { storeId: string; order
       toast.error(result.error);
       return;
     }
+    setConfirmOpen(false);
     toast.success('Purchase order cancelled');
     router.refresh();
   }
 
   return (
-    <Button variant="ghost" onClick={cancel} disabled={working}>
-      <Ban className="h-4 w-4" /> {working ? 'Cancelling…' : 'Cancel order'}
-    </Button>
+    <>
+      <Button variant="ghost" onClick={() => setConfirmOpen(true)} disabled={working}>
+        <Ban className="h-4 w-4" /> {working ? 'Cancelling…' : 'Cancel order'}
+      </Button>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title="Cancel this purchase order?"
+        description="This purchase order will be marked cancelled and cannot be reopened."
+        confirmLabel="Cancel order"
+        cancelLabel="Keep order"
+        variant="destructive"
+        busy={working}
+        onConfirm={cancel}
+      />
+    </>
   );
 }

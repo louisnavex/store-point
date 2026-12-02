@@ -1,11 +1,12 @@
 'use client';
 
 import * as React from 'react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   Archive,
+  ArrowDown,
   Bell,
   Check,
   CheckCheck,
@@ -30,6 +31,7 @@ import {
   SmilePlus,
   Sparkles,
   Trash2,
+  Upload,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -48,6 +50,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -156,6 +159,11 @@ function shortTime(iso: string | null | undefined): string {
   return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
 }
 
+type ConfirmRequest =
+  | { kind: 'delete-message'; messageId: string; isReply?: boolean }
+  | { kind: 'archive-channel'; channel: Channel }
+  | { kind: 'delete-attachment'; attachmentId: string };
+
 export function MessagingWorkspace({
   channels,
   channelPreviews = {},
@@ -198,14 +206,22 @@ export function MessagingWorkspace({
   const router = useRouter();
   const selectedChannel = selectedDirect?.channel ?? channels.find((channel) => channel.id === selectedChannelId) ?? channels[0];
   const [search, setSearch] = useState(query);
+  const [roomFilter, setRoomFilter] = useState('');
   const [mobileSearchOpen, setMobileSearchOpen] = useState(Boolean(query));
   const [replyTo, setReplyTo] = useState<MessageView | null>(null);
   const [editing, setEditing] = useState<MessageView | null>(null);
   const [messageFilter, setMessageFilter] = useState<'all' | 'pinned' | 'media'>('all');
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [pinnedModalOpen, setPinnedModalOpen] = useState(false);
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepthRef = useRef(0);
   const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const messageScrollRef = useRef<HTMLDivElement>(null);
   const composerFocusRef = useRef<(() => void) | null>(null);
+  const composerAddFilesRef = useRef<((files: FileList | File[]) => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const prevChannelRef = useRef<string | null>(null);
 
@@ -213,13 +229,13 @@ export function MessagingWorkspace({
   const containerHeightRef = useRef<number>(650);
   const { drops: workspaceDrops, triggerRain: triggerWorkspaceRain } = useWorkspaceRain(containerHeightRef);
 
-  function refreshSoon() {
+  const refreshSoon = useCallback(() => {
     if (refreshTimer.current) return;
     refreshTimer.current = setTimeout(() => {
       refreshTimer.current = null;
       router.refresh();
     }, 250);
-  }
+  }, [router]);
 
   useEffect(() => {
     return () => {
@@ -275,14 +291,33 @@ export function MessagingWorkspace({
     const channelChanged = prevChannelRef.current !== selectedChannelId;
     prevChannelRef.current = selectedChannelId;
     if (channelChanged) {
+      setShowScrollBottom(false);
       if (el && el.scrollHeight > el.clientHeight + 4) el.scrollTop = el.scrollHeight;
       else bottomRef.current?.scrollIntoView({ block: 'nearest' });
       return;
     }
     if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) {
       el.scrollTop = el.scrollHeight;
+      setShowScrollBottom(false);
     }
-  });
+  }, [selectedChannelId, messages.length]);
+
+  function handleMessageListScroll() {
+    const el = messageScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollBottom(distanceFromBottom > 220);
+  }
+
+  function scrollToLatest() {
+    const el = messageScrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    } else {
+      bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+    setShowScrollBottom(false);
+  }
 
   function chooseChannel(channelId: string) {
     setMobileDrawerOpen(false);
@@ -306,29 +341,47 @@ export function MessagingWorkspace({
     else chooseChannel(selectedChannelId);
   }
 
-  async function run(action: Promise<{ ok: boolean; error?: string }>, success?: string) {
-    const result = await action;
-    if (!result.ok) toast.error(result.error ?? 'Something went wrong.');
-    else if (success) toast.success(success);
-    router.refresh();
-  }
-
-  async function onDelete(message: MessageView) {
-    if (!window.confirm('Delete this message? It will be retained in the audit trail.')) return;
-    await run(deleteMessage(message.message.id), 'Message deleted');
-  }
-
-  async function onArchiveChannel(channel: Channel) {
-    if (!window.confirm(`Archive #${channel.name}? Existing messages remain in the audit log.`)) return;
-    const result = await deleteChannel(channel.id);
-    if (!result.ok) {
-      toast.error(result.error);
-      return;
+  async function executeConfirm() {
+    if (!confirmRequest) return;
+    setConfirmBusy(true);
+    try {
+      if (confirmRequest.kind === 'delete-message') {
+        const result = await deleteMessage(confirmRequest.messageId);
+        if (!result.ok) {
+          toast.error(result.error ?? 'Could not delete message.');
+          return;
+        }
+        setConfirmRequest(null);
+        toast.success(confirmRequest.isReply ? 'Reply deleted' : 'Message deleted');
+        router.refresh();
+        return;
+      }
+      if (confirmRequest.kind === 'delete-attachment') {
+        const result = await deleteAttachment(confirmRequest.attachmentId);
+        if (!result.ok) {
+          toast.error(result.error ?? 'Could not remove attachment.');
+          return;
+        }
+        setConfirmRequest(null);
+        toast.success('Attachment removed');
+        refreshSoon();
+        return;
+      }
+      if (confirmRequest.kind === 'archive-channel') {
+        const result = await deleteChannel(confirmRequest.channel.id);
+        if (!result.ok) {
+          toast.error(result.error ?? 'Could not archive channel.');
+          return;
+        }
+        setConfirmRequest(null);
+        toast.success(`#${confirmRequest.channel.name} archived`);
+        const fallback = channels.find((c) => c.id !== confirmRequest.channel.id);
+        if (fallback) chooseChannel(fallback.id);
+        else router.refresh();
+      }
+    } finally {
+      setConfirmBusy(false);
     }
-    toast.success(`#${channel.name} archived`);
-    const fallback = channels.find((c) => c.id !== channel.id);
-    if (fallback) chooseChannel(fallback.id);
-    else router.refresh();
   }
 
   // Filter messages
@@ -387,8 +440,34 @@ export function MessagingWorkspace({
     return groups;
   }, [topLevel]);
 
+  const normalizedRoomFilter = roomFilter.trim().toLowerCase();
+  const filteredChannels = useMemo(
+    () =>
+      normalizedRoomFilter
+        ? channels.filter(
+            (ch) =>
+              ch.name.toLowerCase().includes(normalizedRoomFilter) ||
+              (ch.description ?? '').toLowerCase().includes(normalizedRoomFilter),
+          )
+        : channels,
+    [channels, normalizedRoomFilter],
+  );
+  const filteredDirects = useMemo(
+    () =>
+      normalizedRoomFilter
+        ? directConversations.filter(
+            (conv) =>
+              conv.partnerName.toLowerCase().includes(normalizedRoomFilter) ||
+              conv.partnerEmail.toLowerCase().includes(normalizedRoomFilter),
+          )
+        : directConversations,
+    [directConversations, normalizedRoomFilter],
+  );
+  const showRoomFilter = channels.length + directConversations.length > 4;
+  const canDragDropFiles = canInteract || (selectedChannel.kind === 'announcement' && canAnnounce);
+
   return (
-    <div className="grid gap-4 lg:grid-cols-[18rem_minmax(0,1fr)]">
+    <div className="grid gap-4 lg:grid-cols-[18.5rem_minmax(0,1fr)]">
       {/* Desktop Channel Sidebar */}
       <Card className="hidden h-fit overflow-hidden lg:sticky lg:top-20 lg:flex lg:flex-col">
         <CardHeader className="flex flex-row items-center justify-between gap-2 border-b bg-muted/20 px-4 py-3.5">
@@ -398,49 +477,78 @@ export function MessagingWorkspace({
           </div>
           {canModerate && <NewChannelDialog onCreated={(channelId) => chooseChannel(channelId)} />}
         </CardHeader>
-        <CardContent className="space-y-1 p-2">
-          {channels.map((channel) => {
-            const count = unread.channels.find((item) => item.channelId === channel.id)?.unread ?? 0;
-            const isSelected = channel.id === selectedChannelId && !selectedDirect;
-            const preview = channelPreviews[channel.id];
-            return (
-              <button
-                type="button"
-                key={channel.id}
-                onClick={() => chooseChannel(channel.id)}
-                className={cn(
-                  'group flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors',
-                  isSelected ? 'bg-primary/10 text-primary font-semibold' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-                )}
-              >
-                {channel.kind === 'announcement' ? (
-                  <Megaphone className="h-4 w-4 shrink-0" />
-                ) : (
-                  <Hash className="h-4 w-4 shrink-0" />
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="truncate">{channel.name}</span>
-                    {preview?.lastAt && (
-                      <span className="shrink-0 text-[10px] font-normal tabular-nums opacity-70">
-                        {shortTime(preview.lastAt)}
-                      </span>
+        <CardContent className="space-y-1 p-2.5">
+          {showRoomFilter && (
+            <div className="relative mb-2">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={roomFilter}
+                onChange={(event) => setRoomFilter(event.target.value)}
+                placeholder="Filter rooms or DMs…"
+                className="h-8 pl-8 pr-7 text-xs"
+                aria-label="Filter rooms or direct messages"
+              />
+              {roomFilter && (
+                <button
+                  type="button"
+                  onClick={() => setRoomFilter('')}
+                  aria-label="Clear room filter"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {filteredChannels.length === 0 ? (
+            <p className="px-2.5 py-2 text-xs text-muted-foreground">No channels match &ldquo;{roomFilter}&rdquo;.</p>
+          ) : (
+            filteredChannels.map((channel) => {
+              const count = unread.channels.find((item) => item.channelId === channel.id)?.unread ?? 0;
+              const isSelected = channel.id === selectedChannelId && !selectedDirect;
+              const preview = channelPreviews[channel.id];
+              return (
+                <button
+                  type="button"
+                  key={channel.id}
+                  onClick={() => chooseChannel(channel.id)}
+                  className={cn(
+                    'group flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors',
+                    isSelected
+                      ? 'bg-primary/10 font-semibold text-primary'
+                      : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                  )}
+                >
+                  {channel.kind === 'announcement' ? (
+                    <Megaphone className="h-4 w-4 shrink-0" />
+                  ) : (
+                    <Hash className="h-4 w-4 shrink-0" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="truncate">{channel.name}</span>
+                      {preview?.lastAt && (
+                        <span className="shrink-0 text-[10px] font-normal tabular-nums opacity-70">
+                          {shortTime(preview.lastAt)}
+                        </span>
+                      )}
+                    </div>
+                    {preview?.lastBody && (
+                      <p className="truncate text-[11px] font-normal text-muted-foreground/80">
+                        {preview.lastBody}
+                      </p>
                     )}
                   </div>
-                  {preview?.lastBody && (
-                    <p className="truncate text-[11px] font-normal text-muted-foreground/80">
-                      {preview.lastBody}
-                    </p>
+                  {count > 0 && (
+                    <Badge variant={isSelected ? 'default' : 'secondary'} className="shrink-0 px-1.5 tabular-nums">
+                      {count}
+                    </Badge>
                   )}
-                </div>
-                {count > 0 && (
-                  <Badge variant={isSelected ? 'default' : 'secondary'} className="shrink-0 px-1.5 tabular-nums">
-                    {count}
-                  </Badge>
-                )}
-              </button>
-            );
-          })}
+                </button>
+              );
+            })
+          )}
 
           {(canStartDirect || directConversations.length > 0) && (
             <div className="mt-4 border-t pt-3.5">
@@ -453,8 +561,10 @@ export function MessagingWorkspace({
               <div className="space-y-1">
                 {directConversations.length === 0 ? (
                   <p className="px-2 py-1.5 text-[11px] text-muted-foreground">No direct chats yet.</p>
+                ) : filteredDirects.length === 0 ? (
+                  <p className="px-2 py-1.5 text-[11px] text-muted-foreground">No DMs match &ldquo;{roomFilter}&rdquo;.</p>
                 ) : (
-                  directConversations.map((conversation) => {
+                  filteredDirects.map((conversation) => {
                     const isSelected = selectedDirect?.channel.id === conversation.channel.id;
                     return (
                       <button
@@ -463,7 +573,9 @@ export function MessagingWorkspace({
                         onClick={() => chooseDirect(conversation.channel.id)}
                         className={cn(
                           'group flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors',
-                          isSelected ? 'bg-primary/10 text-primary font-semibold' : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+                          isSelected
+                            ? 'bg-primary/10 font-semibold text-primary'
+                            : 'text-muted-foreground hover:bg-muted hover:text-foreground',
                         )}
                       >
                         <Avatar name={conversation.partnerName} size="sm" />
@@ -536,7 +648,7 @@ export function MessagingWorkspace({
                   className={cn(
                     'inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors',
                     isSelected
-                      ? 'border-primary bg-primary/10 text-primary font-semibold'
+                      ? 'border-primary bg-primary/10 font-semibold text-primary'
                       : 'border-border bg-card text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -564,7 +676,7 @@ export function MessagingWorkspace({
                   className={cn(
                     'inline-flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition-colors',
                     isSelected
-                      ? 'border-primary bg-primary/10 text-primary font-semibold'
+                      ? 'border-primary bg-primary/10 font-semibold text-primary'
                       : 'border-border bg-card text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -583,7 +695,7 @@ export function MessagingWorkspace({
 
         {/* Mobile Full Channel Sheet Drawer */}
         <Dialog open={mobileDrawerOpen} onOpenChange={setMobileDrawerOpen}>
-          <DialogContent className="max-w-md rounded-t-2xl sm:rounded-2xl p-5">
+          <DialogContent className="max-w-md rounded-t-2xl p-5 sm:rounded-2xl">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-base font-semibold">
                 <Layers className="h-4 w-4 text-primary" /> Store channels &amp; DMs
@@ -594,6 +706,29 @@ export function MessagingWorkspace({
             </DialogHeader>
 
             <div className="space-y-4 pt-1">
+              {showRoomFilter && (
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={roomFilter}
+                    onChange={(event) => setRoomFilter(event.target.value)}
+                    placeholder="Filter rooms or DMs…"
+                    className="h-10 pl-9 pr-8 text-sm"
+                    aria-label="Filter rooms or direct messages"
+                  />
+                  {roomFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setRoomFilter('')}
+                      aria-label="Clear room filter"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div>
                 <div className="mb-2 flex items-center justify-between">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Channels</p>
@@ -607,7 +742,7 @@ export function MessagingWorkspace({
                   )}
                 </div>
                 <div className="space-y-1">
-                  {channels.map((channel) => {
+                  {filteredChannels.map((channel) => {
                     const count = unread.channels.find((item) => item.channelId === channel.id)?.unread ?? 0;
                     const isSelected = channel.id === selectedChannelId && !selectedDirect;
                     const preview = channelPreviews[channel.id];
@@ -618,7 +753,7 @@ export function MessagingWorkspace({
                         onClick={() => chooseChannel(channel.id)}
                         className={cn(
                           'flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl p-2.5 text-left transition-colors',
-                          isSelected ? 'bg-primary/10 text-primary font-semibold' : 'hover:bg-muted',
+                          isSelected ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted',
                         )}
                       >
                         <div className="flex min-w-0 items-center gap-3">
@@ -668,7 +803,7 @@ export function MessagingWorkspace({
                     <p className="py-2 text-xs text-muted-foreground">No direct conversations yet.</p>
                   ) : (
                     <div className="space-y-1">
-                      {directConversations.map((conv) => {
+                      {filteredDirects.map((conv) => {
                         const isSelected = selectedDirect?.channel.id === conv.channel.id;
                         return (
                           <button
@@ -677,7 +812,7 @@ export function MessagingWorkspace({
                             onClick={() => chooseDirect(conv.channel.id)}
                             className={cn(
                               'flex min-h-[48px] w-full items-center justify-between gap-2 rounded-xl p-2.5 text-left transition-colors',
-                              isSelected ? 'bg-primary/10 text-primary font-semibold' : 'hover:bg-muted',
+                              isSelected ? 'bg-primary/10 font-semibold text-primary' : 'hover:bg-muted',
                             )}
                           >
                             <div className="flex min-w-0 items-center gap-2.5">
@@ -701,8 +836,50 @@ export function MessagingWorkspace({
           </DialogContent>
         </Dialog>
 
-        {/* Responsive Contained Chat Window */}
-        <Card className="relative flex h-[calc(100dvh-13.5rem)] min-h-[26rem] flex-col overflow-hidden shadow-sm sm:h-[calc(100dvh-12rem)] lg:h-[calc(100dvh-11rem)]">
+        {/* Responsive Contained Chat Window with Drag & Drop Attachment Zone */}
+        <Card
+          onDragEnter={(event) => {
+            if (!canDragDropFiles) return;
+            if (!event.dataTransfer?.types?.includes('Files')) return;
+            event.preventDefault();
+            dragDepthRef.current += 1;
+            setDragActive(true);
+          }}
+          onDragOver={(event) => {
+            if (!canDragDropFiles) return;
+            if (!event.dataTransfer?.types?.includes('Files')) return;
+            event.preventDefault();
+          }}
+          onDragLeave={(event) => {
+            if (!canDragDropFiles) return;
+            if (!event.dataTransfer?.types?.includes('Files')) return;
+            event.preventDefault();
+            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+            if (dragDepthRef.current === 0) setDragActive(false);
+          }}
+          onDrop={(event) => {
+            if (!canDragDropFiles) return;
+            event.preventDefault();
+            dragDepthRef.current = 0;
+            setDragActive(false);
+            if (event.dataTransfer?.files?.length) {
+              composerAddFilesRef.current?.(event.dataTransfer.files);
+              composerFocusRef.current?.();
+            }
+          }}
+          className="relative flex h-[calc(100dvh-11.5rem)] min-h-[28rem] flex-col overflow-hidden shadow-sm sm:h-[calc(100dvh-10.5rem)] lg:h-[calc(100dvh-9.5rem)]"
+        >
+          {/* Drag-and-drop Overlay */}
+          {dragActive && (
+            <div className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center gap-2 border-2 border-dashed border-primary bg-background/90 backdrop-blur-xs">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <Upload className="h-6 w-6" />
+              </div>
+              <p className="text-sm font-semibold">Drop files to attach</p>
+              <p className="text-xs text-muted-foreground">Images, audio, documents, or video up to 48 MB</p>
+            </div>
+          )}
+
           {/* Workspace-Wide Falling Emoji Rain Shower */}
           <WorkspaceEmojiRain drops={workspaceDrops} />
 
@@ -761,7 +938,7 @@ export function MessagingWorkspace({
                     triggerWorkspaceRain('🎉', 35);
                     toast.success('Emoji celebration shower! 🎉');
                   }}
-                  className="h-9 gap-1 rounded-lg px-2.5 text-xs font-medium text-primary hover:bg-primary/10"
+                  className="h-10 gap-1.5 rounded-lg px-2.5 text-xs font-medium text-primary hover:bg-primary/10 sm:h-9"
                   title="Make celebration emojis rain"
                 >
                   <PartyPopper className="h-4 w-4" />
@@ -774,7 +951,7 @@ export function MessagingWorkspace({
                   variant={mobileSearchOpen ? 'secondary' : 'ghost'}
                   size="icon"
                   onClick={() => setMobileSearchOpen((v) => !v)}
-                  className="h-9 w-9 sm:hidden"
+                  className="h-10 w-10 sm:hidden"
                   aria-label="Toggle message search"
                 >
                   <Search className="h-4 w-4" />
@@ -788,7 +965,7 @@ export function MessagingWorkspace({
                       value={search}
                       onChange={(event) => setSearch(event.target.value)}
                       placeholder="Search messages…"
-                      className="h-8 pl-7 text-xs"
+                      className="h-9 pl-7 text-xs"
                       aria-label="Search messages"
                     />
                   </div>
@@ -797,7 +974,7 @@ export function MessagingWorkspace({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      className="h-8 px-2"
+                      className="h-9 px-2"
                       onClick={() => {
                         setSearch('');
                         router.push(
@@ -817,8 +994,8 @@ export function MessagingWorkspace({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-9 w-9 text-muted-foreground hover:text-destructive"
-                    onClick={() => void onArchiveChannel(selectedChannel)}
+                    className="h-10 w-10 text-muted-foreground hover:text-destructive sm:h-9 sm:w-9"
+                    onClick={() => setConfirmRequest({ kind: 'archive-channel', channel: selectedChannel })}
                     aria-label={`Archive #${selectedChannel.name}`}
                     title={`Archive #${selectedChannel.name}`}
                   >
@@ -889,11 +1066,11 @@ export function MessagingWorkspace({
                     value={search}
                     onChange={(event) => setSearch(event.target.value)}
                     placeholder="Search messages or filenames…"
-                    className="h-9 pl-8 text-xs"
+                    className="h-10 pl-8 text-xs"
                     aria-label="Search messages"
                   />
                 </div>
-                <Button type="submit" size="sm" variant="secondary" className="h-9 px-3 text-xs">
+                <Button type="submit" size="sm" variant="secondary" className="h-10 px-3 text-xs">
                   Go
                 </Button>
                 {query && (
@@ -901,7 +1078,7 @@ export function MessagingWorkspace({
                     type="button"
                     variant="ghost"
                     size="icon"
-                    className="h-9 w-9 shrink-0"
+                    className="h-10 w-10 shrink-0"
                     onClick={() => {
                       setSearch('');
                       setMobileSearchOpen(false);
@@ -920,7 +1097,7 @@ export function MessagingWorkspace({
 
           {/* Pinned announcement / message alert banner */}
           {pinned.length > 0 && messageFilter !== 'pinned' && (
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-amber-50/80 px-3.5 py-2 text-xs dark:bg-amber-950/20">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b bg-amber-50/80 px-3.5 py-2 text-xs dark:bg-amber-950/25">
               <div className="flex min-w-0 items-center gap-2">
                 <Pin className="h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-400" />
                 <span className="font-semibold text-amber-900 dark:text-amber-200">Pinned:</span>
@@ -930,79 +1107,110 @@ export function MessagingWorkspace({
               </div>
               <button
                 type="button"
-                onClick={() => setMessageFilter('pinned')}
-                className="shrink-0 text-[11px] font-semibold text-amber-800 underline dark:text-amber-300"
+                onClick={() => setPinnedModalOpen(true)}
+                className="shrink-0 rounded-md px-2 py-1 text-[11px] font-semibold text-amber-800 underline hover:bg-amber-100/70 dark:text-amber-300 dark:hover:bg-amber-900/40"
               >
                 View ({pinned.length})
               </button>
             </div>
           )}
 
-          {/* Message List */}
-          <div ref={messageScrollRef} className="scroll-thin flex-1 space-y-4 overflow-y-auto bg-background/50 p-3 sm:p-5">
-            {visibleMessages.length === 0 ? (
-              <div className="flex min-h-[14rem] flex-col items-center justify-center text-center">
-                <div className="rounded-2xl bg-primary/10 p-3 text-primary">
-                  <Archive className="h-6 w-6" />
+          {/* Message List + Scroll-to-latest Button */}
+          <div className="relative flex min-h-0 flex-1 flex-col">
+            <div
+              ref={messageScrollRef}
+              onScroll={handleMessageListScroll}
+              className="scroll-thin flex-1 space-y-4 overflow-y-auto bg-background/50 p-3 sm:p-5"
+            >
+              {visibleMessages.length === 0 ? (
+                <div className="flex min-h-[14rem] flex-col items-center justify-center text-center">
+                  <div className="rounded-2xl bg-primary/10 p-3 text-primary">
+                    <Archive className="h-6 w-6" />
+                  </div>
+                  <h3 className="mt-3 text-sm font-semibold sm:text-base">
+                    {query
+                      ? 'No messages found'
+                      : messageFilter === 'pinned'
+                        ? 'No pinned messages'
+                        : messageFilter === 'media'
+                          ? 'No media files in this channel'
+                          : `Welcome to ${selectedChannel.name}`}
+                  </h3>
+                  <p className="mt-1 max-w-sm text-xs text-muted-foreground sm:text-sm">
+                    {query
+                      ? 'Try a different search term.'
+                      : messageFilter === 'pinned'
+                        ? 'Pin key notices and updates to keep them at the top.'
+                        : messageFilter === 'media'
+                          ? 'Photos, voice notes, and documents shared in this channel will show here.'
+                          : selectedChannel.kind === 'announcement'
+                            ? 'Leadership updates will appear here.'
+                            : 'Start the conversation with your store team.'}
+                  </p>
                 </div>
-                <h3 className="mt-3 text-sm font-semibold sm:text-base">
-                  {query
-                    ? 'No messages found'
-                    : messageFilter === 'pinned'
-                      ? 'No pinned messages'
-                      : messageFilter === 'media'
-                        ? 'No media files in this channel'
-                        : `Welcome to ${selectedChannel.name}`}
-                </h3>
-                <p className="mt-1 max-w-sm text-xs text-muted-foreground sm:text-sm">
-                  {query
-                    ? 'Try a different search term.'
-                    : messageFilter === 'pinned'
-                      ? 'Pin key notices and updates to keep them at the top.'
-                      : messageFilter === 'media'
-                        ? 'Photos, voice notes, and documents shared in this channel will show here.'
-                        : selectedChannel.kind === 'announcement'
-                          ? 'Leadership updates will appear here.'
-                          : 'Start the conversation with your store team.'}
-                </p>
-              </div>
-            ) : (
-              messageGroups.map((group, groupIndex) => {
-                const first = group.items[0]!;
-                const showDivider = groupIndex === 0 || messageGroups[groupIndex - 1]!.date !== group.date;
-                return (
-                  <React.Fragment key={first.message.id}>
-                    {showDivider && <DateDivider iso={first.message.createdAt} />}
-                    <div className="space-y-1.5">
-                      {group.items.map((item, itemIndex) => (
-                        <MessageItem
-                          key={item.message.id}
-                          item={item}
-                          grouped={itemIndex > 0}
-                          replies={replies.get(item.message.id) ?? []}
-                          currentUserId={currentUserId}
-                          canWrite={canInteract}
-                          canModerate={canModerate}
-                          canAudit={canAudit}
-                          onReply={() => {
-                            setReplyTo(item);
-                            composerFocusRef.current?.();
-                          }}
-                          onEdit={() => setEditing(item)}
-                          onDelete={() => void onDelete(item)}
-                          onRefresh={refreshSoon}
-                          totalMembers={totalMembers}
-                          editing={editing?.message.id === item.message.id ? editing : null}
-                          clearEditing={() => setEditing(null)}
-                          onWorkspaceRain={(emoji) => triggerWorkspaceRain(emoji, 30)}
-                        />
-                      ))}
-                    </div>
-                  </React.Fragment>
-                );
-              })
+              ) : (
+                messageGroups.map((group, groupIndex) => {
+                  const first = group.items[0]!;
+                  const showDivider = groupIndex === 0 || messageGroups[groupIndex - 1]!.date !== group.date;
+                  return (
+                    <React.Fragment key={first.message.id}>
+                      {showDivider && <DateDivider iso={first.message.createdAt} />}
+                      <div className="space-y-2">
+                        {group.items.map((item, itemIndex) => (
+                          <MessageItem
+                            key={item.message.id}
+                            item={item}
+                            grouped={itemIndex > 0}
+                            replies={replies.get(item.message.id) ?? []}
+                            currentUserId={currentUserId}
+                            canWrite={canInteract}
+                            canModerate={canModerate}
+                            canAudit={canAudit}
+                            onReply={() => {
+                              setReplyTo(item);
+                              composerFocusRef.current?.();
+                            }}
+                            onEdit={() => setEditing(item)}
+                            onDelete={() =>
+                              setConfirmRequest({ kind: 'delete-message', messageId: item.message.id })
+                            }
+                            onRequestDeleteReply={(replyId) =>
+                              setConfirmRequest({ kind: 'delete-message', messageId: replyId, isReply: true })
+                            }
+                            onRequestDeleteAttachment={(attachmentId) =>
+                              setConfirmRequest({ kind: 'delete-attachment', attachmentId })
+                            }
+                            onRefresh={refreshSoon}
+                            totalMembers={totalMembers}
+                            editing={editing?.message.id === item.message.id ? editing : null}
+                            clearEditing={() => setEditing(null)}
+                            onWorkspaceRain={(emoji) => triggerWorkspaceRain(emoji, 30)}
+                          />
+                        ))}
+                      </div>
+                    </React.Fragment>
+                  );
+                })
+              )}
+              <div ref={bottomRef} aria-hidden="true" />
+            </div>
+
+            {showScrollBottom && (
+              <button
+                type="button"
+                onClick={scrollToLatest}
+                aria-label="Scroll to latest messages"
+                className="absolute bottom-3 right-3 z-20 inline-flex h-10 items-center gap-1.5 rounded-full border bg-card/95 px-3.5 text-xs font-semibold shadow-lg backdrop-blur-sm transition-transform hover:scale-105 active:scale-95 sm:bottom-4 sm:right-5"
+              >
+                <ArrowDown className="h-3.5 w-3.5 text-primary" />
+                <span>Latest</span>
+                {selectedUnread > 0 && (
+                  <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold tabular-nums text-primary-foreground">
+                    {selectedUnread}
+                  </span>
+                )}
+              </button>
             )}
-            <div ref={bottomRef} aria-hidden="true" />
           </div>
 
           {/* Message Composer */}
@@ -1015,6 +1223,9 @@ export function MessagingWorkspace({
               onCancelReply={() => setReplyTo(null)}
               registerFocus={(fn) => {
                 composerFocusRef.current = fn;
+              }}
+              registerAddFiles={(fn) => {
+                composerAddFilesRef.current = fn;
               }}
               onSent={(bodyText) => {
                 setReplyTo(null);
@@ -1049,6 +1260,107 @@ export function MessagingWorkspace({
 
         {audit.length > 0 && <AuditPreview audit={audit} />}
       </div>
+
+      {/* Pinned Messages Modal */}
+      <Dialog open={pinnedModalOpen} onOpenChange={setPinnedModalOpen}>
+        <DialogContent className="rounded-t-2xl sm:max-w-lg sm:rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+              <Pin className="h-4 w-4 text-amber-600" /> Pinned messages ({pinned.length})
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Key notices and operational updates pinned in {selectedDirect ? selectedDirect.partnerName : `#${selectedChannel.name}`}.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="max-h-[55dvh] space-y-2.5 overflow-y-auto pr-1 scroll-thin">
+            {pinned.map((item) => (
+              <div key={item.message.id} className="rounded-xl border bg-muted/20 p-3 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Avatar name={item.authorName} size="xs" />
+                    <span className="text-xs font-semibold">{item.authorName}</span>
+                    <span className="text-[11px] tabular-nums text-muted-foreground">
+                      {shortTime(item.message.createdAt)}
+                    </span>
+                  </div>
+                  {canModerate && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        void togglePin(item.message.id).then((result) => {
+                          if (!result.ok) toast.error(result.error);
+                          else refreshSoon();
+                        })
+                      }
+                    >
+                      <PinOff className="mr-1 h-3 w-3" /> Unpin
+                    </Button>
+                  )}
+                </div>
+                {item.message.body ? (
+                  <p className="mt-1.5 whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90">
+                    {item.message.body}
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-xs italic text-muted-foreground">Pinned attachment</p>
+                )}
+              </div>
+            ))}
+          </div>
+          <DialogFooter className="gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setMessageFilter('pinned');
+                setPinnedModalOpen(false);
+              }}
+            >
+              Filter stream to pinned
+            </Button>
+            <Button type="button" onClick={() => setPinnedModalOpen(false)}>
+              Done
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Centralized Confirmation Modal */}
+      <ConfirmDialog
+        open={Boolean(confirmRequest)}
+        onOpenChange={(open) => {
+          if (!open) setConfirmRequest(null);
+        }}
+        title={
+          confirmRequest?.kind === 'archive-channel'
+            ? `Archive #${confirmRequest.channel.name}?`
+            : confirmRequest?.kind === 'delete-attachment'
+              ? 'Remove this attachment?'
+              : confirmRequest?.isReply
+                ? 'Delete this reply?'
+                : 'Delete this message?'
+        }
+        description={
+          confirmRequest?.kind === 'archive-channel'
+            ? 'This channel will be archived. Existing messages remain preserved in the audit log.'
+            : confirmRequest?.kind === 'delete-attachment'
+              ? 'The attachment file will be removed, while the message and its audit trail stay intact.'
+              : 'It will be removed from the conversation and retained in the audit trail.'
+        }
+        confirmLabel={
+          confirmRequest?.kind === 'archive-channel'
+            ? 'Archive channel'
+            : confirmRequest?.kind === 'delete-attachment'
+              ? 'Remove attachment'
+              : 'Delete'
+        }
+        variant="destructive"
+        busy={confirmBusy}
+        onConfirm={executeConfirm}
+      />
     </div>
   );
 }
@@ -1060,6 +1372,7 @@ function Composer({
   canAnnounce,
   onCancelReply,
   registerFocus,
+  registerAddFiles,
   onSent,
 }: {
   channel: Channel;
@@ -1068,6 +1381,7 @@ function Composer({
   canAnnounce: boolean;
   onCancelReply: () => void;
   registerFocus?: (fn: () => void) => void;
+  registerAddFiles?: (fn: (files: FileList | File[]) => void) => void;
   onSent: (body: string) => void;
 }) {
   const [body, setBody] = useState('');
@@ -1091,40 +1405,55 @@ function Composer({
     itemsRef.current.forEach(revokePendingAttachment);
   }, []);
 
+  // Auto-resize composer textarea cleanly as lines are added via Enter
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [body]);
+
   const totalBytes = items.reduce((sum, item) => sum + item.file.size, 0);
   const canSend = canPost && !submitting && !recorder.recording && (body.trim().length > 0 || items.length > 0);
 
   function insertEmoji(emoji: string) {
-    setBody((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${emoji} `);
+    setBody((prev) => `${prev}${prev && !prev.endsWith(' ') && !prev.endsWith('\n') ? ' ' : ''}${emoji} `);
     setShowEmojiInsert(false);
     textareaRef.current?.focus();
   }
 
-  function addFiles(fileList: FileList | File[]) {
-    const accepted: PendingAttachment[] = [];
-    let runningTotal = totalBytes;
-    for (const file of Array.from(fileList)) {
-      if (items.length + accepted.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
-        toast.error(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
-        break;
+  const addFiles = useCallback(
+    (fileList: FileList | File[]) => {
+      const accepted: PendingAttachment[] = [];
+      let runningTotal = items.reduce((sum, item) => sum + item.file.size, 0);
+      for (const file of Array.from(fileList)) {
+        if (items.length + accepted.length >= MAX_ATTACHMENTS_PER_MESSAGE) {
+          toast.error(`You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`);
+          break;
+        }
+        const validation = validateAttachment({ mimeType: file.type, fileName: file.name, byteSize: file.size });
+        if (!validation.ok) {
+          toast.error(validation.error);
+          continue;
+        }
+        if (runningTotal + file.size > ATTACHMENT_TOTAL_LIMIT) {
+          toast.error('Attachments exceed the per-message size limit.');
+          break;
+        }
+        runningTotal += file.size;
+        accepted.push(createPendingAttachment(file, null));
       }
-      const validation = validateAttachment({ mimeType: file.type, fileName: file.name, byteSize: file.size });
-      if (!validation.ok) {
-        toast.error(validation.error);
-        continue;
+      if (accepted.length) {
+        setItems((prev) => [...prev, ...accepted]);
+        void hydrateImageDimensions(accepted);
       }
-      if (runningTotal + file.size > ATTACHMENT_TOTAL_LIMIT) {
-        toast.error('Attachments exceed the per-message size limit.');
-        break;
-      }
-      runningTotal += file.size;
-      accepted.push(createPendingAttachment(file, null));
-    }
-    if (accepted.length) {
-      setItems((prev) => [...prev, ...accepted]);
-      void hydrateImageDimensions(accepted);
-    }
-  }
+    },
+    [items],
+  );
+
+  useEffect(() => {
+    registerAddFiles?.(addFiles);
+  }, [registerAddFiles, addFiles]);
 
   async function hydrateImageDimensions(candidates: PendingAttachment[]) {
     await Promise.all(
@@ -1188,7 +1517,9 @@ function Composer({
   }
 
   function onKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // Allow plain Enter (and Shift+Enter) to insert a newline naturally.
+    // Ctrl+Enter / Cmd+Enter submits the message cleanly.
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
       e.preventDefault();
       void submit();
     }
@@ -1200,7 +1531,7 @@ function Composer({
       className="shrink-0 border-t bg-card/95 p-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur-md sm:p-3.5"
     >
       {replyTo && (
-        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-primary/5 px-3 py-1.5 text-xs text-muted-foreground">
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-primary/20 bg-primary/5 px-3 py-1.5 text-xs text-muted-foreground">
           <span className="flex min-w-0 items-center gap-1.5">
             <Reply className="h-3.5 w-3.5 shrink-0 text-primary" />
             <span>Replying to</span>
@@ -1213,7 +1544,7 @@ function Composer({
           <button
             type="button"
             onClick={onCancelReply}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md hover:bg-muted"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-muted"
             aria-label="Cancel reply"
           >
             <X className="h-3.5 w-3.5" />
@@ -1229,11 +1560,11 @@ function Composer({
               key={reply}
               type="button"
               onClick={() => {
-                setBody((prev) => (prev ? `${prev} ${reply}` : reply));
+                setBody((prev) => (prev ? `${prev}${prev.endsWith('\n') ? '' : ' '}${reply}` : reply));
                 setShowOpsReplies(false);
                 textareaRef.current?.focus();
               }}
-              className="inline-flex h-8 shrink-0 items-center rounded-full border bg-muted/40 px-3 text-xs font-medium text-foreground transition-colors hover:bg-primary/10 hover:text-primary active:scale-95"
+              className="inline-flex h-9 shrink-0 items-center rounded-full border bg-muted/40 px-3 text-xs font-medium text-foreground transition-colors hover:bg-primary/10 hover:text-primary active:scale-95"
             >
               {reply}
             </button>
@@ -1263,19 +1594,19 @@ function Composer({
             <button
               type="button"
               onClick={() => setShowEmojiInsert(false)}
-              className="rounded p-1 text-muted-foreground hover:bg-muted"
+              className="rounded p-1.5 text-muted-foreground hover:bg-muted"
               aria-label="Close emoji picker"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <div className="grid grid-cols-10 gap-1">
+          <div className="grid grid-cols-5 gap-1 sm:grid-cols-10">
             {EMOJI_PALETTES[emojiCategory].map((emoji) => (
               <button
                 key={emoji}
                 type="button"
                 onClick={() => insertEmoji(emoji)}
-                className="flex h-9 w-full items-center justify-center rounded-lg text-lg transition-transform hover:scale-125 hover:bg-muted active:scale-95"
+                className="flex h-10 w-full items-center justify-center rounded-lg text-lg transition-transform hover:scale-115 hover:bg-muted active:scale-95 sm:h-9"
                 title={`Insert ${emoji}`}
               >
                 {emoji}
@@ -1295,7 +1626,7 @@ function Composer({
           onCancel={recorder.cancel}
         />
       ) : (
-        <div className="flex items-end gap-1 sm:gap-2">
+        <div className="rounded-2xl border bg-background/95 shadow-2xs transition-colors focus-within:border-primary/45 focus-within:ring-2 focus-within:ring-primary/15">
           <input
             ref={fileInputRef}
             type="file"
@@ -1308,67 +1639,7 @@ function Composer({
             }}
           />
 
-          {/* Quick Ops Reply Toggle */}
-          <Button
-            type="button"
-            variant={showOpsReplies ? 'secondary' : 'ghost'}
-            size="icon"
-            className="h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground"
-            disabled={!canPost || submitting}
-            onClick={() => {
-              setShowEmojiInsert(false);
-              setShowOpsReplies((v) => !v);
-            }}
-            title="Quick store responses"
-            aria-label="Quick store responses"
-          >
-            <Sparkles className="h-4 w-4 text-amber-500" />
-          </Button>
-
-          {/* Emoji Picker Toggle */}
-          <Button
-            type="button"
-            variant={showEmojiInsert ? 'secondary' : 'ghost'}
-            size="icon"
-            className="h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground"
-            disabled={!canPost || submitting}
-            onClick={() => {
-              setShowOpsReplies(false);
-              setShowEmojiInsert((v) => !v);
-            }}
-            title="Insert emoji"
-            aria-label="Insert emoji"
-          >
-            <Smile className="h-4 w-4" />
-          </Button>
-
-          {/* File Attachment */}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground"
-            disabled={!canPost || submitting}
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="Attach files"
-          >
-            <Paperclip className="h-4 w-4" />
-          </Button>
-
-          {/* Voice Note Recording */}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="h-10 w-10 shrink-0 text-muted-foreground hover:text-foreground"
-            disabled={!canPost || submitting}
-            onClick={() => void recorder.start()}
-            aria-label="Record voice note"
-          >
-            <Mic className="h-4 w-4" />
-          </Button>
-
-          {/* Text Area */}
+          {/* Full-width Auto-Expanding Textarea */}
           <Textarea
             ref={textareaRef}
             value={body}
@@ -1382,7 +1653,7 @@ function Composer({
                   : 'Message team…'
                 : 'Only managers can post announcements'
             }
-            className="min-h-[2.5rem] max-h-32 flex-1 resize-none rounded-xl bg-background px-3 py-2 text-sm focus-visible:ring-1"
+            className="min-h-[2.75rem] max-h-40 w-full resize-none border-0 bg-transparent px-3.5 pt-2.5 pb-1 text-base leading-relaxed shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 md:text-sm"
             maxLength={4000}
             rows={1}
             onPaste={(event) => {
@@ -1394,31 +1665,102 @@ function Composer({
             }}
           />
 
-          {/* Send Button */}
-          <Button
-            type="submit"
-            disabled={!canSend}
-            size="icon"
-            className="h-10 w-10 shrink-0 rounded-xl"
-            aria-label="Send message"
-          >
-            <Send className="h-4 w-4" />
-          </Button>
+          {/* Bottom Composer Toolbar */}
+          <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+            <div className="flex items-center gap-0.5 sm:gap-1">
+              <Button
+                type="button"
+                variant={showOpsReplies ? 'secondary' : 'ghost'}
+                size="icon"
+                className="h-10 w-10 shrink-0 rounded-xl text-muted-foreground hover:text-foreground sm:h-9 sm:w-9"
+                disabled={!canPost || submitting}
+                onClick={() => {
+                  setShowEmojiInsert(false);
+                  setShowOpsReplies((v) => !v);
+                }}
+                title="Quick store responses"
+                aria-label="Quick store responses"
+              >
+                <Sparkles className="h-4 w-4 text-amber-500" />
+              </Button>
+
+              <Button
+                type="button"
+                variant={showEmojiInsert ? 'secondary' : 'ghost'}
+                size="icon"
+                className="h-10 w-10 shrink-0 rounded-xl text-muted-foreground hover:text-foreground sm:h-9 sm:w-9"
+                disabled={!canPost || submitting}
+                onClick={() => {
+                  setShowOpsReplies(false);
+                  setShowEmojiInsert((v) => !v);
+                }}
+                title="Insert emoji"
+                aria-label="Insert emoji"
+              >
+                <Smile className="h-4 w-4" />
+              </Button>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-10 w-10 shrink-0 rounded-xl text-muted-foreground hover:text-foreground sm:h-9 sm:w-9"
+                disabled={!canPost || submitting}
+                onClick={() => fileInputRef.current?.click()}
+                title="Attach files"
+                aria-label="Attach files"
+              >
+                <Paperclip className="h-4 w-4" />
+              </Button>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="h-10 w-10 shrink-0 rounded-xl text-muted-foreground hover:text-foreground sm:h-9 sm:w-9"
+                disabled={!canPost || submitting}
+                onClick={() => void recorder.start()}
+                title="Record voice note"
+                aria-label="Record voice note"
+              >
+                <Mic className="h-4 w-4" />
+              </Button>
+
+              {items.length > 0 && (
+                <span className="ml-1 text-[11px] font-medium tabular-nums text-muted-foreground">
+                  {items.length}/{MAX_ATTACHMENTS_PER_MESSAGE}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5">
+              {body.length > 0 && (
+                <span className="text-[11px] tabular-nums text-muted-foreground">
+                  {body.length}/4000
+                </span>
+              )}
+              <Button
+                type="submit"
+                disabled={!canSend}
+                className="h-10 gap-1.5 rounded-xl px-3.5 text-xs font-semibold sm:h-9"
+                aria-label="Send message"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>{submitting ? 'Sending…' : 'Send'}</span>
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 
-      {recorder.error && <p className="mt-1 text-[11px] text-destructive">{recorder.error}</p>}
+      {recorder.error && <p className="mt-1.5 text-[11px] text-destructive">{recorder.error}</p>}
 
-      <div className="mt-1 hidden items-center justify-between text-[10px] text-muted-foreground sm:flex">
+      <div className="mt-1.5 hidden items-center justify-between text-[10px] text-muted-foreground sm:flex">
         <span className="truncate">
           {channel.kind === 'announcement' && !replyTo
-            ? 'Managers only · requires acknowledgment'
-            : channel.kind === 'direct'
-              ? 'Private direct conversation'
-              : 'Enter to send · Shift+Enter for newline · up to 48 MB media'}
-          {items.length > 0 ? ` · ${items.length}/${MAX_ATTACHMENTS_PER_MESSAGE} attached` : ''}
+            ? 'Managers only · Enter for new line · Ctrl/Cmd + Enter to publish'
+            : 'Enter for new line · Ctrl/Cmd + Enter to send · drag & drop up to 48 MB media'}
         </span>
-        <span className="shrink-0 tabular-nums">{body.length}/4000</span>
       </div>
     </form>
   );
@@ -1435,6 +1777,8 @@ function MessageItem({
   onReply,
   onEdit,
   onDelete,
+  onRequestDeleteReply,
+  onRequestDeleteAttachment,
   onRefresh,
   totalMembers,
   editing,
@@ -1451,6 +1795,8 @@ function MessageItem({
   onReply: () => void;
   onEdit: () => void;
   onDelete: () => void;
+  onRequestDeleteReply: (replyId: string) => void;
+  onRequestDeleteAttachment: (attachmentId: string) => void;
   onRefresh: () => void;
   totalMembers: number;
   editing: MessageView | null;
@@ -1559,13 +1905,6 @@ function MessageItem({
     };
   }, [item.acknowledged, message.id, message.requiresAck, onRefresh]);
 
-  async function removeAttachment(attachmentId: string) {
-    if (!window.confirm('Remove this attachment? The message and its audit trail stay intact.')) return;
-    const result = await deleteAttachment(attachmentId);
-    if (!result.ok) toast.error(result.error);
-    else onRefresh();
-  }
-
   const hasOverflowActions = canModerate || canEdit || canDelete || Boolean(message.editedAt && (own || canAudit));
 
   return (
@@ -1581,7 +1920,7 @@ function MessageItem({
         (grouped ? (
           <div className="flex h-8 w-8 shrink-0 items-start justify-center pt-1.5 sm:h-9 sm:w-9">
             <time
-              className="hidden text-[10px] tabular-nums leading-tight text-muted-foreground group-hover:block"
+              className="text-[10px] tabular-nums leading-tight text-muted-foreground/75 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
               dateTime={message.createdAt}
             >
               {new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
@@ -1595,8 +1934,8 @@ function MessageItem({
         className={cn(
           'relative min-w-0',
           own
-            ? 'flex max-w-[90%] flex-col rounded-2xl rounded-tr-xs border border-primary/25 bg-primary/10 px-3.5 py-2.5 shadow-2xs sm:max-w-[75%]'
-            : 'max-w-[90%] rounded-2xl rounded-tl-xs border bg-card px-3.5 py-2.5 shadow-2xs sm:max-w-[78%]',
+            ? 'flex max-w-[90%] flex-col rounded-2xl rounded-tr-xs border border-primary/20 bg-primary/[0.08] px-3.5 py-2.5 shadow-2xs dark:bg-primary/[0.15] sm:max-w-[75%]'
+            : 'max-w-[90%] rounded-2xl rounded-tl-xs border border-border/80 bg-card px-3.5 py-2.5 shadow-2xs sm:max-w-[78%]',
         )}
       >
         {!grouped && (
@@ -1634,7 +1973,7 @@ function MessageItem({
           <MessageAttachments
             attachments={item.attachments}
             canModerate={own || canModerate}
-            onDelete={removeAttachment}
+            onDelete={onRequestDeleteAttachment}
           />
         )}
 
@@ -1652,7 +1991,7 @@ function MessageItem({
                   title={`${users.length} reaction${users.length === 1 ? '' : 's'} (click to celebrate)`}
                   onClick={() => handleReactionClick(emoji)}
                   className={cn(
-                    'inline-flex min-h-[28px] items-center rounded-full border px-2 py-0.5 text-xs transition-colors hover:bg-muted active:scale-95',
+                    'inline-flex min-h-[34px] items-center rounded-full border px-2.5 py-0.5 text-xs transition-colors hover:bg-muted active:scale-95 sm:min-h-[28px] sm:px-2',
                     reacted ? 'border-primary/50 bg-primary/15 font-semibold text-primary' : 'bg-background/90',
                   )}
                 >
@@ -1667,7 +2006,7 @@ function MessageItem({
               type="button"
               onClick={() => setPickerOpen(true)}
               aria-label="Add reaction or make emojis rain"
-              className="inline-flex min-h-[28px] items-center gap-1 rounded-full border border-dashed bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="inline-flex min-h-[34px] items-center gap-1 rounded-full border border-dashed bg-background/70 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:min-h-[28px] sm:px-2"
             >
               <SmilePlus className="h-3.5 w-3.5" />
               <span>React</span>
@@ -1678,7 +2017,7 @@ function MessageItem({
             type="button"
             onClick={onReply}
             disabled={!canWrite}
-            className="inline-flex min-h-[28px] items-center gap-1 rounded-full border bg-background/70 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+            className="inline-flex min-h-[34px] items-center gap-1 rounded-full border bg-background/70 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50 sm:min-h-[28px] sm:px-2"
           >
             <Reply className="h-3 w-3" />
             <span>Reply{replies.length > 0 ? ` · ${replies.length}` : ''}</span>
@@ -1690,7 +2029,7 @@ function MessageItem({
                 <button
                   type="button"
                   aria-label="More message actions"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground sm:h-7 sm:w-7"
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />
                 </button>
@@ -1870,6 +2209,8 @@ function MessageItem({
                 currentUserId={currentUserId}
                 canWrite={canWrite}
                 canModerate={canModerate}
+                onDelete={() => onRequestDeleteReply(reply.message.id)}
+                onDeleteAttachment={onRequestDeleteAttachment}
                 onRefresh={onRefresh}
                 onWorkspaceRain={onWorkspaceRain}
               />
@@ -1896,6 +2237,8 @@ function ReplyItem({
   currentUserId,
   canWrite,
   canModerate,
+  onDelete,
+  onDeleteAttachment,
   onRefresh,
   onWorkspaceRain,
 }: {
@@ -1903,6 +2246,8 @@ function ReplyItem({
   currentUserId: string;
   canWrite: boolean;
   canModerate: boolean;
+  onDelete: () => void;
+  onDeleteAttachment: (attachmentId: string) => void;
   onRefresh: () => void;
   onWorkspaceRain: (emoji: string) => void;
 }) {
@@ -1949,13 +2294,6 @@ function ReplyItem({
     void toggleReaction(item.message.id, emoji).then(onRefresh);
   }
 
-  async function removeAttachment(attachmentId: string) {
-    if (!window.confirm('Remove this attachment?')) return;
-    const result = await deleteAttachment(attachmentId);
-    if (!result.ok) toast.error(result.error);
-    else onRefresh();
-  }
-
   return (
     <div ref={rootRef} className={cn('flex gap-2', own && 'justify-end')}>
       {!own && <Avatar name={item.authorName} size="xs" className="mt-0.5 shrink-0" />}
@@ -1963,7 +2301,7 @@ function ReplyItem({
         className={cn(
           'relative min-w-0',
           own
-            ? 'max-w-[88%] rounded-xl rounded-tr-xs border border-primary/25 bg-primary/10 px-2.5 py-1.5'
+            ? 'max-w-[88%] rounded-xl rounded-tr-xs border border-primary/20 bg-primary/[0.08] px-2.5 py-1.5 dark:bg-primary/[0.15]'
             : 'max-w-[90%] rounded-xl bg-muted/50 px-2.5 py-1.5',
         )}
       >
@@ -1993,7 +2331,7 @@ function ReplyItem({
           <MessageAttachments
             attachments={item.attachments}
             canModerate={own || canModerate}
-            onDelete={removeAttachment}
+            onDelete={onDeleteAttachment}
           />
         )}
 
@@ -2071,12 +2409,7 @@ function ReplyItem({
           {canDelete && (
             <button
               type="button"
-              onClick={() =>
-                void deleteMessage(item.message.id).then((r) => {
-                  if (!r.ok) toast.error(r.error);
-                  else onRefresh();
-                })
-              }
+              onClick={onDelete}
               className="rounded p-1 text-muted-foreground hover:text-destructive"
               aria-label="Delete reply"
             >
@@ -2104,28 +2437,52 @@ function EditBox({
 }) {
   const [body, setBody] = useState(initial);
   const [saving, setSaving] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  }, [body]);
+
   async function save() {
+    if (saving || !body.trim()) return;
     setSaving(true);
     const result = await editMessage(messageId, body);
     setSaving(false);
     if (!result.ok) toast.error(result.error);
     else onSaved();
   }
+
   return (
-    <div className="mt-1.5 flex gap-2">
+    <div className="mt-1.5 space-y-1.5">
       <Textarea
+        ref={textareaRef}
         value={body}
         onChange={(event) => setBody(event.target.value)}
-        className="min-h-[3.5rem] rounded-lg text-xs"
+        onKeyDown={(event) => {
+          if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            void save();
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            onCancel();
+          }
+        }}
+        className="min-h-[3.5rem] max-h-36 resize-none rounded-lg text-xs"
         maxLength={4000}
       />
-      <div className="flex flex-col gap-1">
-        <Button type="button" size="sm" className="h-7 px-2 text-xs" disabled={saving} onClick={save}>
-          Save
-        </Button>
-        <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onCancel}>
-          Cancel
-        </Button>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[10px] text-muted-foreground">Enter for new line · Ctrl/Cmd + Enter to save</span>
+        <div className="flex gap-1.5">
+          <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button type="button" size="sm" className="h-7 px-2.5 text-xs" disabled={saving || !body.trim()} onClick={save}>
+            {saving ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
       </div>
     </div>
   );

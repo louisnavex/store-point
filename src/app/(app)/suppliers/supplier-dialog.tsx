@@ -16,6 +16,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
+import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import type { Supplier } from '@/lib/types';
 import { createSupplier, updateSupplier, archiveSupplier } from '../purchases/actions';
 
@@ -194,10 +195,10 @@ export function EditSupplierDialog({ storeId, supplier }: { storeId: string; sup
 
 export function ArchiveSupplierButton({ storeId, supplier }: { storeId: string; supplier: Supplier }) {
   const router = useRouter();
+  const [confirmOpen, setConfirmOpen] = useState(false);
   const [working, setWorking] = useState(false);
 
   async function archive() {
-    if (!window.confirm(`Archive ${supplier.name}? Open purchase orders must be closed first.`)) return;
     setWorking(true);
     const result = await archiveSupplier(storeId, supplier.id);
     setWorking(false);
@@ -205,13 +206,26 @@ export function ArchiveSupplierButton({ storeId, supplier }: { storeId: string; 
       toast.error(result.error);
       return;
     }
+    setConfirmOpen(false);
     toast.success('Supplier archived');
     router.refresh();
   }
 
   return (
-    <Button variant="ghost" size="sm" onClick={archive} disabled={working}>
-      <Archive className="h-3.5 w-3.5" /> {working ? 'Archiving…' : 'Archive'}
-    </Button>
+    <>
+      <Button variant="ghost" size="sm" onClick={() => setConfirmOpen(true)} disabled={working}>
+        <Archive className="h-3.5 w-3.5" /> {working ? 'Archiving…' : 'Archive'}
+      </Button>
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={`Archive ${supplier.name}?`}
+        description="Open purchase orders with this supplier must be closed or received before archiving."
+        confirmLabel="Archive supplier"
+        variant="destructive"
+        busy={working}
+        onConfirm={archive}
+      />
+    </>
   );
 }
