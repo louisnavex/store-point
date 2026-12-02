@@ -60,7 +60,13 @@ export type AuditAction =
   | 'product.update'
   | 'product.delete'
   | 'product.category_create'
+  | 'product.clone'
+  | 'inventory.transfer_out'
+  | 'inventory.transfer_in'
+  | 'store.create'
+  | 'store.update'
   | 'store.switch'
+  | 'user.assign_existing'
   | 'announcement.create'
   | 'sale.purged'
   | 'finance.account_create'
@@ -298,6 +304,32 @@ export interface InventoryAudit {
   afterQty: number;
   reason: string;
   createdAt: string;
+}
+
+export type StockTransferStatus = 'completed';
+
+export interface StockTransfer {
+  id: string;
+  number: string;
+  fromStoreId: string;
+  toStoreId: string;
+  actorId: string;
+  status: StockTransferStatus;
+  note: string;
+  totalQty: number;
+  totalCostCents: number;
+  createdAt: string;
+}
+
+export interface StockTransferItem {
+  id: string;
+  transferId: string;
+  fromProductId: string;
+  toProductId: string;
+  sku: string;
+  productName: string;
+  qty: number;
+  unitCostCents: number;
 }
 
 // ---------------------------------------------------------------------------

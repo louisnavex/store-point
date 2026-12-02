@@ -4,6 +4,7 @@ import { Permission, ROLES, ROLE_LABEL, ROLE_DESCRIPTION, rolesOf } from '@/lib/
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { usersRepo } from '@/lib/db/repositories/users.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
+import { multistoreRepo } from '@/lib/db/repositories/multistore.repo';
 import { PageHeader } from '@/components/ui/page-header';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
@@ -13,6 +14,7 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { MembershipRow, MembershipRowActions } from './membership-row';
 import { AddStaffDialog } from './add-staff-dialog';
+import type { ExistingStaffCandidate } from './add-staff-form';
 import { ChevronLeft, ChevronRight, Users } from 'lucide-react';
 import Link from 'next/link';
 
@@ -31,6 +33,13 @@ export default async function UsersPage({ searchParams }: PageProps) {
 
   const store = storesRepo.byId(storeId)!;
   const actorIsRoot = await isRootUser(session);
+  const managedStores = multistoreRepo.authorizedStoresWithPermission(
+    session.userId!,
+    actorIsRoot,
+    Permission.UsersManage,
+  );
+  const managedStoreNameById = new Map(managedStores.map((s) => [s.id, s.name]));
+
   // Managers manage staff, not the root admin: hide the root account (and its
   // ROOT_ADMIN role option) from anyone who isn't root themselves.
   const memberships = membershipsRepo
@@ -40,6 +49,24 @@ export default async function UsersPage({ searchParams }: PageProps) {
   const allUsers = userIds
     .map((id) => usersRepo.byId(id))
     .filter((u): u is NonNullable<ReturnType<typeof usersRepo.byId>> => !!u);
+
+  const activeMemberIds = new Set(membershipsRepo.forStore(storeId).map((m) => m.userId));
+  const assignableUsers: ExistingStaffCandidate[] = [];
+  for (const u of usersRepo.list()) {
+    if (activeMemberIds.has(u.id)) continue;
+    if (!actorIsRoot && u.isRoot === 1) continue;
+    const uMemberships = membershipsRepo.forUser(u.id);
+    const sharedStoreNames = uMemberships
+      .filter((m) => managedStoreNameById.has(m.storeId))
+      .map((m) => managedStoreNameById.get(m.storeId)!);
+    if (!actorIsRoot && sharedStoreNames.length === 0) continue;
+    assignableUsers.push({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      storeNames: sharedStoreNames,
+    });
+  }
 
   const total = allUsers.length;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -56,13 +83,19 @@ export default async function UsersPage({ searchParams }: PageProps) {
             Manage who has access to <strong>{store.name}</strong> and what they can do.
           </>
         }
-        actions={<AddStaffDialog storeId={storeId} availableRoles={availableRoles} />}
+        actions={
+          <AddStaffDialog
+            storeId={storeId}
+            availableRoles={availableRoles}
+            existingUsers={assignableUsers}
+          />
+        }
       />
 
       <Card>
         <CardHeader className="pb-3">
           <CardTitle className="text-base">{total} member{total === 1 ? '' : 's'}</CardTitle>
-          <CardDescription>Change a person's role to give them more or fewer permissions.</CardDescription>
+          <CardDescription>Change a person&apos;s role to give them more or fewer permissions.</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {paged.length === 0 ? (
@@ -71,7 +104,13 @@ export default async function UsersPage({ searchParams }: PageProps) {
                 icon={<Users className="h-6 w-6" />}
                 title="No members yet"
                 description="Add your first staff member to get started."
-                action={<AddStaffDialog storeId={storeId} availableRoles={availableRoles} />}
+                action={
+                  <AddStaffDialog
+                    storeId={storeId}
+                    availableRoles={availableRoles}
+                    existingUsers={assignableUsers}
+                  />
+                }
               />
             </div>
           ) : (
@@ -89,12 +128,26 @@ export default async function UsersPage({ searchParams }: PageProps) {
                 {paged.map((u) => {
                   const m = memberships.find((mm) => mm.userId === u.id)!;
                   const isSelf = u.id === session.userId;
+                  const otherStoreNames = membershipsRepo
+                    .forUser(u.id)
+                    .filter((mm) => mm.storeId !== storeId && managedStoreNameById.has(mm.storeId))
+                    .map((mm) => managedStoreNameById.get(mm.storeId)!);
                   return (
                     <TableRow key={u.id}>
                       <TableCell>
                         <div className="flex items-center gap-2.5">
                           <Avatar name={u.name} size="sm" />
-                          <div className="font-medium">{u.name}{isSelf && <Badge variant="muted" className="ml-2">You</Badge>}</div>
+                          <div className="min-w-0">
+                            <div className="font-medium">
+                              {u.name}
+                              {isSelf && <Badge variant="muted" className="ml-2">You</Badge>}
+                            </div>
+                            {otherStoreNames.length > 0 && (
+                              <div className="truncate text-xs text-muted-foreground">
+                                Also in: {otherStoreNames.join(' · ')}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </TableCell>
                       <TableCell className="hidden text-muted-foreground sm:table-cell">{u.email}</TableCell>

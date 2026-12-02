@@ -648,6 +648,37 @@ const PurchaseReceiptLineSchema = new Schema(
   },
   { _id: false, versionKey: false, strict: false },
 );
+
+const StockTransferSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    number: { type: String, required: true, unique: true, index: true },
+    fromStoreId: { type: String, required: true, index: true },
+    toStoreId: { type: String, required: true, index: true },
+    actorId: { type: String, required: true },
+    status: { type: String, default: 'completed' },
+    note: { type: String, default: '' },
+    totalQty: { type: Number, required: true },
+    totalCostCents: { type: Number, default: 0 },
+    createdAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const StockTransferItemSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    transferId: { type: String, required: true, index: true },
+    fromProductId: { type: String, required: true },
+    toProductId: { type: String, required: true },
+    sku: { type: String, required: true },
+    productName: { type: String, required: true },
+    qty: { type: Number, required: true },
+    unitCostCents: { type: Number, default: 0 },
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
 // reuse same collection name so duplicate model registration errors don't fire
 export const M = {
   User: mongoose.models.User || mongoose.model('User', UserSchema),
@@ -688,4 +719,6 @@ export const M = {
   PurchaseOrderLine: mongoose.models.PurchaseOrderLine || mongoose.model('PurchaseOrderLine', PurchaseOrderLineSchema),
   PurchaseReceipt: mongoose.models.PurchaseReceipt || mongoose.model('PurchaseReceipt', PurchaseReceiptSchema),
   PurchaseReceiptLine: mongoose.models.PurchaseReceiptLine || mongoose.model('PurchaseReceiptLine', PurchaseReceiptLineSchema),
+  StockTransfer: mongoose.models.StockTransfer || mongoose.model('StockTransfer', StockTransferSchema),
+  StockTransferItem: mongoose.models.StockTransferItem || mongoose.model('StockTransferItem', StockTransferItemSchema),
 };

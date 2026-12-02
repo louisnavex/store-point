@@ -9,16 +9,18 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { AddStaffForm } from './add-staff-form';
+import { AddStaffForm, type ExistingStaffCandidate } from './add-staff-form';
 import { UserPlus } from 'lucide-react';
 import type { Role } from '@/lib/types';
 
 export function AddStaffDialog({
   storeId,
   availableRoles,
+  existingUsers = [],
 }: {
   storeId: string;
   availableRoles: Role[];
+  existingUsers?: ExistingStaffCandidate[];
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -32,10 +34,17 @@ export function AddStaffDialog({
         <DialogHeader>
           <DialogTitle>Add staff member</DialogTitle>
           <DialogDescription>
-            Creates a user account and assigns them to this store with the role you pick.
+            {existingUsers.length > 0
+              ? 'Assign an existing staff member from another branch or create a new user account.'
+              : 'Creates a user account and assigns them to this store with the role you pick.'}
           </DialogDescription>
         </DialogHeader>
-        <AddStaffForm storeId={storeId} availableRoles={availableRoles} onClose={() => setOpen(false)} />
+        <AddStaffForm
+          storeId={storeId}
+          availableRoles={availableRoles}
+          existingUsers={existingUsers}
+          onClose={() => setOpen(false)}
+        />
       </DialogContent>
     </Dialog>
   );

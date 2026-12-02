@@ -1,15 +1,18 @@
 import Link from 'next/link';
-import { requireActiveStore, can } from '@/lib/auth/guards';
+import { isRootUser, requireActiveStore, can } from '@/lib/auth/guards';
 import { Permission } from '@/lib/rbac';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
 import { categoriesRepo } from '@/lib/db/repositories/categories.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
+import { multistoreRepo } from '@/lib/db/repositories/multistore.repo';
+import { transfersRepo } from '@/lib/db/repositories/transfers.repo';
 import { PageHeader } from '@/components/ui/page-header';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
-import { Boxes, History } from 'lucide-react';
+import { ArrowLeftRight, Boxes, History } from 'lucide-react';
 import { formatMoney, marginPct, getCurrencySymbol } from '@/lib/utils';
 import { QuickAddProductDialog } from './quick-add-dialog';
 import { EditProductDialog } from './edit-product-dialog';
@@ -21,7 +24,8 @@ export default async function ProductsPage({
 }: {
   searchParams: Promise<{ category?: string }>;
 }) {
-  const { storeId, roles } = await requireActiveStore();
+  const { storeId, roles, session } = await requireActiveStore();
+  const root = await isRootUser(session);
   const store = storesRepo.byId(storeId)!;
   const allProducts = productsRepo.list(storeId);
   const categories = categoriesRepo.list(storeId);
@@ -46,6 +50,22 @@ export default async function ProductsPage({
   const canAdjust = can(roles, Permission.StockAdjust);
   const recentInventoryAudit = canAdjust ? productsRepo.inventoryAudit(storeId, undefined, 8) : [];
 
+  const authorizedReadStores = multistoreRepo.authorizedStoresWithPermission(
+    session.userId!,
+    root,
+    Permission.ProductsRead,
+  );
+  const isMultiStore = authorizedReadStores.length > 1;
+  const canTransfer =
+    multistoreRepo.authorizedStoresWithPermission(session.userId!, root, Permission.StockAdjust).length > 1 ||
+    multistoreRepo.authorizedStoresWithPermission(session.userId!, root, Permission.ProductsWrite).length > 1;
+  const networkStock = isMultiStore
+    ? transfersRepo.networkStockForStore(
+        storeId,
+        authorizedReadStores.map((s) => s.id),
+      )
+    : new Map();
+
   const chipBase =
     'inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-xs font-medium transition-colors';
   const chipActive = 'border-primary bg-primary text-primary-foreground';
@@ -61,14 +81,25 @@ export default async function ProductsPage({
             : 'Browse products, selling prices and stock levels.'
         }
         actions={
-          canEdit ? (
+          canEdit || (canAdjust && canTransfer) ? (
             <>
-              <CategoryManagerDialog storeId={storeId} categories={categories} />
-              <QuickAddProductDialog
-                storeId={storeId}
-                categories={categories.map(({ id, name }) => ({ id, name }))}
-                isManagerPlus={canSeeCost}
-              />
+              {canTransfer && (canAdjust || canEdit) && (
+                <Button asChild variant="outline" size="sm">
+                  <Link href="/transfers">
+                    <ArrowLeftRight className="h-4 w-4" /> Transfers &amp; sync
+                  </Link>
+                </Button>
+              )}
+              {canEdit && (
+                <>
+                  <CategoryManagerDialog storeId={storeId} categories={categories} />
+                  <QuickAddProductDialog
+                    storeId={storeId}
+                    categories={categories.map(({ id, name }) => ({ id, name }))}
+                    isManagerPlus={canSeeCost}
+                  />
+                </>
+              )}
             </>
           ) : undefined
         }
@@ -194,6 +225,22 @@ export default async function ProductsPage({
                                 </span>
                               ) : null}
                             </div>
+                            {isMultiStore && (() => {
+                              const peers = networkStock.get(p.sku.toLowerCase()) ?? [];
+                              if (peers.length === 0) return null;
+                              return (
+                                <div className="mt-1 truncate text-[11px] tabular-nums text-muted-foreground">
+                                  Other branches:{' '}
+                                  {peers
+                                    .slice(0, 3)
+                                    .map((peer: { storeName: string; stockQty: number; trackStock: 0 | 1 }) =>
+                                      peer.trackStock === 1 ? `${peer.storeName} (${peer.stockQty})` : peer.storeName,
+                                    )
+                                    .join(' · ')}
+                                  {peers.length > 3 ? ` · +${peers.length - 3} more` : ''}
+                                </div>
+                              );
+                            })()}
                           </div>
                         </div>
                       </TableCell>

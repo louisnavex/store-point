@@ -1,10 +1,12 @@
 'use client';
 import * as React from 'react';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ChevronDown, LogOut, Cloud, CloudOff, CheckCircle2 } from 'lucide-react';
+import { ChevronDown, LogOut, Cloud, CloudOff, CheckCircle2, LayoutGrid, Search } from 'lucide-react';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -42,6 +44,7 @@ export function Topbar({
 }) {
   const router = useRouter();
   const [poster, setPoster] = useState(syncStatus);
+  const [storeQuery, setStoreQuery] = useState('');
 
   useEffect(() => {
     let mounted = true;
@@ -126,23 +129,51 @@ export function Topbar({
                 <ChevronDown className="h-3.5 w-3.5 opacity-70" />
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[14rem] md:min-w-[16rem]">
+            <DropdownMenuContent align="end" className="min-w-[15rem] md:min-w-[17rem]">
               <DropdownMenuLabel>Switch store</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              {memberships.length === 0 && (
-                <div className="px-2 py-3 text-sm text-muted-foreground">No stores yet.</div>
-              )}
-              {memberships.map((m) => (
-                <DropdownMenuItem key={m.storeId} onClick={() => switchStore(m.storeId)}>
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="truncate text-sm font-medium">{m.storeName}</div>
-                      <div className="text-xs text-muted-foreground">{rolesLabel(m.roles)}</div>
-                    </div>
-                    {m.storeId === activeStoreId && <CheckCircle2 className="h-4 w-4 text-primary" />}
+              {memberships.length > 4 && (
+                <div className="px-2 pb-2" onKeyDown={(e) => e.stopPropagation()}>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
+                    <Input
+                      value={storeQuery}
+                      onChange={(e) => setStoreQuery(e.target.value)}
+                      placeholder="Filter stores…"
+                      className="h-8 pl-8 text-xs"
+                    />
                   </div>
-                </DropdownMenuItem>
-              ))}
+                </div>
+              )}
+              <DropdownMenuSeparator />
+              <div className="max-h-64 overflow-y-auto scroll-thin">
+                {memberships.length === 0 && (
+                  <div className="px-2 py-3 text-sm text-muted-foreground">No stores yet.</div>
+                )}
+                {memberships
+                  .filter((m) =>
+                    !storeQuery.trim()
+                      ? true
+                      : m.storeName.toLowerCase().includes(storeQuery.trim().toLowerCase()),
+                  )
+                  .map((m) => (
+                    <DropdownMenuItem key={m.storeId} onClick={() => switchStore(m.storeId)}>
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium">{m.storeName}</div>
+                          <div className="text-xs text-muted-foreground">{rolesLabel(m.roles)}</div>
+                        </div>
+                        {m.storeId === activeStoreId && <CheckCircle2 className="h-4 w-4 shrink-0 text-primary" />}
+                      </div>
+                    </DropdownMenuItem>
+                  ))}
+              </div>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem asChild>
+                <Link href="/stores" className="flex items-center gap-2 font-medium">
+                  <LayoutGrid className="h-4 w-4 text-muted-foreground" />
+                  All stores overview
+                </Link>
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (

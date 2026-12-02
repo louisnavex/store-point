@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  ArrowLeftRight,
   Boxes,
   Building2,
   Calculator,
@@ -71,10 +72,12 @@ const CATEGORY_META: Record<NavCategory, {
 
 const NAV: Item[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, category: 'Overview', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
+  { href: '/stores', label: 'Stores overview', icon: Home, category: 'Overview', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
   { href: '/messages', label: 'Messages', icon: MessageSquare, category: 'Communication', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
   { href: '/settings/announcements', label: 'Global announcements', icon: Megaphone, category: 'Communication', roles: ['ROOT_ADMIN'] },
   { href: '/pos', label: 'Cash Register (POS)', icon: ScanLine, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'SALES_AGENT'] },
   { href: '/products', label: 'Products', icon: Boxes, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
+  { href: '/transfers', label: 'Transfers & sync', icon: ArrowLeftRight, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY'], perm: Permission.StockAdjust },
   { href: '/customers', label: 'Customers', icon: Users, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
   { href: '/purchases', label: 'Purchases', icon: Truck, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.ProcurementRead },
   { href: '/suppliers', label: 'Suppliers', icon: Building2, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.ProcurementRead },
@@ -86,7 +89,6 @@ const NAV: Item[] = [
   { href: '/storefront', label: 'Online storefront', icon: Globe, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.StorefrontRead },
   { href: '/settings/brand', label: 'Store branding', icon: Palette, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
   { href: '/settings/audit', label: 'Audit log', icon: ShieldCheck, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'] },
-  { href: '/stores', label: 'Switch store', icon: Home, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
   { href: '/settings/profile', label: 'My profile', icon: Settings, category: 'Account', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'] },
 ];
 
@@ -286,7 +288,7 @@ export function Sidebar({
   const items = NAV.filter(
     (n) =>
       n.roles.some((r) => roles.includes(r)) &&
-      (n.href !== '/stores' || isMultiStore) &&
+      ((n.href !== '/stores' && n.href !== '/transfers') || isMultiStore) &&
       (!n.perm || can(roles, n.perm)),
   ).map((item) => (item.href === '/messages' ? { ...item, badge: unreadMessages } : item));
   const activeCategory = items.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.category;

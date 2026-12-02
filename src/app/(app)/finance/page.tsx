@@ -41,6 +41,7 @@ import { TransferDialog } from './transfer-dialog';
 import { PaymentRouting } from './payment-routing';
 import { BackfillButton } from './backfill-button';
 import { ExportLedgerButton } from './export-ledger-button';
+import { SwitchStoreButton } from '../stores/switch-store-button';
 
 function typeVariant(type: FinanceTransactionType) {
   if (type === 'sale' || type === 'capital' || type === 'opening') return 'success' as const;
@@ -231,7 +232,16 @@ export default async function FinancePage() {
                 {platform.rows.map((row) => (
                   <TableRow key={row.storeId}>
                     <TableCell className="font-medium">
-                      {row.storeId === storeId ? row.storeName : <Link className="hover:underline" href="/stores">{row.storeName}</Link>}
+                      {row.storeId === storeId ? (
+                        row.storeName
+                      ) : (
+                        <SwitchStoreButton
+                          storeId={row.storeId}
+                          redirectTo="/finance"
+                          label={row.storeName}
+                          inlineLink
+                        />
+                      )}
                     </TableCell>
                     <TableCell className="text-right">{formatMoney(row.cashCents, row.currency)}</TableCell>
                     <TableCell className="text-right">{formatMoney(row.inventoryCostCents, row.currency)}</TableCell>

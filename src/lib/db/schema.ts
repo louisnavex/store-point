@@ -1241,6 +1241,78 @@ export const MIGRATIONS: Migration[] = [
         ON storefront_contacts(storeId, status, createdAt);
     `,
   },
+  {
+    // Inter-store inventory transfers: atomic movement of stock between stores
+    // with full item-level history and append-only triggers.
+    id: '0024_stock_transfers',
+    check: (d) => hasTable(d, 'stock_transfers')
+      && hasTable(d, 'stock_transfer_items')
+      && hasIndex(d, 'idx_stock_transfers_from')
+      && hasIndex(d, 'idx_stock_transfers_to')
+      && hasIndex(d, 'idx_stock_transfer_items_transfer')
+      && hasTrigger(d, 'prevent_stock_transfer_update')
+      && hasTrigger(d, 'prevent_stock_transfer_delete')
+      && hasTrigger(d, 'prevent_stock_transfer_item_update')
+      && hasTrigger(d, 'prevent_stock_transfer_item_delete'),
+    sql: `
+      CREATE TABLE IF NOT EXISTS stock_transfers (
+        id TEXT PRIMARY KEY,
+        number TEXT NOT NULL UNIQUE,
+        fromStoreId TEXT NOT NULL,
+        toStoreId TEXT NOT NULL,
+        actorId TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'completed',
+        note TEXT NOT NULL DEFAULT '',
+        totalQty INTEGER NOT NULL,
+        totalCostCents INTEGER NOT NULL DEFAULT 0,
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(fromStoreId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(toStoreId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(actorId) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_transfers_from
+        ON stock_transfers(fromStoreId, createdAt);
+      CREATE INDEX IF NOT EXISTS idx_stock_transfers_to
+        ON stock_transfers(toStoreId, createdAt);
+
+      CREATE TABLE IF NOT EXISTS stock_transfer_items (
+        id TEXT PRIMARY KEY,
+        transferId TEXT NOT NULL,
+        fromProductId TEXT NOT NULL,
+        toProductId TEXT NOT NULL,
+        sku TEXT NOT NULL,
+        productName TEXT NOT NULL,
+        qty INTEGER NOT NULL,
+        unitCostCents INTEGER NOT NULL DEFAULT 0,
+        FOREIGN KEY(transferId) REFERENCES stock_transfers(id) ON DELETE CASCADE,
+        FOREIGN KEY(fromProductId) REFERENCES products(id),
+        FOREIGN KEY(toProductId) REFERENCES products(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_transfer_items_transfer
+        ON stock_transfer_items(transferId);
+
+      CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_update
+      BEFORE UPDATE ON stock_transfers
+      BEGIN
+        SELECT RAISE(ABORT, 'stock transfers are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_delete
+      BEFORE DELETE ON stock_transfers
+      BEGIN
+        SELECT RAISE(ABORT, 'stock transfers are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_item_update
+      BEFORE UPDATE ON stock_transfer_items
+      BEGIN
+        SELECT RAISE(ABORT, 'stock transfer items are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_item_delete
+      BEFORE DELETE ON stock_transfer_items
+      BEGIN
+        SELECT RAISE(ABORT, 'stock transfer items are append-only');
+      END;
+    `,
+  },
 ];
 
 export { hasColumn, hasIndex, hasTable };

@@ -26,7 +26,9 @@ export async function addStaff(
   const roles = normalizeRoles(input.roles);
   if (roles.length === 0) return { error: 'Pick at least one role.' };
   if (roles.includes('ROOT_ADMIN') && !actorIsRoot) return { error: 'Only root admin can grant ROOT_ADMIN.' };
-  if (usersRepo.byEmail(input.email)) return { error: 'A user with that email already exists.' };
+  if (usersRepo.byEmail(input.email)) {
+    return { error: 'A user with that email already exists. Use "Assign existing" to add them to this store.' };
+  }
   try {
     const user = await usersRepo.create({
       email: input.email,
@@ -48,6 +50,60 @@ export async function addStaff(
   } catch (e) {
     return { error: (e as Error).message };
   }
+}
+
+export async function assignExistingStaff(
+  storeId: string,
+  input: { userId: string; roles: Role[] },
+) {
+  const session = await requireUser();
+  if (!session.userId || session.activeStoreId !== storeId) return { error: 'Unauthorized' };
+  const actorIsRoot = await isRootUser(session);
+  if (!actorIsRoot) ensure(await activeRolesFor(session, storeId), Permission.UsersManage);
+
+  const roles = normalizeRoles(input.roles);
+  if (roles.length === 0) return { error: 'Pick at least one role.' };
+  if (roles.includes('ROOT_ADMIN') && !actorIsRoot) {
+    return { error: 'Only root admin can grant ROOT_ADMIN.' };
+  }
+
+  const targetUser = usersRepo.byId(input.userId);
+  if (!targetUser) return { error: 'User not found.' };
+  if (!actorIsRoot && targetUser.isRoot === 1) {
+    return { error: 'Only root admin can manage root accounts.' };
+  }
+
+  if (!actorIsRoot) {
+    const actorMemberships = membershipsRepo.forUser(session.userId);
+    const actorManagedStoreIds = new Set(
+      actorMemberships
+        .filter((m) => can(rolesOf(m), Permission.UsersManage))
+        .map((m) => m.storeId),
+    );
+    const targetMemberships = membershipsRepo.forUser(targetUser.id);
+    const sharesManagedStore = targetMemberships.some((m) => actorManagedStoreIds.has(m.storeId));
+    if (!sharesManagedStore) {
+      return { error: 'You can only assign existing staff from stores you manage.' };
+    }
+  }
+
+  if (membershipsRepo.activeRole(targetUser.id, storeId)) {
+    return { error: 'This user is already an active member of this store.' };
+  }
+
+  const membership = membershipsRepo.upsert(targetUser.id, storeId, roles);
+  auditRepo.record({
+    storeId,
+    actorId: session.userId,
+    actorEmail: session.email ?? null,
+    action: 'user.assign_existing',
+    entityType: 'Membership',
+    entityId: membership.id,
+    metadata: { userId: targetUser.id, email: targetUser.email, roles },
+  });
+  revalidatePath('/users');
+  revalidatePath('/stores');
+  return { ok: true, userId: targetUser.id };
 }
 
 export async function setRoles(membershipId: string, roles: Role[]) {
