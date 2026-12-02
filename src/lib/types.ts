@@ -60,6 +60,8 @@ export type AuditAction =
   | 'product.update'
   | 'product.delete'
   | 'product.category_create'
+  | 'product.category_update'
+  | 'product.category_delete'
   | 'product.clone'
   | 'inventory.transfer_out'
   | 'inventory.transfer_in'

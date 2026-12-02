@@ -35,7 +35,7 @@ export function EditProductDialog({
 }: {
   product: ProductData;
   storeId: string;
-  categories: Array<{ id: string; name: string }>;
+  categories: Array<{ id: string; name: string; parentId?: string | null }>;
   isManagerPlus: boolean;
 }) {
   const [open, setOpen] = useState(false);

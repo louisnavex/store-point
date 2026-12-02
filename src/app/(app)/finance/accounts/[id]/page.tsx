@@ -127,14 +127,14 @@ export default async function FinanceAccountPage({ params }: PageProps) {
         <Card className="shadow-sm">
           <CardContent className="p-4 sm:p-5">
             <div className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Total in</div>
-            <div className="mt-1 text-2xl font-semibold tracking-tight text-success">{formatMoney(totals.inCents, store.currency, sym)}</div>
+            <div className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-success">{formatMoney(totals.inCents, store.currency, sym)}</div>
             <div className="mt-1 text-xs text-muted-foreground">lifetime</div>
           </CardContent>
         </Card>
         <Card className="shadow-sm">
           <CardContent className="p-4 sm:p-5">
             <div className="text-[11px] uppercase tracking-wide text-muted-foreground sm:text-xs">Total out</div>
-            <div className="mt-1 text-2xl font-semibold tracking-tight text-destructive">{formatMoney(totals.outCents, store.currency, sym)}</div>
+            <div className="mt-1 text-2xl font-semibold tabular-nums tracking-tight text-destructive">{formatMoney(totals.outCents, store.currency, sym)}</div>
             <div className="mt-1 text-xs text-muted-foreground">lifetime</div>
           </CardContent>
         </Card>
@@ -182,49 +182,40 @@ export default async function FinanceAccountPage({ params }: PageProps) {
               />
             </div>
           ) : (
-            <Table className="min-w-[720px]">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Description</TableHead>
-                  <TableHead className="text-right">In</TableHead>
-                  <TableHead className="text-right">Out</TableHead>
-                  <TableHead className="text-right">Balance</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
+            <>
+              <div className="divide-y md:hidden">
                 {statement.map((row) => {
                   const { transaction, entry } = row;
                   return (
-                    <TableRow key={entry.id}>
-                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {new Date(transaction.occurredAt).toLocaleString()}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap items-center gap-1">
-                          <Badge variant="secondary">{FINANCE_TRANSACTION_TYPE_LABEL[transaction.type]}</Badge>
-                          {reversedIds.has(transaction.id) && <Badge variant="muted">reversed</Badge>}
+                    <div key={entry.id} className="space-y-2 p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <Badge variant="secondary">{FINANCE_TRANSACTION_TYPE_LABEL[transaction.type]}</Badge>
+                            {reversedIds.has(transaction.id) && <Badge variant="muted">reversed</Badge>}
+                          </div>
+                          <div className="mt-1.5 text-sm font-medium">{transaction.description}</div>
+                          <div className="mt-0.5 text-xs text-muted-foreground">
+                            {financeCategoryLabel(transaction.category)}
+                            {transaction.createdBy ? ` · ${users.get(transaction.createdBy) ?? 'staff'}` : ''}
+                          </div>
                         </div>
-                      </TableCell>
-                      <TableCell className="max-w-[24rem]">
-                        <div className="truncate font-medium">{transaction.description}</div>
-                        <div className="truncate text-xs text-muted-foreground">
-                          {financeCategoryLabel(transaction.category)}
-                          {transaction.createdBy ? ` · ${users.get(transaction.createdBy) ?? 'staff'}` : ''}
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div
+                            className={`text-sm font-semibold ${
+                              entry.amountCents > 0 ? 'text-success' : entry.amountCents < 0 ? 'text-destructive' : ''
+                            }`}
+                          >
+                            {entry.amountCents > 0 ? '+' : entry.amountCents < 0 ? '−' : ''}
+                            {formatMoney(Math.abs(entry.amountCents), store.currency, sym)}
+                          </div>
+                          <div className="text-[11px] text-muted-foreground">
+                            Bal {formatMoney(row.runningBalanceCents, store.currency, sym)}
+                          </div>
                         </div>
-                      </TableCell>
-                      <TableCell className="text-right text-success">
-                        {entry.amountCents > 0 ? formatMoney(entry.amountCents, store.currency, sym) : '—'}
-                      </TableCell>
-                      <TableCell className="text-right text-destructive">
-                        {entry.amountCents < 0 ? formatMoney(-entry.amountCents, store.currency, sym) : '—'}
-                      </TableCell>
-                      <TableCell className="text-right font-semibold">
-                        {formatMoney(row.runningBalanceCents, store.currency, sym)}
-                      </TableCell>
-                      <TableCell className="text-right">
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs tabular-nums text-muted-foreground">
+                        <span>{new Date(transaction.occurredAt).toLocaleString()}</span>
                         {canAdjust && REVERSIBLE_TYPES.has(transaction.type) && !reversedIds.has(transaction.id) && (
                           <ReverseTransactionDialog
                             storeId={storeId}
@@ -232,12 +223,71 @@ export default async function FinanceAccountPage({ params }: PageProps) {
                             description={transaction.description}
                           />
                         )}
-                      </TableCell>
-                    </TableRow>
+                      </div>
+                    </div>
                   );
                 })}
-              </TableBody>
-            </Table>
+              </div>
+
+              <div className="hidden md:block">
+                <Table className="min-w-[720px]">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Date</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead>Description</TableHead>
+                      <TableHead className="text-right">In</TableHead>
+                      <TableHead className="text-right">Out</TableHead>
+                      <TableHead className="text-right">Balance</TableHead>
+                      <TableHead />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {statement.map((row) => {
+                      const { transaction, entry } = row;
+                      return (
+                        <TableRow key={entry.id}>
+                          <TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
+                            {new Date(transaction.occurredAt).toLocaleString()}
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <Badge variant="secondary">{FINANCE_TRANSACTION_TYPE_LABEL[transaction.type]}</Badge>
+                              {reversedIds.has(transaction.id) && <Badge variant="muted">reversed</Badge>}
+                            </div>
+                          </TableCell>
+                          <TableCell className="max-w-[24rem]">
+                            <div className="truncate font-medium">{transaction.description}</div>
+                            <div className="truncate text-xs text-muted-foreground">
+                              {financeCategoryLabel(transaction.category)}
+                              {transaction.createdBy ? ` · ${users.get(transaction.createdBy) ?? 'staff'}` : ''}
+                            </div>
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums text-success">
+                            {entry.amountCents > 0 ? formatMoney(entry.amountCents, store.currency, sym) : '—'}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums text-destructive">
+                            {entry.amountCents < 0 ? formatMoney(-entry.amountCents, store.currency, sym) : '—'}
+                          </TableCell>
+                          <TableCell className="text-right font-semibold tabular-nums">
+                            {formatMoney(row.runningBalanceCents, store.currency, sym)}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {canAdjust && REVERSIBLE_TYPES.has(transaction.type) && !reversedIds.has(transaction.id) && (
+                              <ReverseTransactionDialog
+                                storeId={storeId}
+                                transactionId={transaction.id}
+                                description={transaction.description}
+                              />
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -267,12 +317,12 @@ export default async function FinanceAccountPage({ params }: PageProps) {
               <TableBody>
                 {reconciliations.map((reconciliation) => (
                   <TableRow key={reconciliation.id}>
-                    <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+                    <TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">
                       {new Date(reconciliation.createdAt).toLocaleString()}
                     </TableCell>
-                    <TableCell className="text-right">{formatMoney(reconciliation.expectedCents, store.currency, sym)}</TableCell>
-                    <TableCell className="text-right">{formatMoney(reconciliation.countedCents, store.currency, sym)}</TableCell>
-                    <TableCell className={`text-right font-semibold ${reconciliation.varianceCents < 0 ? 'text-destructive' : reconciliation.varianceCents > 0 ? 'text-success' : ''}`}>
+                    <TableCell className="text-right tabular-nums">{formatMoney(reconciliation.expectedCents, store.currency, sym)}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatMoney(reconciliation.countedCents, store.currency, sym)}</TableCell>
+                    <TableCell className={`text-right font-semibold tabular-nums ${reconciliation.varianceCents < 0 ? 'text-destructive' : reconciliation.varianceCents > 0 ? 'text-success' : ''}`}>
                       {formatMoney(reconciliation.varianceCents, store.currency, sym)}
                     </TableCell>
                     <TableCell>

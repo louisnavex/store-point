@@ -18,14 +18,14 @@ export function QuickAddProductDialog({
   isManagerPlus,
 }: {
   storeId: string;
-  categories: Array<{ id: string; name: string }>;
+  categories: Array<{ id: string; name: string; parentId?: string | null }>;
   isManagerPlus: boolean;
 }) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button>
+        <Button size="sm" className="h-9 sm:h-10">
           <Plus className="h-4 w-4" /> New product
         </Button>
       </DialogTrigger>

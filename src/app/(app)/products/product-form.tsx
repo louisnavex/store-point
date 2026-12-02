@@ -56,11 +56,37 @@ export function ProductForm({
   storeId: string;
   mode: 'create' | 'edit';
   initial?: Initial;
-  categories: Array<{ id: string; name: string }>;
+  categories: Array<{ id: string; name: string; parentId?: string | null }>;
   isManagerPlus: boolean;
   onClose?: () => void;
 }) {
   const router = useRouter();
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const [deleting, setDeleting] = React.useState(false);
+  const orderedCategories = React.useMemo(() => {
+    const parents = categories.filter((c) => !c.parentId);
+    const byParent = new Map<string, Array<{ id: string; name: string; parentId?: string | null }>>();
+    for (const c of categories) {
+      if (c.parentId) {
+        const list = byParent.get(c.parentId) ?? [];
+        list.push(c);
+        byParent.set(c.parentId, list);
+      }
+    }
+    const out: Array<{ id: string; label: string }> = [];
+    for (const p of parents) {
+      out.push({ id: p.id, label: p.name });
+      for (const child of byParent.get(p.id) ?? []) {
+        out.push({ id: child.id, label: `${p.name} › ${child.name}` });
+      }
+    }
+    // Include any orphaned subcategories defensively
+    const seen = new Set(out.map((item) => item.id));
+    for (const c of categories) {
+      if (!seen.has(c.id)) out.push({ id: c.id, label: c.name });
+    }
+    return out;
+  }, [categories]);
   const initialImages = React.useMemo(() => initial?.images ?? [], [initial]);
   const [images, setImages] = React.useState<string[]>(initialImages);
   const [queuedFiles, setQueuedFiles] = React.useState<File[]>([]);
@@ -138,15 +164,17 @@ export function ProductForm({
 
   async function onDelete() {
     if (!initial?.id) return;
-    if (!confirm('Remove this product? It will no longer appear in the cash register but stays in your records.')) return;
+    setDeleting(true);
     const fd = new FormData();
     fd.append('id', initial.id);
     const result = await deleteProduct(storeId, fd);
+    setDeleting(false);
     if ((result as { error?: string })?.error) {
       toast.error((result as { error: string }).error);
       return;
     }
     toast.success('Product removed');
+    onClose?.();
     router.push('/products');
     router.refresh();
   }
@@ -178,9 +206,9 @@ export function ProductForm({
           className="h-10 w-full rounded-md border border-input bg-background px-3 text-base md:text-sm focus:outline-none focus:ring-2 focus:ring-ring"
         >
           <option value="">No category</option>
-          {categories.map((category) => (
+          {orderedCategories.map((category) => (
             <option key={category.id} value={category.id}>
-              {category.name}
+              {category.label}
             </option>
           ))}
         </select>
@@ -257,9 +285,20 @@ export function ProductForm({
 
       <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border-t pt-4">
         {mode === 'edit' && isManagerPlus ? (
-          <Button type="button" variant="ghost" className="text-destructive" onClick={onDelete}>
-            Delete
-          </Button>
+          confirmDelete ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="destructive" size="sm" disabled={deleting} onClick={onDelete}>
+                {deleting ? 'Removing…' : 'Confirm remove'}
+              </Button>
+              <Button type="button" variant="ghost" size="sm" disabled={deleting} onClick={() => setConfirmDelete(false)}>
+                Keep product
+              </Button>
+            </div>
+          ) : (
+            <Button type="button" variant="ghost" className="text-destructive" onClick={() => setConfirmDelete(true)}>
+              Delete
+            </Button>
+          )
         ) : <span />}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={() => onClose ? onClose() : router.push('/products')}>Cancel</Button>

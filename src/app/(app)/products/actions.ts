@@ -90,7 +90,89 @@ export async function createCategory(storeId: string, fd: FormData) {
     });
     revalidatePath('/products');
     revalidatePath('/storefront');
+    revalidatePath('/pos');
     return { ok: true, id: category.id, name: category.name };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function updateCategory(storeId: string, fd: FormData) {
+  const session = await requireUser();
+  if (!session.userId || !session.activeStoreId) return { error: 'Unauthorized' };
+  if (session.activeStoreId !== storeId) return { error: 'Not allowed' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.ProductsWrite)) return { error: 'Not allowed' };
+
+  const parsed = z
+    .object({
+      id: z.string().min(1),
+      name: z.string().trim().min(1, 'Category name is required.').max(60),
+      description: z.string().trim().max(200).optional().default(''),
+      parentId: z.string().trim().max(60).nullish().transform((v) => v || null),
+    })
+    .safeParse({
+      id: fd.get('id'),
+      name: fd.get('name'),
+      description: fd.get('description') ?? '',
+      parentId: fd.get('parentId'),
+    });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  try {
+    const category = categoriesRepo.update(storeId, parsed.data.id, {
+      name: parsed.data.name,
+      description: parsed.data.description,
+      parentId: parsed.data.parentId,
+    });
+    if (!category) return { error: 'Category not found.' };
+    auditRepo.record({
+      storeId,
+      actorId: session.userId,
+      actorEmail: session.email ?? null,
+      action: 'product.category_update',
+      entityType: 'ProductCategory',
+      entityId: category.id,
+      metadata: { name: category.name, parentId: category.parentId },
+    });
+    revalidatePath('/products');
+    revalidatePath('/storefront');
+    revalidatePath('/pos');
+    return { ok: true, id: category.id, name: category.name };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function deleteCategory(storeId: string, categoryId: string) {
+  const session = await requireUser();
+  if (!session.userId || !session.activeStoreId) return { error: 'Unauthorized' };
+  if (session.activeStoreId !== storeId) return { error: 'Not allowed' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.ProductsWrite)) return { error: 'Not allowed' };
+
+  const parsedId = z.string().min(1).safeParse(categoryId);
+  if (!parsedId.success) return { error: 'Invalid category ID.' };
+
+  const existing = categoriesRepo.byId(storeId, parsedId.data);
+  if (!existing) return { error: 'Category not found.' };
+
+  try {
+    const ok = categoriesRepo.softDelete(storeId, parsedId.data);
+    if (!ok) return { error: 'Category not found.' };
+    auditRepo.record({
+      storeId,
+      actorId: session.userId,
+      actorEmail: session.email ?? null,
+      action: 'product.category_delete',
+      entityType: 'ProductCategory',
+      entityId: parsedId.data,
+      metadata: { name: existing.name },
+    });
+    revalidatePath('/products');
+    revalidatePath('/storefront');
+    revalidatePath('/pos');
+    return { ok: true };
   } catch (e) {
     return { error: (e as Error).message };
   }

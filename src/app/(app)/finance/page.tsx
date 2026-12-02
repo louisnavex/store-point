@@ -28,11 +28,10 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { formatMoney, getCurrencySymbol } from '@/lib/utils';
 import {
   FINANCE_ACCOUNT_KIND_LABEL,
-  FINANCE_TRANSACTION_TYPE_LABEL,
   PAYMENT_METHOD_LABEL,
   financeCategoryLabel,
 } from '@/lib/finance-meta';
-import type { FinanceTransactionType, PaymentMethod } from '@/lib/types';
+import type { PaymentMethod } from '@/lib/types';
 import { FinanceChart } from './finance-chart';
 import { AddAccountDialog } from './add-account-dialog';
 import { RecordExpenseDialog } from './record-expense-dialog';
@@ -42,14 +41,7 @@ import { PaymentRouting } from './payment-routing';
 import { BackfillButton } from './backfill-button';
 import { ExportLedgerButton } from './export-ledger-button';
 import { SwitchStoreButton } from '../stores/switch-store-button';
-
-function typeVariant(type: FinanceTransactionType) {
-  if (type === 'sale' || type === 'capital' || type === 'opening') return 'success' as const;
-  if (type === 'refund' || type === 'sale_purge' || type === 'owner_draw') return 'destructive' as const;
-  if (type === 'expense') return 'warning' as const;
-  if (type === 'adjustment' || type === 'reconciliation') return 'secondary' as const;
-  return 'muted' as const;
-}
+import { FinanceLedgerClient } from './finance-ledger-client';
 
 export default async function FinancePage() {
   const { storeId, roles } = await requireActiveStore();
@@ -64,7 +56,8 @@ export default async function FinancePage() {
   const summary = financeRepo.summary(storeId);
   const mappings = financeRepo.mappings(storeId);
   const mappingByMethod = Object.fromEntries(mappings.map((mapping) => [mapping.method, mapping.accountId]));
-  const transactions = financeRepo.recentTransactions(storeId, 14);
+  const transactions = financeRepo.recentTransactions(storeId, 100);
+  const reversedIds = Array.from(financeRepo.reversedTransactionIds(storeId));
   const series = financeRepo.dailySeries(storeId, 30);
 
   const monthStart = new Date();
@@ -217,21 +210,11 @@ export default async function FinancePage() {
               <MiniStat label="Supplier payables" value={formatMoney(platform.payablesCents, store.currency, sym)} />
               <MiniStat label="Net platform finance" value={formatMoney(platform.netFinanceCents, store.currency, sym)} />
             </div>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Store</TableHead>
-                  <TableHead className="text-right">Cash</TableHead>
-                  <TableHead className="text-right">Stock at cost</TableHead>
-                  <TableHead className="text-right">Payables</TableHead>
-                  <TableHead className="text-right">Net finance</TableHead>
-                  <TableHead className="text-right">Month expenses</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {platform.rows.map((row) => (
-                  <TableRow key={row.storeId}>
-                    <TableCell className="font-medium">
+            <div className="divide-y rounded-lg border md:hidden">
+              {platform.rows.map((row) => (
+                <div key={row.storeId} className="space-y-2 p-3.5 text-sm">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold">
                       {row.storeId === storeId ? (
                         row.storeName
                       ) : (
@@ -242,16 +225,57 @@ export default async function FinancePage() {
                           inlineLink
                         />
                       )}
-                    </TableCell>
-                    <TableCell className="text-right">{formatMoney(row.cashCents, row.currency)}</TableCell>
-                    <TableCell className="text-right">{formatMoney(row.inventoryCostCents, row.currency)}</TableCell>
-                    <TableCell className="text-right text-muted-foreground">{formatMoney(row.payablesCents, row.currency)}</TableCell>
-                    <TableCell className="text-right font-semibold">{formatMoney(row.netFinanceCents, row.currency)}</TableCell>
-                    <TableCell className="text-right text-muted-foreground">{formatMoney(row.monthExpenseCents, row.currency)}</TableCell>
+                    </span>
+                    <span className="font-semibold tabular-nums">
+                      {formatMoney(row.netFinanceCents, row.currency)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs tabular-nums text-muted-foreground">
+                    <span>Cash: {formatMoney(row.cashCents, row.currency)}</span>
+                    <span className="text-right">Stock: {formatMoney(row.inventoryCostCents, row.currency)}</span>
+                    <span>Payables: {formatMoney(row.payablesCents, row.currency)}</span>
+                    <span className="text-right">Month exp: {formatMoney(row.monthExpenseCents, row.currency)}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="hidden md:block">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Store</TableHead>
+                    <TableHead className="text-right">Cash</TableHead>
+                    <TableHead className="text-right">Stock at cost</TableHead>
+                    <TableHead className="text-right">Payables</TableHead>
+                    <TableHead className="text-right">Net finance</TableHead>
+                    <TableHead className="text-right">Month expenses</TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {platform.rows.map((row) => (
+                    <TableRow key={row.storeId}>
+                      <TableCell className="font-medium">
+                        {row.storeId === storeId ? (
+                          row.storeName
+                        ) : (
+                          <SwitchStoreButton
+                            storeId={row.storeId}
+                            redirectTo="/finance"
+                            label={row.storeName}
+                            inlineLink
+                          />
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums">{formatMoney(row.cashCents, row.currency)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{formatMoney(row.inventoryCostCents, row.currency)}</TableCell>
+                      <TableCell className="text-right tabular-nums text-muted-foreground">{formatMoney(row.payablesCents, row.currency)}</TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums">{formatMoney(row.netFinanceCents, row.currency)}</TableCell>
+                      <TableCell className="text-right tabular-nums text-muted-foreground">{formatMoney(row.monthExpenseCents, row.currency)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           </CardContent>
         </Card>
       )}
@@ -269,13 +293,13 @@ export default async function FinancePage() {
           <CardContent>
             <FinanceChart series={series} currency={store.currency} currencySymbol={sym} />
             <div className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
-              <div className="rounded-md border bg-muted/20 px-3 py-2">
+              <div className="rounded-md border bg-muted/20 px-3 py-2 tabular-nums">
                 Money in this month: <strong>{formatMoney(summary.monthInflowCents, store.currency, sym)}</strong>
               </div>
-              <div className="rounded-md border bg-muted/20 px-3 py-2">
+              <div className="rounded-md border bg-muted/20 px-3 py-2 tabular-nums">
                 Money out this month: <strong>{formatMoney(summary.monthOutflowCents, store.currency, sym)}</strong>
               </div>
-              <div className="rounded-md border bg-muted/20 px-3 py-2">
+              <div className="rounded-md border bg-muted/20 px-3 py-2 tabular-nums">
                 Net: <strong className={monthNet >= 0 ? 'text-success' : 'text-destructive'}>{formatMoney(monthNet, store.currency, sym)}</strong>
               </div>
             </div>
@@ -418,12 +442,12 @@ export default async function FinancePage() {
                       <li key={bucket.category}>
                         <div className="flex items-center justify-between gap-2 text-sm">
                           <span className="capitalize">{financeCategoryLabel(bucket.category)}</span>
-                          <span className="font-medium">{formatMoney(bucket.cents, store.currency, sym)}</span>
+                          <span className="font-medium tabular-nums">{formatMoney(bucket.cents, store.currency, sym)}</span>
                         </div>
                         <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted">
                           <div className="h-full bg-amber-500" style={{ width: `${share}%` }} />
                         </div>
-                        <div className="mt-0.5 text-[11px] text-muted-foreground">
+                        <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">
                           {bucket.count} entr{bucket.count === 1 ? 'y' : 'ies'} · {share}%
                         </div>
                       </li>
@@ -436,69 +460,15 @@ export default async function FinancePage() {
         </div>
       </div>
 
-      <Card className="overflow-hidden border-border/70 shadow-sm">
-        <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2">
-            <Banknote className="h-4 w-4" /> Latest ledger activity
-          </CardTitle>
-          <CardDescription>Latest 14 postings across every account. Export the full ledger for a date range.</CardDescription>
-        </CardHeader>
-        <CardContent className="p-0">
-          {transactions.length === 0 ? (
-            <div className="p-6">
-              <EmptyState
-                icon={<ArrowLeftRight className="h-6 w-6" />}
-                title="Nothing posted yet"
-                description="Sales post automatically. Use Record money out for purchases, rent, wages, and withdrawals."
-              />
-            </div>
-          ) : (
-            <Table className="min-w-[680px]">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Date</TableHead>
-                  <TableHead>Type</TableHead>
-                  <TableHead>Description</TableHead>
-                  <TableHead>Account</TableHead>
-                  <TableHead className="text-right">Amount</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {transactions.map((transaction) => {
-                  const net = transaction.entries.reduce((total, entry) => total + entry.amountCents, 0);
-                  const accountNames = transaction.entries.map((entry) => entry.accountName).join(' → ');
-                  return (
-                    <TableRow key={transaction.id}>
-                      <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
-                        {new Date(transaction.occurredAt).toLocaleString()}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={typeVariant(transaction.type)}>
-                          {FINANCE_TRANSACTION_TYPE_LABEL[transaction.type]}
-                        </Badge>
-                      </TableCell>
-                      <TableCell className="max-w-[22rem]">
-                        <div className="truncate font-medium">{transaction.description}</div>
-                        <div className="truncate text-xs text-muted-foreground">
-                          {financeCategoryLabel(transaction.category)}
-                        </div>
-                      </TableCell>
-                      <TableCell className="max-w-[14rem] truncate text-xs text-muted-foreground">
-                        {accountNames}
-                      </TableCell>
-                      <TableCell className={`text-right font-semibold ${net < 0 ? 'text-destructive' : net > 0 ? 'text-success' : ''}`}>
-                        {transaction.type === 'transfer'
-                          ? formatMoney(transaction.amountCents, store.currency, sym)
-                          : `${net > 0 ? '+' : net < 0 ? '−' : ''}${formatMoney(Math.abs(net), store.currency, sym)}`}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+      <FinanceLedgerClient
+        storeId={storeId}
+        currency={store.currency}
+        sym={sym}
+        transactions={transactions}
+        accounts={summary.accounts.map(({ id, name }) => ({ id, name }))}
+        reversedIds={reversedIds}
+        canAdjust={canAdjust}
+      />
 
       {hasUnposted && !canAdjust && (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -547,7 +517,7 @@ function MiniStat({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-md border bg-muted/20 px-3 py-2">
       <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div className="mt-1 text-lg font-semibold">{value}</div>
+      <div className="mt-1 text-lg font-semibold tabular-nums">{value}</div>
     </div>
   );
 }

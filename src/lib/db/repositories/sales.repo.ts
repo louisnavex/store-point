@@ -931,4 +931,93 @@ export const salesRepo = {
     }
     return { revenueCents: revenue, costCents: cost, profitCents: revenue - cost };
   },
+
+  /** Range-based profit breakdown (root/manager only). */
+  profitSummary(
+    storeId: string,
+    fromISO: string,
+    toISO: string,
+  ): {
+    revenueCents: number;
+    costCents: number;
+    profitCents: number;
+    unitsSold: number;
+    salesCount: number;
+    refundsCents: number;
+    byProduct: Array<{
+      productId: string;
+      qty: number;
+      revenueCents: number;
+      costCents: number;
+      profitCents: number;
+    }>;
+  } {
+    const db = getDB();
+    const rows = db
+      .prepare<
+        [string, string, string],
+        { saleId: string; productId: string; qty: number; sellCentsSnapshot: number; costCents: number }
+      >(
+        `SELECT si.saleId, si.productId, si.qty, si.sellCentsSnapshot, p.costCents
+         FROM sale_items si
+         JOIN sales s ON s.id = si.saleId
+         JOIN products p ON p.id = si.productId
+         WHERE s.storeId = ? AND s.deletedAt IS NULL
+           AND s.createdAt >= ? AND s.createdAt < ?
+           AND s.status IN ('completed','partial_refund')`,
+      )
+      .all(storeId, fromISO, toISO);
+
+    const refundsRow = db
+      .prepare<[string, string, string], { total: number | null }>(
+        `SELECT COALESCE(SUM(r.totalRefundCents), 0) AS total
+         FROM refunds r
+         JOIN sales s ON s.id = r.saleId
+         WHERE r.storeId = ? AND s.deletedAt IS NULL
+           AND r.createdAt >= ? AND r.createdAt < ?`,
+      )
+      .get(storeId, fromISO, toISO);
+
+    let revenueCents = 0;
+    let costCents = 0;
+    let unitsSold = 0;
+    const saleIds = new Set<string>();
+    const map = new Map<
+      string,
+      { productId: string; qty: number; revenueCents: number; costCents: number; profitCents: number }
+    >();
+
+    for (const r of rows) {
+      saleIds.add(r.saleId);
+      const rev = r.qty * r.sellCentsSnapshot;
+      const cost = r.qty * r.costCents;
+      const profit = rev - cost;
+      revenueCents += rev;
+      costCents += cost;
+      unitsSold += r.qty;
+
+      const cur = map.get(r.productId) ?? {
+        productId: r.productId,
+        qty: 0,
+        revenueCents: 0,
+        costCents: 0,
+        profitCents: 0,
+      };
+      cur.qty += r.qty;
+      cur.revenueCents += rev;
+      cur.costCents += cost;
+      cur.profitCents += profit;
+      map.set(r.productId, cur);
+    }
+
+    return {
+      revenueCents,
+      costCents,
+      profitCents: revenueCents - costCents,
+      unitsSold,
+      salesCount: saleIds.size,
+      refundsCents: Number(refundsRow?.total ?? 0),
+      byProduct: Array.from(map.values()).sort((a, b) => b.profitCents - a.profitCents),
+    };
+  },
 };
