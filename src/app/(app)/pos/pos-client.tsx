@@ -678,7 +678,7 @@ export function PosClient({
       </div>
 
       {/* Lines */}
-      <ul className="flex-1 divide-y overflow-y-auto scroll-thin">
+      <ul className="min-h-0 flex-1 divide-y overflow-y-auto scroll-thin">
         {cartDetailed.length === 0 && (
           <li className="py-8 text-center text-sm text-muted-foreground">
             Tap a product or scan a SKU to add it.
@@ -978,7 +978,7 @@ export function PosClient({
         </div>
       </div>
 
-      <div className="grid gap-4 pb-24 lg:grid-cols-[1fr_23rem] lg:gap-6 lg:pb-0">
+      <div className="grid gap-4 pb-24 lg:grid-cols-[1fr_23rem] lg:items-start lg:gap-6 lg:pb-0">
         {/* Product area */}
         <Card className="min-w-0">
           <CardHeader className="flex flex-col gap-3 pb-3">
@@ -1140,8 +1140,8 @@ export function PosClient({
         </Card>
 
         {/* Desktop Cart */}
-        <Card className="hidden flex-col lg:flex">
-          <CardHeader className="flex flex-row items-center justify-between pb-3">
+        <Card className="hidden flex-col lg:sticky lg:top-[4.5rem] lg:flex lg:max-h-[calc(100dvh-5.5rem)]">
+          <CardHeader className="flex shrink-0 flex-row items-center justify-between pb-3">
             <CardTitle className="flex items-center gap-2 text-base">
               <ShoppingCart className="h-4 w-4" /> Cart ({totalUnits})
             </CardTitle>
@@ -1151,7 +1151,7 @@ export function PosClient({
               </Button>
             )}
           </CardHeader>
-          <CardContent className="flex flex-1 flex-col gap-3">{cartInnerUI}</CardContent>
+          <CardContent className="flex min-h-0 flex-1 flex-col gap-3">{cartInnerUI}</CardContent>
         </Card>
       </div>
 
@@ -1188,7 +1188,7 @@ export function PosClient({
                 </div>
               </DialogTitle>
             </DialogHeader>
-            <div className="flex flex-1 flex-col gap-3">{cartInnerUI}</div>
+            <div className="flex min-h-0 flex-1 flex-col gap-3">{cartInnerUI}</div>
           </DialogContent>
         </Dialog>
       </div>
