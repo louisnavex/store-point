@@ -1,9 +1,21 @@
 // Sales repo (store-scoped). Atomic checkout + atomic refund (restock).
 import { format } from 'date-fns';
 import { getDB } from '../sqlite';
-import { nowISO, type Sale, type SaleItem, type PaymentMethod, type Refund, type RefundItem } from '../../types';
+import {
+  nowISO,
+  type Sale,
+  type SaleItem,
+  type SalePayment,
+  type PaymentMethod,
+  type PosShift,
+  type Product,
+  type ProductVariant,
+  type Refund,
+  type RefundItem,
+  type SalePaymentMethod,
+} from '../../types';
 import { newId } from '../../ids';
-import { writeTx } from './_tx';
+import { writeTx, type OutboxEntry } from './_tx';
 import { recordInTx } from './audit.repo';
 import { postSaleInTx, postRefundInTx, postSalePurgeInTx } from './finance.repo';
 
@@ -136,9 +148,15 @@ function rangeTotals(storeId: string, startISO: string, endISO: string): PeriodT
 
 export interface CartLine {
   productId: string;
+  variantId?: string | null;
   qty: number;
-  /** Channel price override (e.g. storefront listing). Defaults to sellCents. */
+  /** Channel price override (e.g. storefront listing). When omitted, uses product sellCents + variant priceDeltaCents. */
   unitPriceCents?: number;
+}
+
+export interface SplitPaymentInput {
+  method: PaymentMethod;
+  amountCents: number;
 }
 
 export interface CheckoutInput {
@@ -147,6 +165,7 @@ export interface CheckoutInput {
   customerId: string | null;
   lines: CartLine[];
   paymentMethod?: PaymentMethod;
+  payments?: SplitPaymentInput[];
   discountCents?: number;
   note?: string;
   /** Optional idempotency key. Repeated requests with the same key
@@ -157,6 +176,7 @@ export interface CheckoutInput {
 export interface CheckoutResult {
   sale: Sale;
   items: SaleItem[];
+  payments: SalePayment[];
   receiptNumber: string;
 }
 
@@ -271,6 +291,14 @@ export const salesRepo = {
       .all(saleId);
   },
 
+  payments(saleId: string): SalePayment[] {
+    return getDB()
+      .prepare<[string], SalePayment>(
+        'SELECT * FROM sale_payments WHERE saleId = ? ORDER BY rowid ASC',
+      )
+      .all(saleId);
+  },
+
   refundsForSale(saleId: string): (Refund & { items: RefundItem[] })[] {
     const refunds = getDB()
       .prepare<[string], Refund>(
@@ -306,7 +334,12 @@ export const salesRepo = {
             'SELECT * FROM sale_items WHERE saleId = ? ORDER BY rowid ASC',
           )
           .all(existing.id);
-        return { sale: existing, items, receiptNumber: existing.receiptNumber };
+        const payments = getDB()
+          .prepare<[string], SalePayment>(
+            'SELECT * FROM sale_payments WHERE saleId = ? ORDER BY rowid ASC',
+          )
+          .all(existing.id);
+        return { sale: existing, items, payments, receiptNumber: existing.receiptNumber };
       }
     }
 
@@ -315,42 +348,75 @@ export const salesRepo = {
     const receiptNumber = `R-${now.replace(/[:T.Z-]/g, '').slice(0, 12)}-${saleId.slice(-4).toUpperCase()}`;
 
     return writeTx((d) => {
-      // Pass 1: validate each line, build the in-memory SaleItem list, and
-      // compute the subtotal. We can't yet INSERT sale_items because the
-      // sale_items.saleId FK references sales.id and the sale row doesn't
-      // exist yet.
       const items: SaleItem[] = [];
       let subtotal = 0;
-      const validatedLines: Array<{
-        product: import('../../types').Product;
-        nextQty: number;
-        line: CartLine;
-        tracksStock: boolean;
-      }> = [];
+      const productStockMap = new Map<string, { product: Product; nextQty: number }>();
+      const variantStockMap = new Map<string, { variant: ProductVariant; nextQty: number }>();
+
       for (const line of input.lines) {
-        const p = d
-          .prepare<[string, string], import('../../types').Product>(
-            `SELECT * FROM products WHERE storeId = ? AND id = ? AND deletedAt IS NULL`,
-          )
-          .get(input.storeId, line.productId);
+        if (!Number.isInteger(line.qty) || line.qty <= 0) {
+          throw new Error('Line quantities must be positive whole numbers');
+        }
+        const existingProdEntry = productStockMap.get(line.productId);
+        const p =
+          existingProdEntry?.product ??
+          d
+            .prepare<[string, string], Product>(
+              `SELECT * FROM products WHERE storeId = ? AND id = ? AND deletedAt IS NULL`,
+            )
+            .get(input.storeId, line.productId);
         if (!p) throw new Error(`Product ${line.productId} not found`);
         if (!p.active) throw new Error(`Product ${p.name} is inactive`);
-        // Services (trackStock = 0) skip the inventory check and decrement.
+
+        let variant: ProductVariant | undefined;
+        if (line.variantId) {
+          const existingVarEntry = variantStockMap.get(line.variantId);
+          variant =
+            existingVarEntry?.variant ??
+            d
+              .prepare<[string, string, string], ProductVariant>(
+                `SELECT * FROM product_variants
+                 WHERE id = ? AND storeId = ? AND productId = ? AND deletedAt IS NULL`,
+              )
+              .get(line.variantId, input.storeId, p.id);
+          if (!variant) throw new Error(`Selected option for ${p.name} was not found`);
+          if (!variant.active) throw new Error(`Option ${variant.name} for ${p.name} is inactive`);
+        }
+
         const tracksStock = p.trackStock === 1;
-        const nextQty = tracksStock ? p.stockQty - line.qty : p.stockQty;
-        if (tracksStock && nextQty < 0) throw new Error(`Insufficient stock for ${p.name}`);
-        const unitPrice = line.unitPriceCents ?? p.sellCents;
+        if (tracksStock) {
+          const currentProdQty = existingProdEntry ? existingProdEntry.nextQty : p.stockQty;
+          const nextProdQty = currentProdQty - line.qty;
+          if (nextProdQty < 0) throw new Error(`Insufficient stock for ${p.name}`);
+          productStockMap.set(p.id, { product: p, nextQty: nextProdQty });
+
+          if (variant) {
+            const existingVar = variantStockMap.get(variant.id);
+            const currentVarQty = existingVar ? existingVar.nextQty : variant.stockQty;
+            const nextVarQty = currentVarQty - line.qty;
+            if (nextVarQty < 0) {
+              throw new Error(`Insufficient stock for ${p.name} (${variant.name})`);
+            }
+            variantStockMap.set(variant.id, { variant, nextQty: nextVarQty });
+          }
+        }
+
+        const unitPrice =
+          line.unitPriceCents !== undefined
+            ? line.unitPriceCents
+            : p.sellCents + (variant?.priceDeltaCents ?? 0);
         if (!Number.isInteger(unitPrice) || unitPrice < 0) {
           throw new Error(`Invalid price for ${p.name}`);
         }
-        validatedLines.push({ product: p, nextQty, line, tracksStock });
         subtotal += unitPrice * line.qty;
         items.push({
           id: newId(),
           saleId,
           productId: p.id,
+          variantId: variant?.id ?? null,
+          variantLabel: variant?.name ?? null,
           productName: p.name,
-          productSku: p.sku,
+          productSku: variant?.sku || p.sku,
           qty: line.qty,
           sellCentsSnapshot: unitPrice,
           lineTotalCents: unitPrice * line.qty,
@@ -361,9 +427,41 @@ export const salesRepo = {
       if (discount < 0 || discount > subtotal) throw new Error('Invalid discount');
       const total = subtotal - discount;
 
-      // Pass 2: INSERT the sale FIRST so its id exists for the FK on
-      // sale_items.saleId. (SQLite enforces FKs because we set
-      // `foreign_keys = ON` in src/lib/db/sqlite.ts.)
+      let effectiveMethod: SalePaymentMethod = input.paymentMethod ?? 'cash';
+      const salePayments: SalePayment[] = [];
+      if (input.payments && input.payments.length > 0) {
+        let sum = 0;
+        for (const pmt of input.payments) {
+          if (!Number.isInteger(pmt.amountCents) || pmt.amountCents <= 0) {
+            throw new Error('Split payment legs must be positive amounts.');
+          }
+          sum += pmt.amountCents;
+        }
+        if (sum !== total) {
+          throw new Error('Split payments must add up exactly to the sale total.');
+        }
+        effectiveMethod = input.payments.length === 1 ? input.payments[0]!.method : 'split';
+        for (const pmt of input.payments) {
+          salePayments.push({
+            id: newId(),
+            storeId: input.storeId,
+            saleId,
+            method: pmt.method,
+            amountCents: pmt.amountCents,
+            createdAt: now,
+          });
+        }
+      } else if (total > 0) {
+        salePayments.push({
+          id: newId(),
+          storeId: input.storeId,
+          saleId,
+          method: input.paymentMethod ?? 'cash',
+          amountCents: total,
+          createdAt: now,
+        });
+      }
+
       const sale: Sale = {
         id: saleId,
         storeId: input.storeId,
@@ -372,7 +470,7 @@ export const salesRepo = {
         subtotalCents: subtotal,
         discountCents: discount,
         totalCents: total,
-        paymentMethod: input.paymentMethod ?? 'cash',
+        paymentMethod: effectiveMethod,
         receiptNumber,
         status: 'completed',
         note: input.note ?? '',
@@ -404,33 +502,51 @@ export const salesRepo = {
         sale.updatedAt,
       );
 
-      // Pass 3: decrement product stock and INSERT sale_items (FK on saleId
-      // is now satisfied).
-      const outbox: import('./_tx').OutboxEntry[] = [];
+      const outbox: OutboxEntry[] = [];
       outbox.push({ op: 'upsert', collection: 'Sale', docId: saleId, payload: sale });
-      for (let i = 0; i < validatedLines.length; i++) {
-        const { product: p, nextQty, tracksStock } = validatedLines[i]!;
-        const it = items[i]!;
-        if (tracksStock) {
-          d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(
-            nextQty,
-            now,
-            p.id,
-          );
-          outbox.push({
-            op: 'upsert',
-            collection: 'Product',
-            docId: p.id,
-            payload: { ...p, stockQty: nextQty, updatedAt: now },
-          });
-        }
+
+      for (const sp of salePayments) {
         d.prepare(
-          `INSERT INTO sale_items(id,saleId,productId,productName,productSku,qty,sellCentsSnapshot,lineTotalCents)
-           VALUES(?,?,?,?,?,?,?,?)`,
+          `INSERT INTO sale_payments(id,storeId,saleId,method,amountCents,createdAt)
+           VALUES(?,?,?,?,?,?)`,
+        ).run(sp.id, sp.storeId, sp.saleId, sp.method, sp.amountCents, sp.createdAt);
+        outbox.push({ op: 'upsert', collection: 'SalePayment', docId: sp.id, payload: sp });
+      }
+
+      for (const { product: p, nextQty } of productStockMap.values()) {
+        d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(nextQty, now, p.id);
+        outbox.push({
+          op: 'upsert',
+          collection: 'Product',
+          docId: p.id,
+          payload: { ...p, stockQty: nextQty, updatedAt: now },
+        });
+      }
+
+      for (const { variant: v, nextQty } of variantStockMap.values()) {
+        d.prepare('UPDATE product_variants SET stockQty=?, updatedAt=? WHERE id=?').run(
+          nextQty,
+          now,
+          v.id,
+        );
+        outbox.push({
+          op: 'upsert',
+          collection: 'ProductVariant',
+          docId: v.id,
+          payload: { ...v, stockQty: nextQty, updatedAt: now },
+        });
+      }
+
+      for (const it of items) {
+        d.prepare(
+          `INSERT INTO sale_items(id,saleId,productId,variantId,variantLabel,productName,productSku,qty,sellCentsSnapshot,lineTotalCents)
+           VALUES(?,?,?,?,?,?,?,?,?,?)`,
         ).run(
           it.id,
           it.saleId,
           it.productId,
+          it.variantId ?? null,
+          it.variantLabel ?? null,
           it.productName,
           it.productSku,
           it.qty,
@@ -440,12 +556,9 @@ export const salesRepo = {
         outbox.push({ op: 'upsert', collection: 'SaleItem', docId: it.id, payload: it });
       }
 
-      // Move the money into the account mapped to the payment method. This is
-      // part of the same transaction, so a sale can never exist without its
-      // cash movement (or vice versa).
       outbox.push(...postSaleInTx(d, sale));
 
-      return { result: { sale, items, receiptNumber }, outbox };
+      return { result: { sale, items, payments: salePayments, receiptNumber }, outbox };
     });
   },
 
@@ -530,16 +643,13 @@ export const salesRepo = {
       );
       outbox.push({ op: 'upsert', collection: 'Refund', docId: refundId, payload: refund });
 
-      // Pass 3: restock products and insert the child refund_items rows.
+      // Pass 3: restock products (+ variants) and insert the child refund_items rows.
       for (let i = 0; i < input.lines.length; i++) {
         const line = input.lines[i]!;
         const ri = refundItems[i]!;
         const si = saleItems.find((x) => x.id === line.saleItemId)!;
-        // restock (services never restock — they have no inventory)
         const p = d
-          .prepare<[string], import('../../types').Product>(
-            'SELECT * FROM products WHERE id = ?',
-          )
+          .prepare<[string], Product>('SELECT * FROM products WHERE id = ?')
           .get(si.productId);
         if (p && p.trackStock === 1) {
           const nextQty = p.stockQty + line.qty;
@@ -554,6 +664,27 @@ export const salesRepo = {
             docId: p.id,
             payload: { ...p, stockQty: nextQty, updatedAt: now },
           });
+          if (si.variantId) {
+            const v = d
+              .prepare<[string], ProductVariant>(
+                'SELECT * FROM product_variants WHERE id = ? AND deletedAt IS NULL',
+              )
+              .get(si.variantId);
+            if (v) {
+              const nextVQty = v.stockQty + line.qty;
+              d.prepare('UPDATE product_variants SET stockQty=?, updatedAt=? WHERE id=?').run(
+                nextVQty,
+                now,
+                v.id,
+              );
+              outbox.push({
+                op: 'upsert',
+                collection: 'ProductVariant',
+                docId: v.id,
+                payload: { ...v, stockQty: nextVQty, updatedAt: now },
+              });
+            }
+          }
         }
         d.prepare(
           `INSERT INTO refund_items(id,refundId,saleItemId,qty,refundCents)
@@ -566,8 +697,8 @@ export const salesRepo = {
       // refunded qty vs original sold qty per sale_item.
       const previouslyRefunded = new Map<string, number>();
       const priorRefundRows = d
-        .prepare<[string], { id: string }>('SELECT id FROM refunds WHERE saleId = ?')
-        .all(sale.id);
+        .prepare<[string, string], { id: string }>('SELECT id FROM refunds WHERE saleId = ? AND id != ?')
+        .all(sale.id, refundId);
       for (const r of priorRefundRows) {
         const ritems = d
           .prepare<[string], { saleItemId: string; qty: number }>(
@@ -664,7 +795,7 @@ export const salesRepo = {
         const restockQty = si.qty - (refundedByItem.get(si.id) ?? 0);
         if (restockQty <= 0) continue;
         const p = d
-          .prepare<[string], import('../../types').Product>('SELECT * FROM products WHERE id = ?')
+          .prepare<[string], Product>('SELECT * FROM products WHERE id = ?')
           .get(si.productId);
         if (!p || p.trackStock !== 1) continue;
         const nextQty = p.stockQty + restockQty;
@@ -675,6 +806,27 @@ export const salesRepo = {
           docId: p.id,
           payload: { ...p, stockQty: nextQty, updatedAt: now },
         });
+        if (si.variantId) {
+          const v = d
+            .prepare<[string], ProductVariant>(
+              'SELECT * FROM product_variants WHERE id = ? AND deletedAt IS NULL',
+            )
+            .get(si.variantId);
+          if (v) {
+            const nextVQty = v.stockQty + restockQty;
+            d.prepare('UPDATE product_variants SET stockQty=?, updatedAt=? WHERE id=?').run(
+              nextVQty,
+              now,
+              v.id,
+            );
+            outbox.push({
+              op: 'upsert',
+              collection: 'ProductVariant',
+              docId: v.id,
+              payload: { ...v, stockQty: nextVQty, updatedAt: now },
+            });
+          }
+        }
         restockedLines += 1;
       }
 
@@ -765,12 +917,28 @@ export const salesRepo = {
       .all(storeId, start.toISOString(), end.toISOString());
 
     const byMethod: Record<string, { count: number; cents: number }> = {};
+    const splitStmt = getDB().prepare<[string], { method: PaymentMethod; amountCents: number }>(
+      'SELECT method, amountCents FROM sale_payments WHERE saleId = ? ORDER BY rowid ASC',
+    );
     let total = 0;
     for (const s of sales) {
       total += s.totalCents;
-      const m = (byMethod[s.paymentMethod] ??= { count: 0, cents: 0 });
-      m.count += 1;
-      m.cents += s.totalCents;
+      const legs = splitStmt.all(s.id);
+      if (legs.length > 0) {
+        const seenMethods = new Set<string>();
+        for (const leg of legs) {
+          const m = (byMethod[leg.method] ??= { count: 0, cents: 0 });
+          if (!seenMethods.has(leg.method)) {
+            m.count += 1;
+            seenMethods.add(leg.method);
+          }
+          m.cents += leg.amountCents;
+        }
+      } else {
+        const m = (byMethod[s.paymentMethod] ??= { count: 0, cents: 0 });
+        m.count += 1;
+        m.cents += s.totalCents;
+      }
     }
     return {
       count: sales.length,
@@ -780,6 +948,299 @@ export const salesRepo = {
       refundsCents: refunds.reduce((a, r) => a + r.totalRefundCents, 0),
       byPaymentMethod: byMethod,
     };
+  },
+
+  // -------------------------------------------------------------------------
+  // POS Shift / Till Drawer Sessions
+  // -------------------------------------------------------------------------
+
+  activeShift(storeId: string): (PosShift & { cashierName: string }) | undefined {
+    return getDB()
+      .prepare<[string], PosShift & { cashierName: string }>(
+        `SELECT s.*, COALESCE(u.name, 'Staff') AS cashierName
+         FROM pos_shifts s
+         LEFT JOIN users u ON u.id = s.cashierId
+         WHERE s.storeId = ? AND s.status = 'open'
+         ORDER BY s.openedAt DESC LIMIT 1`,
+      )
+      .get(storeId);
+  },
+
+  listShifts(
+    storeId: string,
+    limit = 30,
+  ): Array<PosShift & { cashierName: string; closedByName: string | null }> {
+    return getDB()
+      .prepare<[string, number], PosShift & { cashierName: string; closedByName: string | null }>(
+        `SELECT s.*,
+                COALESCE(u1.name, 'Staff') AS cashierName,
+                u2.name AS closedByName
+         FROM pos_shifts s
+         LEFT JOIN users u1 ON u1.id = s.cashierId
+         LEFT JOIN users u2 ON u2.id = s.closedById
+         WHERE s.storeId = ?
+         ORDER BY s.openedAt DESC LIMIT ?`,
+      )
+      .all(storeId, Math.min(Math.max(limit, 1), 100));
+  },
+
+  expectedCashForShift(
+    storeId: string,
+    openedAt: string,
+    openingFloatCents: number,
+    closedAt: string = nowISO(),
+  ): { cashSalesCents: number; cashRefundsCents: number; expectedCashCents: number } {
+    const d = getDB();
+    const salesInShift = d
+      .prepare<[string, string, string], Sale>(
+        `SELECT * FROM sales
+         WHERE storeId = ? AND deletedAt IS NULL
+           AND createdAt >= ? AND createdAt <= ?
+           AND status IN ('completed','partial_refund','refunded')`,
+      )
+      .all(storeId, openedAt, closedAt);
+
+    const paymentStmt = d.prepare<[string], { method: PaymentMethod; amountCents: number }>(
+      'SELECT method, amountCents FROM sale_payments WHERE saleId = ?',
+    );
+
+    let cashSalesCents = 0;
+    for (const s of salesInShift) {
+      const legs = paymentStmt.all(s.id);
+      if (legs.length > 0) {
+        cashSalesCents += legs
+          .filter((l) => l.method === 'cash')
+          .reduce((sum, l) => sum + l.amountCents, 0);
+      } else if (s.paymentMethod === 'cash') {
+        cashSalesCents += s.totalCents;
+      }
+    }
+
+    const refundsInShift = d
+      .prepare<[string, string, string], Refund & { salePaymentMethod: SalePaymentMethod; saleTotalCents: number }>(
+        `SELECT r.*, s.paymentMethod AS salePaymentMethod, s.totalCents AS saleTotalCents
+         FROM refunds r
+         JOIN sales s ON s.id = r.saleId
+         WHERE r.storeId = ? AND s.deletedAt IS NULL
+           AND r.createdAt >= ? AND r.createdAt <= ?`,
+      )
+      .all(storeId, openedAt, closedAt);
+
+    let cashRefundsCents = 0;
+    for (const r of refundsInShift) {
+      const legs = paymentStmt.all(r.saleId);
+      if (legs.length > 0 && r.saleTotalCents > 0) {
+        const cashPaid = legs
+          .filter((l) => l.method === 'cash')
+          .reduce((sum, l) => sum + l.amountCents, 0);
+        if (cashPaid > 0) {
+          cashRefundsCents += Math.round((r.totalRefundCents * cashPaid) / r.saleTotalCents);
+        }
+      } else if (r.salePaymentMethod === 'cash') {
+        cashRefundsCents += r.totalRefundCents;
+      }
+    }
+
+    return {
+      cashSalesCents,
+      cashRefundsCents,
+      expectedCashCents: openingFloatCents + cashSalesCents - cashRefundsCents,
+    };
+  },
+
+  openShift(input: {
+    storeId: string;
+    cashierId: string;
+    actorEmail?: string | null;
+    openingFloatCents: number;
+    note?: string;
+  }): PosShift {
+    if (!Number.isInteger(input.openingFloatCents) || input.openingFloatCents < 0) {
+      throw new Error('Opening float must be zero or a positive amount.');
+    }
+    return writeTx((d) => {
+      const openExisting = d
+        .prepare<[string], { id: string }>(
+          "SELECT id FROM pos_shifts WHERE storeId=? AND status='open' LIMIT 1",
+        )
+        .get(input.storeId);
+      if (openExisting) {
+        throw new Error('A till shift is already open for this store. Close it first.');
+      }
+
+      const now = nowISO();
+      const shift: PosShift = {
+        id: newId(),
+        storeId: input.storeId,
+        cashierId: input.cashierId,
+        status: 'open',
+        openingFloatCents: input.openingFloatCents,
+        expectedCashCents: null,
+        countedCashCents: null,
+        varianceCents: null,
+        note: (input.note ?? '').trim(),
+        openedAt: now,
+        closedAt: null,
+        closedById: null,
+      };
+      d.prepare(
+        `INSERT INTO pos_shifts(id,storeId,cashierId,status,openingFloatCents,expectedCashCents,countedCashCents,varianceCents,note,openedAt,closedAt,closedById)
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      ).run(
+        shift.id,
+        shift.storeId,
+        shift.cashierId,
+        shift.status,
+        shift.openingFloatCents,
+        shift.expectedCashCents,
+        shift.countedCashCents,
+        shift.varianceCents,
+        shift.note,
+        shift.openedAt,
+        shift.closedAt,
+        shift.closedById,
+      );
+
+      const audit = recordInTx(d, {
+        storeId: input.storeId,
+        actorId: input.cashierId,
+        actorEmail: input.actorEmail ?? null,
+        action: 'pos.shift_open',
+        entityType: 'PosShift',
+        entityId: shift.id,
+        metadata: { openingFloatCents: shift.openingFloatCents, note: shift.note },
+      });
+
+      return {
+        result: shift,
+        outbox: [
+          { op: 'upsert', collection: 'PosShift', docId: shift.id, payload: shift },
+          audit.outbox,
+        ],
+      };
+    });
+  },
+
+  closeShift(input: {
+    storeId: string;
+    shiftId: string;
+    actorId: string;
+    actorEmail?: string | null;
+    countedCashCents: number;
+    note?: string;
+  }): PosShift {
+    if (!Number.isInteger(input.countedCashCents) || input.countedCashCents < 0) {
+      throw new Error('Counted cash must be zero or a positive amount.');
+    }
+    return writeTx((d) => {
+      const shift = d
+        .prepare<[string, string], PosShift>(
+          'SELECT * FROM pos_shifts WHERE storeId=? AND id=?',
+        )
+        .get(input.storeId, input.shiftId);
+      if (!shift) throw new Error('Shift not found.');
+      if (shift.status !== 'open') throw new Error('This shift is already closed.');
+
+      const now = nowISO();
+      const salesInShift = d
+        .prepare<[string, string, string], Sale>(
+          `SELECT * FROM sales
+           WHERE storeId = ? AND deletedAt IS NULL
+             AND createdAt >= ? AND createdAt <= ?
+             AND status IN ('completed','partial_refund','refunded')`,
+        )
+        .all(input.storeId, shift.openedAt, now);
+      const paymentStmt = d.prepare<[string], { method: PaymentMethod; amountCents: number }>(
+        'SELECT method, amountCents FROM sale_payments WHERE saleId = ?',
+      );
+      let cashSalesCents = 0;
+      for (const s of salesInShift) {
+        const legs = paymentStmt.all(s.id);
+        if (legs.length > 0) {
+          cashSalesCents += legs
+            .filter((l) => l.method === 'cash')
+            .reduce((sum, l) => sum + l.amountCents, 0);
+        } else if (s.paymentMethod === 'cash') {
+          cashSalesCents += s.totalCents;
+        }
+      }
+      const refundsInShift = d
+        .prepare<[string, string, string], Refund & { salePaymentMethod: SalePaymentMethod; saleTotalCents: number }>(
+          `SELECT r.*, s.paymentMethod AS salePaymentMethod, s.totalCents AS saleTotalCents
+           FROM refunds r
+           JOIN sales s ON s.id = r.saleId
+           WHERE r.storeId = ? AND s.deletedAt IS NULL
+             AND r.createdAt >= ? AND r.createdAt <= ?`,
+        )
+        .all(input.storeId, shift.openedAt, now);
+      let cashRefundsCents = 0;
+      for (const r of refundsInShift) {
+        const legs = paymentStmt.all(r.saleId);
+        if (legs.length > 0 && r.saleTotalCents > 0) {
+          const cashPaid = legs
+            .filter((l) => l.method === 'cash')
+            .reduce((sum, l) => sum + l.amountCents, 0);
+          if (cashPaid > 0) {
+            cashRefundsCents += Math.round((r.totalRefundCents * cashPaid) / r.saleTotalCents);
+          }
+        } else if (r.salePaymentMethod === 'cash') {
+          cashRefundsCents += r.totalRefundCents;
+        }
+      }
+
+      const expectedCashCents = shift.openingFloatCents + cashSalesCents - cashRefundsCents;
+      const varianceCents = input.countedCashCents - expectedCashCents;
+      const combinedNote = [shift.note, (input.note ?? '').trim()].filter(Boolean).join(' · ');
+
+      const closed: PosShift = {
+        ...shift,
+        status: 'closed',
+        expectedCashCents,
+        countedCashCents: input.countedCashCents,
+        varianceCents,
+        note: combinedNote,
+        closedAt: now,
+        closedById: input.actorId,
+      };
+      d.prepare(
+        `UPDATE pos_shifts
+         SET status='closed', expectedCashCents=?, countedCashCents=?, varianceCents=?, note=?, closedAt=?, closedById=?
+         WHERE storeId=? AND id=?`,
+      ).run(
+        closed.expectedCashCents,
+        closed.countedCashCents,
+        closed.varianceCents,
+        closed.note,
+        closed.closedAt,
+        closed.closedById,
+        input.storeId,
+        shift.id,
+      );
+
+      const audit = recordInTx(d, {
+        storeId: input.storeId,
+        actorId: input.actorId,
+        actorEmail: input.actorEmail ?? null,
+        action: 'pos.shift_close',
+        entityType: 'PosShift',
+        entityId: shift.id,
+        metadata: {
+          openingFloatCents: shift.openingFloatCents,
+          expectedCashCents,
+          countedCashCents: input.countedCashCents,
+          varianceCents,
+          note: combinedNote,
+        },
+      });
+
+      return {
+        result: closed,
+        outbox: [
+          { op: 'upsert', collection: 'PosShift', docId: closed.id, payload: closed },
+          audit.outbox,
+        ],
+      };
+    });
   },
 
   /** 14-day time series (oldest first) for the dashboard chart. */

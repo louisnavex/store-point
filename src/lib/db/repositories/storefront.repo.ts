@@ -17,6 +17,8 @@ import {
   type Customer,
   type PaymentMethod,
   type Product,
+  type ProductVariant,
+  type PublicProductVariant,
   type PublicStorefrontProduct,
   type Storefront,
   type StorefrontBranding,
@@ -171,7 +173,7 @@ export interface CreateStorefrontOrderInput {
   fulfillment: StorefrontOrder['fulfillment'];
   shippingAddress?: string;
   note?: string;
-  lines: Array<{ productId: string; qty: number }>;
+  lines: Array<{ productId: string; variantId?: string | null; qty: number }>;
   couponCode?: string | null;
   idempotencyKey?: string | null;
 }
@@ -610,12 +612,39 @@ export const storefrontRepo = {
          ORDER BY p.onlineFeatured DESC, p.name COLLATE NOCASE ASC`,
       )
       .all(nowISO(), storeId);
+    const variantRows = d
+      .prepare<[string], ProductVariant>(
+        `SELECT * FROM product_variants
+         WHERE storeId = ? AND deletedAt IS NULL AND active = 1
+         ORDER BY createdAt ASC`,
+      )
+      .all(storeId);
+    const variantsByProduct = new Map<string, ProductVariant[]>();
+    for (const v of variantRows) {
+      const list = variantsByProduct.get(v.productId) ?? [];
+      list.push(v);
+      variantsByProduct.set(v.productId, list);
+    }
+
     return rows.map((row) => {
       const priceCents = Number(row.priceCents);
       const rawCompare =
         row.onlineCompareAtCents === null || row.onlineCompareAtCents === undefined
           ? null
           : Number(row.onlineCompareAtCents);
+      const rawVariants = variantsByProduct.get(row.id) ?? [];
+      const productAvailable =
+        row.trackStock === 1
+          ? Math.max(0, Number(row.stockQty) - Number(row.reservedQty))
+          : Number(row.stockQty);
+      const variants: PublicProductVariant[] = rawVariants.map((v) => ({
+        id: v.id,
+        sku: v.sku,
+        name: v.name,
+        priceDeltaCents: v.priceDeltaCents,
+        priceCents: Math.max(0, priceCents + v.priceDeltaCents),
+        stockQty: row.trackStock === 1 ? Math.min(v.stockQty, productAvailable) : v.stockQty,
+      }));
       return {
         id: row.id,
         sku: row.sku,
@@ -628,13 +657,11 @@ export const storefrontRepo = {
         priceCents,
         compareAtPriceCents: rawCompare !== null && rawCompare > priceCents ? rawCompare : null,
         stockQty: Number(row.stockQty),
-        availableQty:
-          row.trackStock === 1
-            ? Math.max(0, Number(row.stockQty) - Number(row.reservedQty))
-            : Number(row.stockQty),
+        availableQty: productAvailable,
         trackStock: row.trackStock,
         featured: row.onlineFeatured === 1 ? 1 : 0,
         images: parseImageList(row.onlineImagesJson),
+        variants: variants.length > 0 ? variants : undefined,
       };
     });
   },
@@ -735,6 +762,9 @@ export const storefrontRepo = {
       const items: StorefrontOrderItem[] = [];
       const reservable: Array<{ productId: string; qty: number }> = [];
 
+      const claimedByProduct = new Map<string, number>();
+      const claimedByVariant = new Map<string, number>();
+
       for (const line of input.lines) {
         if (!Number.isInteger(line.qty) || line.qty <= 0) {
           throw new Error('Quantities must be whole numbers greater than zero.');
@@ -747,11 +777,39 @@ export const storefrontRepo = {
           )
           .get(storefront.storeId, line.productId);
         if (!product) throw new Error('One of the products is no longer available.');
-        const available = product.stockQty - (reserved.get(product.id) ?? 0);
+
+        let variant: ProductVariant | undefined;
+        if (line.variantId) {
+          variant = d
+            .prepare<[string, string, string], ProductVariant>(
+              `SELECT * FROM product_variants
+               WHERE id=? AND storeId=? AND productId=? AND deletedAt IS NULL AND active=1`,
+            )
+            .get(line.variantId, storefront.storeId, product.id);
+          if (!variant) {
+            throw new Error(`The selected option for ${product.name} is no longer available.`);
+          }
+        }
+
+        const alreadyClaimedProd = claimedByProduct.get(product.id) ?? 0;
+        const available = product.stockQty - (reserved.get(product.id) ?? 0) - alreadyClaimedProd;
         if (product.trackStock === 1 && available < line.qty) {
           throw new Error(`Only ${Math.max(0, available)} of ${product.name} left in stock.`);
         }
-        const unitPriceCents = product.onlinePriceCents ?? product.sellCents;
+        if (variant && product.trackStock === 1) {
+          const alreadyClaimedVar = claimedByVariant.get(variant.id) ?? 0;
+          const varAvail = variant.stockQty - alreadyClaimedVar;
+          if (varAvail < line.qty) {
+            throw new Error(
+              `Only ${Math.max(0, varAvail)} of ${product.name} (${variant.name}) left in stock.`,
+            );
+          }
+          claimedByVariant.set(variant.id, alreadyClaimedVar + line.qty);
+        }
+        claimedByProduct.set(product.id, alreadyClaimedProd + line.qty);
+
+        const basePrice = product.onlinePriceCents ?? product.sellCents;
+        const unitPriceCents = Math.max(0, basePrice + (variant?.priceDeltaCents ?? 0));
         const lineTotal = unitPriceCents * line.qty;
         subtotalCents += lineTotal;
         if (product.trackStock === 1) reservable.push({ productId: product.id, qty: line.qty });
@@ -760,8 +818,10 @@ export const storefrontRepo = {
           storeId: storefront.storeId,
           orderId,
           productId: product.id,
+          variantId: variant?.id ?? null,
+          variantLabel: variant?.name ?? null,
           productName: product.name,
-          productSku: product.sku,
+          productSku: variant?.sku || product.sku,
           qty: line.qty,
           unitPriceCents,
           lineTotalCents: lineTotal,
@@ -887,9 +947,9 @@ export const storefrontRepo = {
       );
 
       const itemStmt = d.prepare(
-        `INSERT INTO storefront_order_items(id,storeId,orderId,productId,productName,productSku,
+        `INSERT INTO storefront_order_items(id,storeId,orderId,productId,variantId,variantLabel,productName,productSku,
            qty,unitPriceCents,lineTotalCents)
-         VALUES(?,?,?,?,?,?,?,?,?)`,
+         VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
       );
       for (const item of items) {
         itemStmt.run(
@@ -897,6 +957,8 @@ export const storefrontRepo = {
           item.storeId,
           item.orderId,
           item.productId,
+          item.variantId ?? null,
+          item.variantLabel ?? null,
           item.productName,
           item.productSku,
           item.qty,
@@ -1111,6 +1173,7 @@ export const storefrontRepo = {
         // finance ledger agree even when the storefront price differs.
         lines: items.map((item) => ({
           productId: item.productId,
+          variantId: item.variantId ?? null,
           qty: item.qty,
           unitPriceCents: item.unitPriceCents,
         })),
@@ -1683,6 +1746,50 @@ export const storefrontRepo = {
       };
       d.prepare('UPDATE storefront_contacts SET status=?, updatedAt=? WHERE storeId=? AND id=?').run(
         next.status,
+        next.updatedAt,
+        storeId,
+        contactId,
+      );
+      return {
+        result: next,
+        outbox: [{ op: 'upsert', collection: 'StorefrontContact', docId: contactId, payload: next }],
+      };
+    });
+  },
+
+  replyToContact(
+    storeId: string,
+    contactId: string,
+    actorId: string,
+    replyNote: string,
+  ): StorefrontContact | undefined {
+    const cleanReply = replyNote.trim();
+    if (!cleanReply) throw new Error('Enter a reply note or response.');
+    return writeTx((d) => {
+      const cur = d
+        .prepare<[string, string], StorefrontContact>(
+          'SELECT * FROM storefront_contacts WHERE storeId=? AND id=? AND deletedAt IS NULL',
+        )
+        .get(storeId, contactId);
+      if (!cur) return { result: undefined, outbox: [] };
+      const now = nowISO();
+      const next: StorefrontContact = {
+        ...cur,
+        status: 'replied',
+        replyNote: cleanReply,
+        repliedById: actorId,
+        repliedAt: now,
+        updatedAt: now,
+      };
+      d.prepare(
+        `UPDATE storefront_contacts
+         SET status=?, replyNote=?, repliedById=?, repliedAt=?, updatedAt=?
+         WHERE storeId=? AND id=?`,
+      ).run(
+        next.status,
+        next.replyNote,
+        next.repliedById,
+        next.repliedAt,
         next.updatedAt,
         storeId,
         contactId,

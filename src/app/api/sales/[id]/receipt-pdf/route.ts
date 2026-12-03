@@ -24,6 +24,7 @@ export async function GET(
   }
 
   const items = salesRepo.items(sale.id);
+  const payments = salesRepo.payments(sale.id);
   const cashier = usersRepo.byId(sale.cashierId);
   const customer = sale.customerId ? customersRepo.byId(storeId, sale.customerId) : null;
 
@@ -48,6 +49,7 @@ export async function GET(
   const pdf = generateReceiptPdf({
     sale,
     items,
+    payments,
     storeName: store.name,
     storeTagline: tagline,
     cashierName: cashier?.name ?? 'Unknown',

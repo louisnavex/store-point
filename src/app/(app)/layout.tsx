@@ -10,7 +10,8 @@ import { outboxRepo } from '@/lib/db/repositories/outbox.repo';
 import { getMongo } from '@/lib/db/mongo';
 import { env } from '@/env';
 import type { Role } from '@/lib/types';
-import { rolesOf } from '@/lib/rbac';
+import { can, Permission, rolesOf } from '@/lib/rbac';
+import { getDB } from '@/lib/db/sqlite';
 import { messagingRepo } from '@/lib/db/repositories/messaging.repo';
 import { NotificationCenter } from '@/components/NotificationCenter';
 import { GlobalAnnouncementBanner } from '@/components/GlobalAnnouncementBanner';
@@ -50,6 +51,39 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const unreadMessages = messagingRepo.unreadSummary(session.activeStoreId, session.userId!).total;
   const globalAnnouncements = globalAnnouncementsRepo.activeForUser(session.userId!, 10);
 
+  // Operational sidebar badges (strictly gated by active store permissions).
+  const db = getDB();
+  let pendingStorefrontCount = 0;
+  if (can(activeRoles, Permission.StorefrontOrdersManage)) {
+    const ord = db
+      .prepare<[string], { cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM storefront_orders
+         WHERE storeId=? AND (status='pending' OR (status='paid' AND fulfilledAt IS NULL))`,
+      )
+      .get(session.activeStoreId);
+    pendingStorefrontCount += Number(ord?.cnt ?? 0);
+  }
+  if (can(activeRoles, Permission.StorefrontInquiriesRead)) {
+    const inq = db
+      .prepare<[string], { cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM storefront_contacts
+         WHERE storeId=? AND status='unread' AND deletedAt IS NULL`,
+      )
+      .get(session.activeStoreId);
+    pendingStorefrontCount += Number(inq?.cnt ?? 0);
+  }
+
+  let lowStockCount = 0;
+  if (can(activeRoles, Permission.ProductsRead)) {
+    const low = db
+      .prepare<[string], { cnt: number }>(
+        `SELECT COUNT(*) AS cnt FROM products
+         WHERE storeId=? AND deletedAt IS NULL AND active=1 AND trackStock=1 AND stockQty <= lowStockThreshold`,
+      )
+      .get(session.activeStoreId);
+    lowStockCount = Number(low?.cnt ?? 0);
+  }
+
   // Multi-store: an authoritative root admin always has it; staff only if
   // assigned to multiple active stores.
   const isMultiStore = root || freshMemberships.length > 1;
@@ -70,7 +104,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       <GlobalAnnouncementBanner announcements={globalAnnouncements} />
       <MobileNavProvider>
         <div className="flex min-h-screen">
-          <Sidebar roles={activeRoles} storeName={store.name} storeLogo={brand.logoDataUrl} isMultiStore={isMultiStore} unreadMessages={unreadMessages} />
+          <Sidebar
+            roles={activeRoles}
+            storeName={store.name}
+            storeLogo={brand.logoDataUrl}
+            isMultiStore={isMultiStore}
+            unreadMessages={unreadMessages}
+            pendingStorefrontCount={pendingStorefrontCount}
+            lowStockCount={lowStockCount}
+          />
           <div className="flex min-w-0 flex-1 flex-col">
             <Topbar
               user={{ name: session.name ?? '', email: session.email ?? '' }}

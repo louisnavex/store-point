@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { ArrowLeftRight } from 'lucide-react';
+import { ArrowLeftRight, BarChart3 } from 'lucide-react';
 import { isRootUser, requireUser } from '@/lib/auth/guards';
 import { membershipsRepo } from '@/lib/db/repositories/memberships.repo';
 import { multistoreRepo } from '@/lib/db/repositories/multistore.repo';
@@ -22,6 +22,10 @@ export default async function StoresPage() {
   const overview = multistoreRepo.getOverview(userId, isRoot);
   const canTransfer =
     multistoreRepo.authorizedStoresWithPermission(userId, isRoot, Permission.StockAdjust).length > 1;
+  const canViewNetworkReport =
+    multistoreRepo.authorizedStoresWithPermission(userId, isRoot, Permission.SalesRead).length > 0 ||
+    multistoreRepo.authorizedStoresWithPermission(userId, isRoot, Permission.ReportsProfit).length > 0 ||
+    multistoreRepo.authorizedStoresWithPermission(userId, isRoot, Permission.FinanceRead).length > 0;
 
   return (
     <div>
@@ -34,6 +38,13 @@ export default async function StoresPage() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {canViewNetworkReport && (
+              <Button asChild variant="outline">
+                <Link href="/reports/network">
+                  <BarChart3 className="h-4 w-4" /> Network report
+                </Link>
+              </Button>
+            )}
             {canTransfer && (
               <Button asChild variant="outline">
                 <Link href="/transfers">

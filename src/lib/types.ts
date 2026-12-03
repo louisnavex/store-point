@@ -17,6 +17,7 @@ export const ROLES: Role[] = [
 ];
 
 export type PaymentMethod = 'cash' | 'mobile' | 'card' | 'other';
+export type SalePaymentMethod = PaymentMethod | 'split';
 export type SaleStatus = 'completed' | 'refunded' | 'partial_refund';
 export type ChannelKind = 'general' | 'announcement' | 'direct';
 export type EmojiCategory = 'quick' | 'celebrate' | 'ops';
@@ -83,8 +84,16 @@ export type AuditAction =
   | 'product.category_update'
   | 'product.category_delete'
   | 'product.clone'
+  | 'product.bulk_import'
+  | 'product.stocktake'
+  | 'product.price_sync'
   | 'inventory.transfer_out'
   | 'inventory.transfer_in'
+  | 'inventory.transfer_dispatch'
+  | 'inventory.transfer_receive'
+  | 'inventory.transfer_cancel'
+  | 'pos.shift_open'
+  | 'pos.shift_close'
   | 'store.create'
   | 'store.update'
   | 'store.switch'
@@ -119,6 +128,7 @@ export type AuditAction =
   | 'storefront.order_cancel'
   | 'storefront.order_fulfilled'
   | 'storefront.inquiry_status'
+  | 'storefront.inquiry_reply'
   | 'storefront.inquiry_delete';
 
 export interface AuditEvent {
@@ -355,7 +365,7 @@ export interface InventoryAudit {
   createdAt: string;
 }
 
-export type StockTransferStatus = 'completed';
+export type StockTransferStatus = 'completed' | 'in_transit' | 'received' | 'cancelled';
 
 export interface StockTransfer {
   id: string;
@@ -367,6 +377,16 @@ export interface StockTransfer {
   note: string;
   totalQty: number;
   totalCostCents: number;
+  createdAt: string;
+}
+
+export interface StockTransferResolution {
+  id: string;
+  transferId: string;
+  action: 'received' | 'cancelled';
+  actorId: string;
+  note: string;
+  itemsJson: string;
   createdAt: string;
 }
 
@@ -587,6 +607,23 @@ export interface StorefrontContact {
   subject: string;
   message: string;
   status: 'unread' | 'read' | 'replied';
+  replyNote?: string;
+  repliedById?: string | null;
+  repliedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  deletedAt: string | null;
+}
+
+export interface ProductVariant {
+  id: string;
+  storeId: string;
+  productId: string;
+  sku: string;
+  name: string;
+  priceDeltaCents: number;
+  stockQty: number;
+  active: 0 | 1;
   createdAt: string;
   updatedAt: string;
   deletedAt: string | null;
@@ -642,7 +679,7 @@ export interface Sale {
   subtotalCents: number;
   discountCents: number;
   totalCents: number;
-  paymentMethod: PaymentMethod;
+  paymentMethod: SalePaymentMethod;
   receiptNumber: string;
   status: SaleStatus;
   note: string;
@@ -657,10 +694,36 @@ export interface Sale {
   purgeReason: string | null;
 }
 
+export interface SalePayment {
+  id: string;
+  storeId: string;
+  saleId: string;
+  method: PaymentMethod;
+  amountCents: number;
+  createdAt: string;
+}
+
+export interface PosShift {
+  id: string;
+  storeId: string;
+  cashierId: string;
+  status: 'open' | 'closed';
+  openingFloatCents: number;
+  expectedCashCents: number | null;
+  countedCashCents: number | null;
+  varianceCents: number | null;
+  note: string;
+  openedAt: string;
+  closedAt: string | null;
+  closedById: string | null;
+}
+
 export interface SaleItem {
   id: string;
   saleId: string;
   productId: string;
+  variantId?: string | null;
+  variantLabel?: string | null;
   productName: string;
   productSku: string;
   qty: number;
@@ -808,11 +871,22 @@ export interface StorefrontOrderItem {
   storeId: string;
   orderId: string;
   productId: string;
+  variantId?: string | null;
+  variantLabel?: string | null;
   productName: string;
   productSku: string;
   qty: number;
   unitPriceCents: number;
   lineTotalCents: number;
+}
+
+export interface PublicProductVariant {
+  id: string;
+  sku: string;
+  name: string;
+  priceDeltaCents: number;
+  priceCents: number;
+  stockQty: number;
 }
 
 /** Product shape safe to render on the public storefront (never includes cost). */
@@ -837,6 +911,7 @@ export interface PublicStorefrontProduct {
   availableQty: number;
   trackStock: 0 | 1;
   images: string[];
+  variants?: PublicProductVariant[];
 }
 
 export type MediaAssetOwner = 'product' | 'storefront_logo' | 'storefront_hero';

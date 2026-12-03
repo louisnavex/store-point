@@ -64,6 +64,16 @@ export function recordInTx(d: import('better-sqlite3').Database, input: RecordAu
   return { event, outbox: auditOutbox(event) };
 }
 
+export interface AuditQueryFilters {
+  storeId?: string | null;
+  actionPrefix?: string;
+  actorEmail?: string;
+  fromISO?: string;
+  toISO?: string;
+  search?: string;
+  limit?: number;
+}
+
 export const auditRepo = {
   record(input: RecordAuditInput): AuditEvent {
     return writeTx((d) => {
@@ -88,5 +98,49 @@ export const auditRepo = {
         'SELECT * FROM audit_events ORDER BY createdAt DESC LIMIT ?',
       )
       .all(Math.min(Math.max(limit, 1), 500));
+  },
+
+  /** Filtered feed for UI search and CSV export (max 500 rows). */
+  query(filters: AuditQueryFilters): AuditEvent[] {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (filters.storeId !== undefined && filters.storeId !== null && filters.storeId !== '') {
+      clauses.push('storeId = ?');
+      params.push(filters.storeId);
+    }
+    if (filters.actionPrefix && filters.actionPrefix.trim()) {
+      clauses.push('action LIKE ?');
+      params.push(`${filters.actionPrefix.trim()}%`);
+    }
+    if (filters.actorEmail && filters.actorEmail.trim()) {
+      clauses.push('LOWER(COALESCE(actorEmail, \'\')) LIKE ?');
+      params.push(`%${filters.actorEmail.trim().toLowerCase()}%`);
+    }
+    if (filters.fromISO && filters.fromISO.trim()) {
+      clauses.push('createdAt >= ?');
+      params.push(filters.fromISO.trim());
+    }
+    if (filters.toISO && filters.toISO.trim()) {
+      clauses.push('createdAt <= ?');
+      params.push(filters.toISO.trim());
+    }
+    if (filters.search && filters.search.trim()) {
+      const q = `%${filters.search.trim().toLowerCase()}%`;
+      clauses.push(
+        '(LOWER(action) LIKE ? OR LOWER(COALESCE(actorEmail, \'\')) LIKE ? OR LOWER(COALESCE(entityType, \'\')) LIKE ? OR LOWER(COALESCE(entityId, \'\')) LIKE ? OR LOWER(metadataJson) LIKE ?)',
+      );
+      params.push(q, q, q, q, q);
+    }
+
+    const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = Math.min(Math.max(filters.limit ?? 200, 1), 500);
+    params.push(limit);
+
+    return getDB()
+      .prepare<unknown[], AuditEvent>(
+        `SELECT * FROM audit_events ${whereSql} ORDER BY createdAt DESC LIMIT ?`,
+      )
+      .all(...params);
   },
 };

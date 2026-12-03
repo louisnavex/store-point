@@ -15,6 +15,8 @@ import {
   type Role,
   type StockTransfer,
   type StockTransferItem,
+  type StockTransferResolution,
+  type StockTransferStatus,
   type Store,
 } from '../../types';
 
@@ -29,6 +31,8 @@ export interface CreateTransferInput {
   actorId: string;
   note?: string;
   autoCreateMissing?: boolean;
+  /** 'immediate' moves stock in one step; 'dispatch' marks 'in_transit' until destination receives. */
+  mode?: 'immediate' | 'dispatch';
   lines: TransferLineInput[];
 }
 
@@ -37,6 +41,13 @@ export interface TransferWithDetails extends StockTransfer {
   toStoreName: string;
   actorName: string;
   items: StockTransferItem[];
+  resolution?: {
+    action: 'received' | 'cancelled';
+    actorId: string;
+    actorName: string;
+    note: string;
+    createdAt: string;
+  } | null;
 }
 
 export interface CloneProductsInput {
@@ -50,6 +61,22 @@ export interface CloneProductsResult {
   createdCount: number;
   skippedCount: number;
   createdSkus: string[];
+}
+
+export interface SyncBranchCatalogInput {
+  fromStoreId: string;
+  toStoreIds: string[];
+  actorId: string;
+  skus: string[];
+  syncSell: boolean;
+  syncCost: boolean;
+  syncActive: boolean;
+  syncDescription: boolean;
+}
+
+export interface SyncBranchCatalogResult {
+  updatedCount: number;
+  perStore: Array<{ storeId: string; storeName: string; updatedCount: number }>;
 }
 
 export interface NetworkStockLevel {
@@ -171,9 +198,9 @@ function generateTransferNumber(d: DB): string {
 
 export const transfersRepo = {
   /**
-   * Atomically transfer stock from one store to another.
-   * Requires StockAdjust in BOTH stores (and ProductsWrite in destination if
-   * auto-creating missing SKUs).
+   * Atomically move or dispatch stock from one store to another.
+   * Requires StockAdjust in BOTH stores for immediate transfers, or StockAdjust
+   * in source + destination access for two-step dispatch.
    */
   transferStock(input: CreateTransferInput): TransferWithDetails {
     if (input.fromStoreId === input.toStoreId) {
@@ -182,8 +209,8 @@ export const transfersRepo = {
     if (!input.lines || input.lines.length === 0) {
       throw new Error('Select at least one product to transfer.');
     }
+    const mode = input.mode ?? 'immediate';
 
-    // Deduplicate lines by productId cleanly before running tx.
     const mergedMap = new Map<string, number>();
     for (const line of input.lines) {
       if (!Number.isInteger(line.qty) || line.qty <= 0) {
@@ -212,8 +239,10 @@ export const transfersRepo = {
         d,
         input.toStoreId,
         input.actorId,
-        Permission.StockAdjust,
-        `receive stock in ${toStore.name}`,
+        mode === 'immediate' ? Permission.StockAdjust : Permission.ProductsRead,
+        mode === 'immediate'
+          ? `receive stock in ${toStore.name}`
+          : `access destination store ${toStore.name}`,
       );
       const canCreateDest = can(toRoles, Permission.ProductsWrite);
       const canCopyCost = can(fromRoles, Permission.ProductsReadCost);
@@ -234,6 +263,11 @@ export const transfersRepo = {
       let totalQty = 0;
       let totalCostCents = 0;
       const items: StockTransferItem[] = [];
+
+      const insertAudit = d.prepare(
+        `INSERT INTO inventory_audit(id,storeId,productId,actorId,delta,beforeQty,afterQty,reason,createdAt)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      );
 
       for (const [fromProductId, qty] of mergedMap.entries()) {
         const src = d
@@ -322,6 +356,9 @@ export const transfersRepo = {
             createdDest.updatedAt,
           );
           dest = createdDest;
+          if (mode === 'dispatch') {
+            outbox.push({ op: 'upsert', collection: 'Product', docId: dest.id, payload: dest });
+          }
         }
 
         if (dest.trackStock === 0) {
@@ -329,17 +366,14 @@ export const transfersRepo = {
         }
 
         const nextSrcQty = src.stockQty - qty;
-        const nextDestQty = dest.stockQty + qty;
         const nextSrc: Product = { ...src, stockQty: nextSrcQty, updatedAt: now };
-        const nextDest: Product = { ...dest, stockQty: nextDestQty, updatedAt: now };
-
         d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(nextSrcQty, now, src.id);
-        d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(nextDestQty, now, dest.id);
         outbox.push({ op: 'upsert', collection: 'Product', docId: src.id, payload: nextSrc });
-        outbox.push({ op: 'upsert', collection: 'Product', docId: dest.id, payload: nextDest });
 
-        const reasonOut = `Transfer ${number} out to ${toStore.name}${cleanNote ? `: ${cleanNote}` : ''}`;
-        const reasonIn = `Transfer ${number} in from ${fromStore.name}${cleanNote ? `: ${cleanNote}` : ''}`;
+        const reasonOut =
+          mode === 'dispatch'
+            ? `Transfer ${number} dispatched to ${toStore.name}${cleanNote ? `: ${cleanNote}` : ''}`
+            : `Transfer ${number} out to ${toStore.name}${cleanNote ? `: ${cleanNote}` : ''}`;
 
         const auditOut: InventoryAudit = {
           id: newId(),
@@ -352,22 +386,6 @@ export const transfersRepo = {
           reason: reasonOut,
           createdAt: now,
         };
-        const auditIn: InventoryAudit = {
-          id: newId(),
-          storeId: input.toStoreId,
-          productId: dest.id,
-          actorId: input.actorId,
-          delta: qty,
-          beforeQty: dest.stockQty,
-          afterQty: nextDestQty,
-          reason: reasonIn,
-          createdAt: now,
-        };
-
-        const insertAudit = d.prepare(
-          `INSERT INTO inventory_audit(id,storeId,productId,actorId,delta,beforeQty,afterQty,reason,createdAt)
-           VALUES(?,?,?,?,?,?,?,?,?)`,
-        );
         insertAudit.run(
           auditOut.id,
           auditOut.storeId,
@@ -379,19 +397,39 @@ export const transfersRepo = {
           auditOut.reason,
           auditOut.createdAt,
         );
-        insertAudit.run(
-          auditIn.id,
-          auditIn.storeId,
-          auditIn.productId,
-          auditIn.actorId,
-          auditIn.delta,
-          auditIn.beforeQty,
-          auditIn.afterQty,
-          auditIn.reason,
-          auditIn.createdAt,
-        );
         outbox.push({ op: 'upsert', collection: 'InventoryAudit', docId: auditOut.id, payload: auditOut });
-        outbox.push({ op: 'upsert', collection: 'InventoryAudit', docId: auditIn.id, payload: auditIn });
+
+        if (mode === 'immediate') {
+          const nextDestQty = dest.stockQty + qty;
+          const nextDest: Product = { ...dest, stockQty: nextDestQty, updatedAt: now };
+          d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(nextDestQty, now, dest.id);
+          outbox.push({ op: 'upsert', collection: 'Product', docId: dest.id, payload: nextDest });
+
+          const reasonIn = `Transfer ${number} in from ${fromStore.name}${cleanNote ? `: ${cleanNote}` : ''}`;
+          const auditIn: InventoryAudit = {
+            id: newId(),
+            storeId: input.toStoreId,
+            productId: dest.id,
+            actorId: input.actorId,
+            delta: qty,
+            beforeQty: dest.stockQty,
+            afterQty: nextDestQty,
+            reason: reasonIn,
+            createdAt: now,
+          };
+          insertAudit.run(
+            auditIn.id,
+            auditIn.storeId,
+            auditIn.productId,
+            auditIn.actorId,
+            auditIn.delta,
+            auditIn.beforeQty,
+            auditIn.afterQty,
+            auditIn.reason,
+            auditIn.createdAt,
+          );
+          outbox.push({ op: 'upsert', collection: 'InventoryAudit', docId: auditIn.id, payload: auditIn });
+        }
 
         const item: StockTransferItem = {
           id: newId(),
@@ -408,13 +446,14 @@ export const transfersRepo = {
         totalCostCents += src.costCents * qty;
       }
 
+      const status: StockTransferStatus = mode === 'dispatch' ? 'in_transit' : 'completed';
       const transfer: StockTransfer = {
         id: transferId,
         number,
         fromStoreId: input.fromStoreId,
         toStoreId: input.toStoreId,
         actorId: input.actorId,
-        status: 'completed',
+        status,
         note: cleanNote,
         totalQty,
         totalCostCents,
@@ -460,21 +499,25 @@ export const transfersRepo = {
         storeId: input.fromStoreId,
         actorId: actor.id,
         actorEmail: actor.email,
-        action: 'inventory.transfer_out',
+        action: mode === 'dispatch' ? 'inventory.transfer_dispatch' : 'inventory.transfer_out',
         entityType: 'StockTransfer',
         entityId: transfer.id,
         metadata: { number, toStore: toStore.name, totalQty, skus: items.map((i) => `${i.sku}×${i.qty}`).join(', ') },
       });
-      const inAudit = recordInTx(d, {
-        storeId: input.toStoreId,
-        actorId: actor.id,
-        actorEmail: actor.email,
-        action: 'inventory.transfer_in',
-        entityType: 'StockTransfer',
-        entityId: transfer.id,
-        metadata: { number, fromStore: fromStore.name, totalQty, skus: items.map((i) => `${i.sku}×${i.qty}`).join(', ') },
-      });
-      outbox.push(outAudit.outbox, inAudit.outbox);
+      outbox.push(outAudit.outbox);
+
+      if (mode === 'immediate') {
+        const inAudit = recordInTx(d, {
+          storeId: input.toStoreId,
+          actorId: actor.id,
+          actorEmail: actor.email,
+          action: 'inventory.transfer_in',
+          entityType: 'StockTransfer',
+          entityId: transfer.id,
+          metadata: { number, fromStore: fromStore.name, totalQty, skus: items.map((i) => `${i.sku}×${i.qty}`).join(', ') },
+        });
+        outbox.push(inAudit.outbox);
+      }
 
       return {
         result: {
@@ -483,9 +526,324 @@ export const transfersRepo = {
           toStoreName: toStore.name,
           actorName: actor.name,
           items,
+          resolution: null,
         },
         outbox,
       };
+    });
+  },
+
+  /**
+   * Confirm receipt of an in-transit transfer at the destination store.
+   * Appends an immutable `stock_transfer_resolutions` row so `stock_transfers`
+   * append-only triggers stay intact.
+   */
+  receiveTransfer(input: {
+    transferId: string;
+    actorId: string;
+    note?: string;
+    receivedQtys?: Record<string, number>;
+  }): StockTransferResolution {
+    return writeTx((d) => {
+      const transfer = d
+        .prepare<[string], StockTransfer>('SELECT * FROM stock_transfers WHERE id=?')
+        .get(input.transferId);
+      if (!transfer) throw new Error('Transfer not found.');
+      if (transfer.status !== 'in_transit') {
+        throw new Error('Only in-transit transfers can be received.');
+      }
+      const existingRes = d
+        .prepare<[string], { id: string }>(
+          'SELECT id FROM stock_transfer_resolutions WHERE transferId=?',
+        )
+        .get(transfer.id);
+      if (existingRes) {
+        throw new Error('This transfer has already been resolved.');
+      }
+
+      const fromStore = d
+        .prepare<[string], Store>('SELECT * FROM stores WHERE id=?')
+        .get(transfer.fromStoreId);
+      const toStore = d
+        .prepare<[string], Store>('SELECT * FROM stores WHERE id=? AND deletedAt IS NULL')
+        .get(transfer.toStoreId);
+      if (!toStore) throw new Error('Destination store not found.');
+
+      assertStorePermissionInTx(
+        d,
+        transfer.toStoreId,
+        input.actorId,
+        Permission.StockAdjust,
+        `receive stock in ${toStore.name}`,
+      );
+
+      const actor = d
+        .prepare<[string], { id: string; email: string }>(
+          'SELECT id, email FROM users WHERE id=? AND deletedAt IS NULL',
+        )
+        .get(input.actorId);
+      if (!actor) throw new Error('User not found.');
+
+      const items = d
+        .prepare<[string], StockTransferItem>(
+          'SELECT * FROM stock_transfer_items WHERE transferId=?',
+        )
+        .all(transfer.id);
+
+      const now = nowISO();
+      const outbox: OutboxEntry[] = [];
+      const cleanNote = (input.note ?? '').trim();
+      const resolvedItems: Array<{ itemId: string; sku: string; shippedQty: number; receivedQty: number }> = [];
+
+      const insertAudit = d.prepare(
+        `INSERT INTO inventory_audit(id,storeId,productId,actorId,delta,beforeQty,afterQty,reason,createdAt)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      );
+
+      for (const item of items) {
+        const requested = input.receivedQtys?.[item.id];
+        const receivedQty = requested === undefined ? item.qty : requested;
+        if (!Number.isInteger(receivedQty) || receivedQty < 0 || receivedQty > item.qty) {
+          throw new Error(`Received quantity for ${item.sku} must be between 0 and ${item.qty}.`);
+        }
+
+        if (receivedQty > 0) {
+          const dest = d
+            .prepare<[string, string], Product>(
+              'SELECT * FROM products WHERE storeId=? AND id=? AND deletedAt IS NULL',
+            )
+            .get(transfer.toStoreId, item.toProductId);
+          if (!dest) {
+            throw new Error(`Destination product for SKU ${item.sku} was deleted.`);
+          }
+          const nextQty = dest.stockQty + receivedQty;
+          const nextDest: Product = { ...dest, stockQty: nextQty, updatedAt: now };
+          d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(
+            nextQty,
+            now,
+            dest.id,
+          );
+          outbox.push({ op: 'upsert', collection: 'Product', docId: dest.id, payload: nextDest });
+
+          const invAudit: InventoryAudit = {
+            id: newId(),
+            storeId: transfer.toStoreId,
+            productId: dest.id,
+            actorId: input.actorId,
+            delta: receivedQty,
+            beforeQty: dest.stockQty,
+            afterQty: nextQty,
+            reason: `Transfer ${transfer.number} received from ${fromStore?.name ?? 'branch'}${cleanNote ? `: ${cleanNote}` : ''}`,
+            createdAt: now,
+          };
+          insertAudit.run(
+            invAudit.id,
+            invAudit.storeId,
+            invAudit.productId,
+            invAudit.actorId,
+            invAudit.delta,
+            invAudit.beforeQty,
+            invAudit.afterQty,
+            invAudit.reason,
+            invAudit.createdAt,
+          );
+          outbox.push({ op: 'upsert', collection: 'InventoryAudit', docId: invAudit.id, payload: invAudit });
+        }
+
+        resolvedItems.push({
+          itemId: item.id,
+          sku: item.sku,
+          shippedQty: item.qty,
+          receivedQty,
+        });
+      }
+
+      const resolution: StockTransferResolution = {
+        id: newId(),
+        transferId: transfer.id,
+        action: 'received',
+        actorId: input.actorId,
+        note: cleanNote,
+        itemsJson: JSON.stringify(resolvedItems),
+        createdAt: now,
+      };
+      d.prepare(
+        `INSERT INTO stock_transfer_resolutions(id,transferId,action,actorId,note,itemsJson,createdAt)
+         VALUES(?,?,?,?,?,?,?)`,
+      ).run(
+        resolution.id,
+        resolution.transferId,
+        resolution.action,
+        resolution.actorId,
+        resolution.note,
+        resolution.itemsJson,
+        resolution.createdAt,
+      );
+      outbox.push({
+        op: 'upsert',
+        collection: 'StockTransferResolution',
+        docId: resolution.id,
+        payload: resolution,
+      });
+
+      const audit = recordInTx(d, {
+        storeId: transfer.toStoreId,
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: 'inventory.transfer_receive',
+        entityType: 'StockTransfer',
+        entityId: transfer.id,
+        metadata: {
+          number: transfer.number,
+          fromStore: fromStore?.name ?? transfer.fromStoreId,
+          receivedTotal: resolvedItems.reduce((s, r) => s + r.receivedQty, 0),
+          shippedTotal: transfer.totalQty,
+          note: cleanNote,
+        },
+      });
+      outbox.push(audit.outbox);
+
+      return { result: resolution, outbox };
+    });
+  },
+
+  /**
+   * Cancel an in-transit transfer, restoring shipped quantities back to the source store.
+   */
+  cancelTransfer(input: {
+    transferId: string;
+    actorId: string;
+    note?: string;
+  }): StockTransferResolution {
+    return writeTx((d) => {
+      const transfer = d
+        .prepare<[string], StockTransfer>('SELECT * FROM stock_transfers WHERE id=?')
+        .get(input.transferId);
+      if (!transfer) throw new Error('Transfer not found.');
+      if (transfer.status !== 'in_transit') {
+        throw new Error('Only in-transit transfers can be cancelled.');
+      }
+      const existingRes = d
+        .prepare<[string], { id: string }>(
+          'SELECT id FROM stock_transfer_resolutions WHERE transferId=?',
+        )
+        .get(transfer.id);
+      if (existingRes) {
+        throw new Error('This transfer has already been resolved.');
+      }
+
+      const fromRoles = actorRolesInTx(d, transfer.fromStoreId, input.actorId);
+      const toRoles = actorRolesInTx(d, transfer.toStoreId, input.actorId);
+      if (
+        (!fromRoles || !can(fromRoles, Permission.StockAdjust)) &&
+        (!toRoles || !can(toRoles, Permission.StockAdjust))
+      ) {
+        throw new Error('You do not have permission to cancel this transfer.');
+      }
+
+      const actor = d
+        .prepare<[string], { id: string; email: string }>(
+          'SELECT id, email FROM users WHERE id=? AND deletedAt IS NULL',
+        )
+        .get(input.actorId);
+      if (!actor) throw new Error('User not found.');
+
+      const items = d
+        .prepare<[string], StockTransferItem>(
+          'SELECT * FROM stock_transfer_items WHERE transferId=?',
+        )
+        .all(transfer.id);
+      const now = nowISO();
+      const outbox: OutboxEntry[] = [];
+      const cleanNote = (input.note ?? '').trim() || 'Transfer cancelled';
+
+      const insertAudit = d.prepare(
+        `INSERT INTO inventory_audit(id,storeId,productId,actorId,delta,beforeQty,afterQty,reason,createdAt)
+         VALUES(?,?,?,?,?,?,?,?,?)`,
+      );
+
+      for (const item of items) {
+        const src = d
+          .prepare<[string, string], Product>(
+            'SELECT * FROM products WHERE storeId=? AND id=? AND deletedAt IS NULL',
+          )
+          .get(transfer.fromStoreId, item.fromProductId);
+        if (src) {
+          const nextQty = src.stockQty + item.qty;
+          const nextSrc: Product = { ...src, stockQty: nextQty, updatedAt: now };
+          d.prepare('UPDATE products SET stockQty=?, updatedAt=? WHERE id=?').run(
+            nextQty,
+            now,
+            src.id,
+          );
+          outbox.push({ op: 'upsert', collection: 'Product', docId: src.id, payload: nextSrc });
+
+          const invAudit: InventoryAudit = {
+            id: newId(),
+            storeId: transfer.fromStoreId,
+            productId: src.id,
+            actorId: input.actorId,
+            delta: item.qty,
+            beforeQty: src.stockQty,
+            afterQty: nextQty,
+            reason: `Transfer ${transfer.number} cancelled: ${cleanNote}`,
+            createdAt: now,
+          };
+          insertAudit.run(
+            invAudit.id,
+            invAudit.storeId,
+            invAudit.productId,
+            invAudit.actorId,
+            invAudit.delta,
+            invAudit.beforeQty,
+            invAudit.afterQty,
+            invAudit.reason,
+            invAudit.createdAt,
+          );
+          outbox.push({ op: 'upsert', collection: 'InventoryAudit', docId: invAudit.id, payload: invAudit });
+        }
+      }
+
+      const resolution: StockTransferResolution = {
+        id: newId(),
+        transferId: transfer.id,
+        action: 'cancelled',
+        actorId: input.actorId,
+        note: cleanNote,
+        itemsJson: JSON.stringify(items.map((i) => ({ itemId: i.id, sku: i.sku, restoredQty: i.qty }))),
+        createdAt: now,
+      };
+      d.prepare(
+        `INSERT INTO stock_transfer_resolutions(id,transferId,action,actorId,note,itemsJson,createdAt)
+         VALUES(?,?,?,?,?,?,?)`,
+      ).run(
+        resolution.id,
+        resolution.transferId,
+        resolution.action,
+        resolution.actorId,
+        resolution.note,
+        resolution.itemsJson,
+        resolution.createdAt,
+      );
+      outbox.push({
+        op: 'upsert',
+        collection: 'StockTransferResolution',
+        docId: resolution.id,
+        payload: resolution,
+      });
+
+      const audit = recordInTx(d, {
+        storeId: transfer.fromStoreId,
+        actorId: actor.id,
+        actorEmail: actor.email,
+        action: 'inventory.transfer_cancel',
+        entityType: 'StockTransfer',
+        entityId: transfer.id,
+        metadata: { number: transfer.number, note: cleanNote, restoredQty: transfer.totalQty },
+      });
+      outbox.push(audit.outbox);
+
+      return { result: resolution, outbox };
     });
   },
 
@@ -642,19 +1000,172 @@ export const transfersRepo = {
     });
   },
 
+  /**
+   * Synchronize prices, active status, and/or descriptions for shared SKUs from
+   * one branch to selected sibling stores where the caller holds ProductsWrite.
+   */
+  syncBranchCatalog(input: SyncBranchCatalogInput): SyncBranchCatalogResult {
+    const targets = Array.from(new Set(input.toStoreIds)).filter(
+      (id) => id && id !== input.fromStoreId,
+    );
+    if (targets.length === 0) throw new Error('Select at least one target store.');
+    const skus = Array.from(new Set(input.skus.map((s) => s.trim()))).filter(Boolean);
+    if (skus.length === 0) throw new Error('Select at least one SKU to synchronize.');
+    if (!input.syncSell && !input.syncCost && !input.syncActive && !input.syncDescription) {
+      throw new Error('Select at least one field to sync.');
+    }
+
+    return writeTx((d) => {
+      const fromStore = d
+        .prepare<[string], Store>('SELECT * FROM stores WHERE id=? AND deletedAt IS NULL')
+        .get(input.fromStoreId);
+      if (!fromStore) throw new Error('Source store not found.');
+
+      const fromRoles = assertStorePermissionInTx(
+        d,
+        input.fromStoreId,
+        input.actorId,
+        Permission.ProductsRead,
+        `read catalog in ${fromStore.name}`,
+      );
+      if (input.syncCost && !can(fromRoles, Permission.ProductsReadCost)) {
+        throw new Error('You do not have permission to copy cost prices.');
+      }
+
+      const actor = d
+        .prepare<[string], { id: string; email: string }>(
+          'SELECT id, email FROM users WHERE id=? AND deletedAt IS NULL',
+        )
+        .get(input.actorId);
+      if (!actor) throw new Error('User not found.');
+
+      const now = nowISO();
+      const outbox: OutboxEntry[] = [];
+      let totalUpdated = 0;
+      const perStore: Array<{ storeId: string; storeName: string; updatedCount: number }> = [];
+
+      const sourceProducts = skus
+        .map((sku) =>
+          d
+            .prepare<[string, string], Product>(
+              'SELECT * FROM products WHERE storeId=? AND sku=? COLLATE NOCASE AND deletedAt IS NULL',
+            )
+            .get(input.fromStoreId, sku),
+        )
+        .filter((p): p is Product => !!p);
+
+      for (const toStoreId of targets) {
+        const toStore = d
+          .prepare<[string], Store>('SELECT * FROM stores WHERE id=? AND deletedAt IS NULL')
+          .get(toStoreId);
+        if (!toStore) continue;
+
+        assertStorePermissionInTx(
+          d,
+          toStoreId,
+          input.actorId,
+          Permission.ProductsWrite,
+          `update catalog in ${toStore.name}`,
+        );
+
+        let storeUpdated = 0;
+        const syncedSkus: string[] = [];
+        for (const src of sourceProducts) {
+          const dest = d
+            .prepare<[string, string], Product>(
+              'SELECT * FROM products WHERE storeId=? AND sku=? COLLATE NOCASE AND deletedAt IS NULL',
+            )
+            .get(toStoreId, src.sku);
+          if (!dest) continue;
+
+          const next: Product = {
+            ...dest,
+            sellCents: input.syncSell ? src.sellCents : dest.sellCents,
+            costCents: input.syncCost ? src.costCents : dest.costCents,
+            active: input.syncActive ? src.active : dest.active,
+            description: input.syncDescription ? src.description : dest.description,
+            updatedAt: now,
+          };
+          d.prepare(
+            `UPDATE products
+             SET sellCents=?, costCents=?, active=?, description=?, updatedAt=?
+             WHERE id=?`,
+          ).run(
+            next.sellCents,
+            next.costCents,
+            next.active,
+            next.description,
+            next.updatedAt,
+            dest.id,
+          );
+          outbox.push({ op: 'upsert', collection: 'Product', docId: dest.id, payload: next });
+          storeUpdated += 1;
+          syncedSkus.push(dest.sku);
+        }
+
+        if (storeUpdated > 0) {
+          const audit = recordInTx(d, {
+            storeId: toStoreId,
+            actorId: actor.id,
+            actorEmail: actor.email,
+            action: 'product.price_sync',
+            entityType: 'Store',
+            entityId: toStoreId,
+            metadata: {
+              fromStore: fromStore.name,
+              updatedCount: storeUpdated,
+              fields: [
+                input.syncSell && 'sellPrice',
+                input.syncCost && 'costPrice',
+                input.syncActive && 'active',
+                input.syncDescription && 'description',
+              ].filter(Boolean),
+              skus: syncedSkus.slice(0, 10).join(', '),
+            },
+          });
+          outbox.push(audit.outbox);
+        }
+
+        totalUpdated += storeUpdated;
+        perStore.push({ storeId: toStoreId, storeName: toStore.name, updatedCount: storeUpdated });
+      }
+
+      return { result: { updatedCount: totalUpdated, perStore }, outbox };
+    });
+  },
+
   listForStore(storeId: string, limit = 50): TransferWithDetails[] {
     const db = getDB();
     const capped = Math.min(Math.max(limit, 1), 200);
     const rows = db
-      .prepare<[string, string, number], StockTransfer & { fromStoreName: string; toStoreName: string; actorName: string }>(
+      .prepare<
+        [string, string, number],
+        StockTransfer & {
+          fromStoreName: string;
+          toStoreName: string;
+          actorName: string;
+          resAction: 'received' | 'cancelled' | null;
+          resActorId: string | null;
+          resActorName: string | null;
+          resNote: string | null;
+          resCreatedAt: string | null;
+        }
+      >(
         `SELECT t.*,
                 fs.name AS fromStoreName,
                 ts.name AS toStoreName,
-                COALESCE(u.name, 'Staff') AS actorName
+                COALESCE(u.name, 'Staff') AS actorName,
+                r.action AS resAction,
+                r.actorId AS resActorId,
+                COALESCE(ru.name, 'Staff') AS resActorName,
+                r.note AS resNote,
+                r.createdAt AS resCreatedAt
          FROM stock_transfers t
          JOIN stores fs ON fs.id = t.fromStoreId
          JOIN stores ts ON ts.id = t.toStoreId
          LEFT JOIN users u ON u.id = t.actorId
+         LEFT JOIN stock_transfer_resolutions r ON r.transferId = t.id
+         LEFT JOIN users ru ON ru.id = r.actorId
          WHERE t.fromStoreId = ? OR t.toStoreId = ?
          ORDER BY t.createdAt DESC
          LIMIT ?`,
@@ -675,7 +1186,32 @@ export const transfersRepo = {
       list.push(item);
       byTransfer.set(item.transferId, list);
     }
-    return rows.map((r) => ({ ...r, items: byTransfer.get(r.id) ?? [] }));
+    return rows.map((r) => ({
+      id: r.id,
+      number: r.number,
+      fromStoreId: r.fromStoreId,
+      toStoreId: r.toStoreId,
+      actorId: r.actorId,
+      status: r.resAction ?? r.status,
+      note: r.note,
+      totalQty: r.totalQty,
+      totalCostCents: r.totalCostCents,
+      createdAt: r.createdAt,
+      fromStoreName: r.fromStoreName,
+      toStoreName: r.toStoreName,
+      actorName: r.actorName,
+      items: byTransfer.get(r.id) ?? [],
+      resolution:
+        r.resAction && r.resActorId && r.resCreatedAt
+          ? {
+              action: r.resAction,
+              actorId: r.resActorId,
+              actorName: r.resActorName ?? 'Staff',
+              note: r.resNote ?? '',
+              createdAt: r.resCreatedAt,
+            }
+          : null,
+    }));
   },
 
   /**

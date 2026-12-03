@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatMoney } from '@/lib/utils';
-import type { PublicStorefrontProduct } from '@/lib/types';
+import type { PublicProductVariant, PublicStorefrontProduct } from '@/lib/types';
 
 export function ProductQuickViewModal({
   product,
@@ -21,6 +21,7 @@ export function ProductQuickViewModal({
   currency,
   isDark,
   inCartQty,
+  getInCartQty,
   wishlisted,
   onToggleWishlist,
   onAddQty,
@@ -34,21 +35,39 @@ export function ProductQuickViewModal({
   currency: string;
   isDark: boolean;
   inCartQty: number;
+  getInCartQty?: (productId: string, variantId?: string | null) => number;
   wishlisted: boolean;
   onToggleWishlist: (productId: string) => void;
-  onAddQty: (product: PublicStorefrontProduct, qty: number) => void;
-  onBuyNow: (product: PublicStorefrontProduct, qty: number) => void;
+  onAddQty: (product: PublicStorefrontProduct, qty: number, variant?: PublicProductVariant | null) => void;
+  onBuyNow: (product: PublicStorefrontProduct, qty: number, variant?: PublicProductVariant | null) => void;
   onSelectCategory: (categoryId: string) => void;
   onSelectRelated: (product: PublicStorefrontProduct) => void;
   onClose: () => void;
 }) {
+  const variants = React.useMemo(() => product.variants ?? [], [product.variants]);
+  const defaultVariantId = React.useMemo(() => {
+    if (variants.length === 0) return null;
+    if (product.trackStock === 1) {
+      const inStock = variants.find((v) => v.stockQty > 0);
+      if (inStock) return inStock.id;
+    }
+    return variants[0].id;
+  }, [variants, product.trackStock]);
+
   const [imageIndex, setImageIndex] = React.useState(0);
+  const [selectedVariantId, setSelectedVariantId] = React.useState<string | null>(defaultVariantId);
   const [qty, setQty] = React.useState(1);
 
   React.useEffect(() => {
     setImageIndex(0);
+    setSelectedVariantId(defaultVariantId);
     setQty(1);
-  }, [product.id]);
+  }, [product.id, defaultVariantId]);
+
+  const selectedVariant = React.useMemo(
+    () => variants.find((v) => v.id === selectedVariantId) ?? variants[0] ?? null,
+    [variants, selectedVariantId],
+  );
 
   React.useEffect(() => {
     const previous = document.body.style.overflow;
@@ -68,18 +87,33 @@ export function ProductQuickViewModal({
     };
   }, [onClose, product.images.length]);
 
-  const soldOut = product.trackStock === 1 && product.availableQty <= 0;
+  const activePriceCents = selectedVariant ? selectedVariant.priceCents : product.priceCents;
+  const activeSku = selectedVariant?.sku || product.sku;
+  const activeAvailableQty = selectedVariant
+    ? product.trackStock === 1
+      ? Math.min(selectedVariant.stockQty, product.availableQty)
+      : selectedVariant.stockQty
+    : product.availableQty;
+  const currentInCartQty = getInCartQty
+    ? getInCartQty(product.id, selectedVariant?.id ?? null)
+    : inCartQty;
+
+  const soldOut = product.trackStock === 1 && activeAvailableQty <= 0;
   const maxAddable =
     product.trackStock === 1
-      ? Math.max(0, Math.min(25, product.availableQty) - inCartQty)
-      : Math.max(0, 25 - inCartQty);
+      ? Math.max(0, Math.min(25, activeAvailableQty) - currentInCartQty)
+      : Math.max(0, 25 - currentInCartQty);
   const hasCompareAt =
-    product.compareAtPriceCents !== null && product.compareAtPriceCents > product.priceCents;
+    product.compareAtPriceCents !== null && product.compareAtPriceCents > activePriceCents;
   const pctOff = hasCompareAt
     ? Math.round(
-        ((product.compareAtPriceCents! - product.priceCents) / product.compareAtPriceCents!) * 100,
+        ((product.compareAtPriceCents! - activePriceCents) / product.compareAtPriceCents!) * 100,
       )
     : 0;
+
+  React.useEffect(() => {
+    setQty((prev) => Math.max(1, Math.min(prev, Math.max(1, maxAddable))));
+  }, [maxAddable, selectedVariantId]);
 
   const muted = isDark ? 'text-slate-400' : 'text-slate-500';
   const border = isDark ? 'border-white/10' : 'border-slate-200';
@@ -97,7 +131,7 @@ export function ProductQuickViewModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="quick-view-title"
-        className={`relative z-10 flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl ${border} ${modalSurface}`}
+        className={`relative z-10 flex max-h-[92dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl lg:max-w-5xl ${border} ${modalSurface}`}
       >
         <div className="flex shrink-0 justify-center pt-2.5 sm:hidden" aria-hidden="true">
           <span className={`h-1 w-10 rounded-full ${isDark ? 'bg-white/20' : 'bg-slate-300'}`} />
@@ -220,7 +254,7 @@ export function ProductQuickViewModal({
                     </button>
                   </div>
                 ) : null}
-                <span className={`font-mono ${muted}`}>SKU {product.sku}</span>
+                <span className={`font-mono ${muted}`}>SKU {activeSku}</span>
               </div>
 
               <h2 id="quick-view-title" className="mt-2.5 text-xl font-semibold tracking-tight sm:text-3xl">
@@ -229,7 +263,7 @@ export function ProductQuickViewModal({
 
               <div className="mt-2.5 flex flex-wrap items-baseline gap-2.5 sm:mt-3">
                 <span className="text-2xl font-bold tracking-tight tabular-nums">
-                  {formatMoney(product.priceCents, currency)}
+                  {formatMoney(activePriceCents, currency)}
                 </span>
                 {hasCompareAt ? (
                   <>
@@ -248,9 +282,46 @@ export function ProductQuickViewModal({
                   ? 'Available on demand'
                   : soldOut
                     ? 'Currently out of stock'
-                    : `${product.availableQty} available in stock`}
-                {inCartQty > 0 ? ` · ${inCartQty} already in cart` : ''}
+                    : `${activeAvailableQty} available in stock`}
+                {currentInCartQty > 0 ? ` · ${currentInCartQty} already in cart` : ''}
               </p>
+
+              {variants.length > 0 && (
+                <div className="mt-4 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold">Select option</span>
+                    {selectedVariant && (
+                      <span className={muted}>{selectedVariant.name}</span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {variants.map((variant) => {
+                      const active = selectedVariant?.id === variant.id;
+                      const varSoldOut = product.trackStock === 1 && (variant.stockQty <= 0 || product.availableQty <= 0);
+                      return (
+                        <button
+                          key={variant.id}
+                          type="button"
+                          onClick={() => setSelectedVariantId(variant.id)}
+                          aria-pressed={active}
+                          className={`inline-flex flex-col items-start rounded-xl border px-3 py-2 text-left text-xs transition ${
+                            active
+                              ? 'border-[var(--store-accent)] ring-2 ring-[var(--store-accent-soft)]'
+                              : `${border} hover:border-[var(--store-accent)]`
+                          } ${varSoldOut ? 'opacity-50' : ''}`}
+                          style={active ? { background: 'var(--store-accent-soft)' } : undefined}
+                        >
+                          <span className="font-semibold">{variant.name}</span>
+                          <span className={`text-[11px] tabular-nums ${muted}`}>
+                            {formatMoney(variant.priceCents, currency)}
+                            {varSoldOut ? ' · Sold out' : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {product.description ? (
                 <p className={`mt-3.5 text-sm leading-relaxed sm:mt-4 ${muted}`}>{product.description}</p>
@@ -283,7 +354,7 @@ export function ProductQuickViewModal({
                     <button
                       type="button"
                       onClick={() => {
-                        onAddQty(product, qty);
+                        onAddQty(product, qty, selectedVariant);
                         onClose();
                       }}
                       className="flex h-11 flex-1 items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold transition hover:opacity-90"
@@ -295,7 +366,7 @@ export function ProductQuickViewModal({
 
                     <button
                       type="button"
-                      onClick={() => onBuyNow(product, qty)}
+                      onClick={() => onBuyNow(product, qty, selectedVariant)}
                       className={`h-11 rounded-full border px-4 text-sm font-semibold transition ${border} ${
                         isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
                       }`}
@@ -413,7 +484,7 @@ export function ProductQuickViewModal({
               <button
                 type="button"
                 onClick={() => {
-                  onAddQty(product, qty);
+                  onAddQty(product, qty, selectedVariant);
                   onClose();
                 }}
                 className="flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-semibold transition hover:opacity-90"
@@ -424,7 +495,7 @@ export function ProductQuickViewModal({
               </button>
               <button
                 type="button"
-                onClick={() => onBuyNow(product, qty)}
+                onClick={() => onBuyNow(product, qty, selectedVariant)}
                 className={`h-11 shrink-0 rounded-full border px-3.5 text-sm font-semibold transition ${border} ${
                   isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
                 }`}

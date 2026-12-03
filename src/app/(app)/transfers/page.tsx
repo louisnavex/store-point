@@ -28,6 +28,7 @@ export default async function TransfersPage() {
   for (const opt of accessible) {
     const canAdjust = can(opt.roles, Permission.StockAdjust);
     const canWriteProducts = can(opt.roles, Permission.ProductsWrite);
+    const canReadCost = can(opt.roles, Permission.ProductsReadCost);
     if (!canAdjust && !canWriteProducts) continue;
     const store = storesRepo.byId(opt.id);
     if (!store) continue;
@@ -35,8 +36,10 @@ export default async function TransfersPage() {
       id: p.id,
       sku: p.sku,
       name: p.name,
+      description: p.description,
       stockQty: p.stockQty,
       sellCents: p.sellCents,
+      costCents: canReadCost ? p.costCents : undefined,
       trackStock: p.trackStock,
       active: p.active,
     }));
@@ -47,6 +50,7 @@ export default async function TransfersPage() {
       currencySymbol: getCurrencySymbol(store.brandJson),
       canAdjust,
       canWriteProducts,
+      canReadCost,
       products,
     });
   }

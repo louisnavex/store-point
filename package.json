@@ -31,6 +31,7 @@
     "test:procurement": "tsx scripts/procurement-test.ts",
     "test:storefront": "tsx scripts/storefront-test.ts",
     "test:multistore": "tsx scripts/multistore-test.ts",
+    "test:advances": "tsx scripts/advances-test.ts",
     "attachments:gc": "tsx scripts/attachments-gc.ts",
     "docker:backup": "bash scripts/docker-backup.sh",
     "docker:restore": "bash scripts/docker-restore.sh"

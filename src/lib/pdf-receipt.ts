@@ -1,10 +1,11 @@
 import { jsPDF } from 'jspdf';
-import type { Sale, SaleItem } from './types';
+import type { Sale, SaleItem, SalePayment } from './types';
 import { formatMoney } from './utils';
 
 interface ReceiptData {
   sale: Sale;
   items: SaleItem[];
+  payments?: SalePayment[];
   storeName: string;
   storeTagline?: string;
   cashierName: string;
@@ -15,7 +16,7 @@ interface ReceiptData {
 }
 
 export function generateReceiptPdf(data: ReceiptData): Buffer {
-  const { sale, items, storeName, storeTagline, cashierName, customerName, currency, currencySymbol, logoDataUrl } = data;
+  const { sale, items, payments, storeName, storeTagline, cashierName, customerName, currency, currencySymbol, logoDataUrl } = data;
   const doc = new jsPDF({ unit: 'mm', format: [80, 200] });
   const M = 5; // margin
   let y = M + 2;
@@ -84,8 +85,8 @@ export function generateReceiptPdf(data: ReceiptData): Buffer {
   doc.setFontSize(6.5);
 
   for (const item of items) {
-    // Truncate long names
-    const name = item.productName.length > 22 ? item.productName.slice(0, 21) + '\u2026' : item.productName;
+    const fullName = item.variantLabel ? `${item.productName} (${item.variantLabel})` : item.productName;
+    const name = fullName.length > 24 ? fullName.slice(0, 23) + '\u2026' : fullName;
     doc.text(name, M, y);
     doc.text(String(item.qty), M + 43, y, { align: 'center' });
     doc.text(formatMoney(item.lineTotalCents, currency, currencySymbol), M + W, y, { align: 'right' });
@@ -121,7 +122,20 @@ export function generateReceiptPdf(data: ReceiptData): Buffer {
   doc.setFontSize(9);
   doc.text('TOTAL', M, y);
   doc.text(formatMoney(sale.totalCents, currency, currencySymbol), M + W, y, { align: 'right' });
-  y += 6;
+  y += 5;
+
+  if (payments && payments.length > 1) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    for (const pm of payments) {
+      doc.text(`Paid (${pm.method})`, M, y);
+      doc.text(formatMoney(pm.amountCents, currency, currencySymbol), M + W, y, { align: 'right' });
+      y += 3.5;
+    }
+    y += 1.5;
+  } else {
+    y += 1;
+  }
 
   // Footer
   doc.setFont('helvetica', 'normal');

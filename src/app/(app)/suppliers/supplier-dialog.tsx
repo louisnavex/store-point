@@ -89,7 +89,7 @@ function SupplierFormDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent className="sm:max-w-xl">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{editing ? 'Edit supplier' : 'Add supplier'}</DialogTitle>
           <DialogDescription>

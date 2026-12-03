@@ -175,7 +175,7 @@ export function CreateOrderDialog({
           <PackagePlus className="h-4 w-4" /> New purchase order
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-3xl">
+      <DialogContent className="sm:max-w-4xl">
         <DialogHeader>
           <DialogTitle>New purchase order</DialogTitle>
           <DialogDescription>

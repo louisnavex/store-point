@@ -3,30 +3,40 @@
 import * as React from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Mail, MessageSquare, Phone, CheckCircle2, Trash2 } from 'lucide-react';
+import { CheckCircle2, Copy, ExternalLink, Mail, MessageSquare, Phone, Reply, Trash2 } from 'lucide-react';
 import type { StorefrontContact } from '@/lib/types';
-import { deleteContactAction, updateContactStatusAction } from './actions';
+import { deleteContactAction, replyToContactAction, updateContactStatusAction } from './actions';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
 
 export function InquiriesPanel({
   storeId,
   contacts,
   canManage = true,
   canDelete = false,
+  canShareToChat = false,
 }: {
   storeId: string;
   contacts: StorefrontContact[];
   canManage?: boolean;
   canDelete?: boolean;
+  canShareToChat?: boolean;
 }) {
   const router = useRouter();
   const [filter, setFilter] = React.useState<'all' | 'unread' | 'read' | 'replied'>('all');
   const [busyId, setBusyId] = React.useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<StorefrontContact | null>(null);
   const [deleting, setDeleting] = React.useState(false);
+
+  const [replyTarget, setReplyTarget] = React.useState<StorefrontContact | null>(null);
+  const [replyNote, setReplyNote] = React.useState('');
+  const [shareToGeneral, setShareToGeneral] = React.useState(false);
+  const [replyBusy, setReplyBusy] = React.useState(false);
 
   const filtered = contacts.filter((c) => (filter === 'all' ? true : c.status === filter));
   const unreadCount = contacts.filter((c) => c.status === 'unread').length;
@@ -55,6 +65,47 @@ export function InquiriesPanel({
     toast.success('Customer inquiry deleted');
     setDeleteTarget(null);
     router.refresh();
+  }
+
+  function openReplyModal(contact: StorefrontContact) {
+    setReplyTarget(contact);
+    setReplyNote(contact.replyNote ?? '');
+    setShareToGeneral(false);
+  }
+
+  async function submitReply(e: React.FormEvent) {
+    e.preventDefault();
+    if (!replyTarget || replyBusy) return;
+    setReplyBusy(true);
+    const res = await replyToContactAction(storeId, {
+      contactId: replyTarget.id,
+      replyNote,
+      shareToGeneral: canShareToChat && shareToGeneral,
+    });
+    setReplyBusy(false);
+    if ('error' in res) {
+      toast.error(res.error);
+      return;
+    }
+    toast.success(
+      canShareToChat && shareToGeneral
+        ? 'Reply saved and posted to #general'
+        : 'Reply saved & inquiry marked replied',
+    );
+    setReplyTarget(null);
+    setReplyNote('');
+    router.refresh();
+  }
+
+  async function copyReplyDraft() {
+    if (!replyTarget) return;
+    const text = replyNote.trim() || `Hi ${replyTarget.customerName},`;
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success('Reply text copied to clipboard');
+    } catch {
+      toast.error('Clipboard access unavailable');
+    }
   }
 
   return (
@@ -142,10 +193,35 @@ export function InquiriesPanel({
                       <p className="mt-2 whitespace-pre-wrap rounded-lg border bg-muted/40 p-3 text-sm leading-relaxed text-muted-foreground">
                         {contact.message}
                       </p>
+
+                      {contact.replyNote && (
+                        <div className="mt-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-sm">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                            <span>Staff response recorded</span>
+                            {contact.repliedAt && (
+                              <span className="tabular-nums text-muted-foreground">
+                                {new Date(contact.repliedAt).toLocaleString()}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 whitespace-pre-wrap text-foreground">{contact.replyNote}</p>
+                        </div>
+                      )}
                     </div>
 
                     {(canManage || canDelete) && (
                       <div className="flex shrink-0 flex-wrap items-center gap-2 pt-2 sm:pt-0">
+                        {canManage && (
+                          <Button
+                            size="sm"
+                            variant={contact.status === 'replied' ? 'outline' : 'default'}
+                            disabled={isBusy}
+                            onClick={() => openReplyModal(contact)}
+                          >
+                            <Reply className="h-3.5 w-3.5" />
+                            {contact.replyNote ? 'Edit reply' : 'Reply'}
+                          </Button>
+                        )}
                         {canManage && contact.status !== 'replied' && (
                           <Button
                             size="sm"
@@ -199,6 +275,82 @@ export function InquiriesPanel({
           })}
         </div>
       )}
+
+      <Dialog open={Boolean(replyTarget)} onOpenChange={(open) => { if (!open) setReplyTarget(null); }}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              Reply to {replyTarget?.customerName ?? 'customer'}
+            </DialogTitle>
+            <DialogDescription>
+              Log your response for team visibility and optionally launch your mail client or post a handoff in #general.
+            </DialogDescription>
+          </DialogHeader>
+
+          {replyTarget && (
+            <form onSubmit={submitReply} className="space-y-4">
+              <div className="rounded-lg border bg-muted/30 p-3 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
+                  <span>{replyTarget.customerEmail}</span>
+                  {replyTarget.subject && <span className="text-muted-foreground">{replyTarget.subject}</span>}
+                </div>
+                <p className="mt-1.5 line-clamp-3 whitespace-pre-wrap text-muted-foreground">
+                  {replyTarget.message}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="inquiry-reply-note">Response / follow-up note</Label>
+                  <div className="flex items-center gap-1.5">
+                    <Button type="button" size="sm" variant="ghost" onClick={copyReplyDraft} className="h-7 px-2 text-xs">
+                      <Copy className="h-3 w-3" /> Copy
+                    </Button>
+                    <Button asChild size="sm" variant="ghost" className="h-7 px-2 text-xs">
+                      <a
+                        href={`mailto:${encodeURIComponent(replyTarget.customerEmail)}?subject=${encodeURIComponent(
+                          replyTarget.subject ? `Re: ${replyTarget.subject}` : 'Your inquiry',
+                        )}&body=${encodeURIComponent(replyNote)}`}
+                      >
+                        <ExternalLink className="h-3 w-3" /> Email app
+                      </a>
+                    </Button>
+                  </div>
+                </div>
+                <Textarea
+                  id="inquiry-reply-note"
+                  rows={4}
+                  required
+                  value={replyNote}
+                  onChange={(e) => setReplyNote(e.target.value)}
+                  placeholder="Write the response sent to the customer or next follow-up steps..."
+                />
+              </div>
+
+              {canShareToChat && (
+                <label className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2.5 text-sm hover:bg-muted/30">
+                  <input
+                    type="checkbox"
+                    checked={shareToGeneral}
+                    onChange={(e) => setShareToGeneral(e.target.checked)}
+                    className="h-4 w-4 rounded border-input"
+                  />
+                  <span>Share reply summary to #general team chat</span>
+                </label>
+              )}
+
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setReplyTarget(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={replyBusy || !replyNote.trim()}>
+                  {replyBusy ? 'Saving…' : 'Save & mark replied'}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}

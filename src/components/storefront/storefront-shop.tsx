@@ -31,6 +31,7 @@ import {
 import { formatMoney } from '@/lib/utils';
 import { searchProducts } from '@/lib/storefront/search';
 import type {
+  PublicProductVariant,
   PublicStorefrontProduct,
   StorefrontBranding,
   StorefrontPaymentMode,
@@ -83,6 +84,10 @@ const FONT_CLASS: Record<StorefrontTheme['font'], string> = {
   serif: 'font-serif',
   mono: 'font-mono',
 };
+
+function cartLineKey(productId: string, variantId?: string | null): string {
+  return variantId ? `${productId}::${variantId}` : productId;
+}
 
 function money(cents: number, currency: string) {
   return formatMoney(cents, currency);
@@ -356,24 +361,35 @@ export function StorefrontShop({
         if (parsed && typeof parsed === 'object') {
           const nextCart: Cart = {};
           let adjusted = false;
-          for (const [id, qty] of Object.entries(parsed)) {
-            const product = productById.get(id);
+          for (const [key, qty] of Object.entries(parsed)) {
+            const [productId, variantId] = key.split('::');
+            const product = productById.get(productId);
             if (!product) {
+              adjusted = true;
+              continue;
+            }
+            const variant = variantId
+              ? product.variants?.find((v) => v.id === variantId)
+              : undefined;
+            if (variantId && !variant) {
               adjusted = true;
               continue;
             }
             const n = Number(qty);
             if (!Number.isInteger(n) || n <= 0) continue;
-            const cap = product.trackStock === 1 ? Math.min(25, Math.max(0, product.availableQty)) : 25;
+            const avail = variant
+              ? Math.min(variant.stockQty, product.availableQty)
+              : product.availableQty;
+            const cap = product.trackStock === 1 ? Math.min(25, Math.max(0, avail)) : 25;
             if (cap <= 0) {
               adjusted = true;
               continue;
             }
             if (n > cap) {
               adjusted = true;
-              nextCart[id] = cap;
+              nextCart[key] = cap;
             } else {
-              nextCart[id] = n;
+              nextCart[key] = n;
             }
           }
           setCart(nextCart);
@@ -419,15 +435,36 @@ export function StorefrontShop({
   const lines = React.useMemo(
     () =>
       Object.entries(cart)
-        .map(([id, qty]) => {
-          const product = products.find((item) => item.id === id);
-          return product ? { product, qty } : null;
+        .map(([key, qty]) => {
+          const [productId, variantId] = key.split('::');
+          const product = products.find((item) => item.id === productId);
+          if (!product) return null;
+          const variant = variantId ? product.variants?.find((v) => v.id === variantId) ?? null : null;
+          if (variantId && !variant) return null;
+          const unitPriceCents = variant ? variant.priceCents : product.priceCents;
+          const availableQty = variant
+            ? product.trackStock === 1
+              ? Math.min(variant.stockQty, product.availableQty)
+              : variant.stockQty
+            : product.availableQty;
+          return { key, product, variant, unitPriceCents, availableQty, qty };
         })
-        .filter((line): line is { product: PublicStorefrontProduct; qty: number } => !!line),
+        .filter(
+          (
+            line,
+          ): line is {
+            key: string;
+            product: PublicStorefrontProduct;
+            variant: PublicProductVariant | null;
+            unitPriceCents: number;
+            availableQty: number;
+            qty: number;
+          } => !!line,
+        ),
     [cart, products],
   );
 
-  const subtotal = lines.reduce((total, line) => total + line.product.priceCents * line.qty, 0);
+  const subtotal = lines.reduce((total, line) => total + line.unitPriceCents * line.qty, 0);
 
   // Recalculate client preview discount if cart changes cleanly.
   const effectiveDiscount = React.useMemo(() => {
@@ -453,7 +490,7 @@ export function StorefrontShop({
   const total = Math.max(0, subtotal - effectiveDiscount) + deliveryFee;
   const itemCount = lines.reduce((count, line) => count + line.qty, 0);
   const wouldExceedStock = lines.some(
-    (line) => line.product.trackStock === 1 && line.qty > line.product.availableQty,
+    (line) => line.product.trackStock === 1 && line.qty > line.availableQty,
   );
 
   const featured = products.filter((product) => product.featured === 1);
@@ -649,7 +686,7 @@ export function StorefrontShop({
     text: paymentMode === 'online' ? 'Processed by OpenPay' : 'Pay on collection',
   });
 
-  const cartSignature = `${lines.map((line) => `${line.product.id}:${line.qty}`).join('|')}|${appliedCoupon?.code ?? ''}`;
+  const cartSignature = `${lines.map((line) => `${line.key}:${line.qty}`).join('|')}|${appliedCoupon?.code ?? ''}`;
 
   React.useEffect(() => {
     idempotencyKey.current = null;
@@ -694,24 +731,37 @@ export function StorefrontShop({
     scrollRef.current?.scrollTo({ top: 0 });
   }, [step, cartOpen]);
 
-  function add(product: PublicStorefrontProduct, delta = 1) {
+  function add(product: PublicStorefrontProduct, delta = 1, variant?: PublicProductVariant | null) {
+    const key = cartLineKey(product.id, variant?.id);
+    const avail = variant
+      ? Math.min(variant.stockQty, product.availableQty)
+      : product.availableQty;
     setCart((current) => {
-      const qty = current[product.id] ?? 0;
-      const cap = product.trackStock === 1 ? Math.min(25, product.availableQty) : 25;
+      const qty = current[key] ?? 0;
+      const cap = product.trackStock === 1 ? Math.min(25, avail) : 25;
       if (qty >= cap) return current;
-      return { ...current, [product.id]: Math.min(cap, qty + delta) };
+      return { ...current, [key]: Math.min(cap, qty + delta) };
     });
   }
 
-  function setQty(productId: string, qty: number) {
+  function setQty(key: string, qty: number) {
     setCart((current) => {
       const next = { ...current };
+      const [productId, variantId] = key.split('::');
       const product = products.find((item) => item.id === productId);
-      const cap = product?.trackStock === 1 ? Math.min(25, product.availableQty) : 25;
-      if (qty <= 0 || cap <= 0) delete next[productId];
-      else next[productId] = Math.min(qty, cap);
+      const variant = variantId ? product?.variants?.find((v) => v.id === variantId) : undefined;
+      const avail = variant
+        ? Math.min(variant.stockQty, product?.availableQty ?? 0)
+        : (product?.availableQty ?? 0);
+      const cap = product?.trackStock === 1 ? Math.min(25, avail) : 25;
+      if (qty <= 0 || cap <= 0) delete next[key];
+      else next[key] = Math.min(qty, cap);
       return next;
     });
+  }
+
+  function getInCartQty(productId: string, variantId?: string | null): number {
+    return cart[cartLineKey(productId, variantId)] ?? 0;
   }
 
   function toggleWishlist(productId: string) {
@@ -762,8 +812,17 @@ export function StorefrontShop({
   }
 
   function renderControls(product: PublicStorefrontProduct) {
-    const qty = cart[product.id] ?? 0;
-    const soldOut = product.trackStock === 1 && product.availableQty <= 0;
+    const variants = product.variants ?? [];
+    const hasVariants = variants.length > 0;
+    const qty = hasVariants
+      ? Object.entries(cart).reduce(
+          (sum, [k, q]) => (k === product.id || k.startsWith(`${product.id}::`) ? sum + q : sum),
+          0,
+        )
+      : (cart[product.id] ?? 0);
+    const soldOut =
+      product.trackStock === 1 &&
+      (product.availableQty <= 0 || (hasVariants && variants.every((v) => v.stockQty <= 0)));
     const cap = product.trackStock === 1 ? Math.min(25, product.availableQty) : 25;
     const muted = isDark ? 'text-slate-400' : 'text-slate-500';
     const border = isDark ? 'border-white/15' : 'border-slate-200';
@@ -776,6 +835,25 @@ export function StorefrontShop({
           className={`flex h-9 w-full items-center justify-center rounded-full border ${border} text-xs font-semibold sm:h-10 sm:text-sm ${muted}`}
         >
           Sold out
+        </button>
+      );
+    }
+
+    if (hasVariants) {
+      return (
+        <button
+          type="button"
+          onClick={() => setQuickView(product)}
+          className={`flex h-9 w-full items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--store-accent)] focus-visible:ring-offset-2 sm:h-10 sm:gap-2 sm:text-sm ${
+            qty > 0 ? `border ${border}` : ''
+          }`}
+          style={
+            qty > 0
+              ? { background: 'var(--store-accent-soft)' }
+              : { background: 'var(--store-accent)', color: 'var(--store-accent-fg)' }
+          }
+        >
+          {qty > 0 ? `${qty} in cart · Options` : `Choose option (${variants.length})`}
         </button>
       );
     }
@@ -858,7 +936,11 @@ export function StorefrontShop({
       const result = await placeStorefrontOrder(storefrontSlug, {
         ...form,
         couponCode: appliedCoupon && !couponBelowMinimum ? appliedCoupon.code : '',
-        lines: lines.map((line) => ({ productId: line.product.id, qty: line.qty })),
+        lines: lines.map((line) => ({
+          productId: line.product.id,
+          variantId: line.variant?.id ?? null,
+          qty: line.qty,
+        })),
         idempotencyKey: idempotencyKey.current,
       });
       if ('error' in result) {
@@ -2112,11 +2194,12 @@ export function StorefrontShop({
           currency={currency}
           isDark={isDark}
           inCartQty={cart[quickView.id] ?? 0}
+          getInCartQty={getInCartQty}
           wishlisted={wishlistSet.has(quickView.id)}
           onToggleWishlist={toggleWishlist}
-          onAddQty={(product, delta) => add(product, delta)}
-          onBuyNow={(product, delta) => {
-            add(product, delta);
+          onAddQty={(product, delta, variant) => add(product, delta, variant)}
+          onBuyNow={(product, delta, variant) => {
+            add(product, delta, variant);
             setQuickView(null);
             openCart('details');
           }}
@@ -2276,7 +2359,7 @@ export function StorefrontShop({
                     <ul>
                       {lines.map((line) => (
                         <li
-                          key={line.product.id}
+                          key={line.key}
                           className={`flex gap-3 border-b py-4 last:border-0 ${isDark ? 'border-white/10' : 'border-slate-200'}`}
                         >
                           <div
@@ -2305,12 +2388,17 @@ export function StorefrontShop({
                             <div className="flex items-start justify-between gap-3">
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-semibold">{line.product.name}</p>
+                                {line.variant && (
+                                  <p className={`text-xs font-medium ${muted}`}>
+                                    {line.variant.name} · <span className="font-mono">{line.variant.sku}</span>
+                                  </p>
+                                )}
                                 <p className={`mt-0.5 text-xs ${muted}`}>
-                                  {money(line.product.priceCents, currency)} each
+                                  {money(line.unitPriceCents, currency)} each
                                 </p>
                               </div>
                               <p className="shrink-0 text-sm font-semibold tabular-nums">
-                                {money(line.product.priceCents * line.qty, currency)}
+                                {money(line.unitPriceCents * line.qty, currency)}
                               </p>
                             </div>
                             <div className="mt-2.5 flex items-center justify-between">
@@ -2321,7 +2409,7 @@ export function StorefrontShop({
                               >
                                 <button
                                   type="button"
-                                  onClick={() => setQty(line.product.id, line.qty - 1)}
+                                  onClick={() => setQty(line.key, line.qty - 1)}
                                   aria-label={`Decrease ${line.product.name}`}
                                   className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-black/5 sm:h-6 sm:w-6"
                                 >
@@ -2332,10 +2420,10 @@ export function StorefrontShop({
                                 </span>
                                 <button
                                   type="button"
-                                  onClick={() => setQty(line.product.id, line.qty + 1)}
+                                  onClick={() => setQty(line.key, line.qty + 1)}
                                   disabled={
                                     line.product.trackStock === 1 &&
-                                    line.qty >= line.product.availableQty
+                                    line.qty >= line.availableQty
                                   }
                                   aria-label={`Increase ${line.product.name}`}
                                   className="flex h-8 w-8 items-center justify-center rounded-full transition hover:bg-black/5 disabled:opacity-30 sm:h-6 sm:w-6"
@@ -2345,7 +2433,7 @@ export function StorefrontShop({
                               </div>
                               <button
                                 type="button"
-                                onClick={() => setQty(line.product.id, 0)}
+                                onClick={() => setQty(line.key, 0)}
                                 className={`inline-flex min-h-[36px] items-center gap-1 rounded-md px-1.5 text-[11px] font-medium ${muted} transition hover:text-rose-500`}
                               >
                                 <Trash2 className="h-3.5 w-3.5" /> Remove
@@ -2643,12 +2731,13 @@ export function StorefrontShop({
                     </div>
                     <ul className="mt-3 space-y-2 text-sm">
                       {lines.map((line) => (
-                        <li key={line.product.id} className="flex justify-between gap-3">
+                        <li key={line.key} className="flex justify-between gap-3">
                           <span className={`min-w-0 truncate ${muted}`}>
-                            {line.product.name} × {line.qty}
+                            {line.product.name}
+                            {line.variant ? ` (${line.variant.name})` : ''} × {line.qty}
                           </span>
                           <span className="shrink-0 tabular-nums">
-                            {money(line.product.priceCents * line.qty, currency)}
+                            {money(line.unitPriceCents * line.qty, currency)}
                           </span>
                         </li>
                       ))}
@@ -2791,7 +2880,7 @@ function StorefrontContactModal({
       <div
         role="dialog"
         aria-modal="true"
-        className={`relative z-10 w-full max-w-lg rounded-2xl border p-6 shadow-2xl ${
+        className={`relative z-10 max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-2xl border p-6 shadow-2xl ${
           isDark ? 'border-white/10 bg-[#0b101a] text-slate-100' : 'border-slate-200 bg-white text-slate-900'
         }`}
       >

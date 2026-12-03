@@ -25,6 +25,27 @@ export default async function ProductsPage({
   const root = await isRootUser(session);
   const store = storesRepo.byId(storeId)!;
   const allProducts = productsRepo.list(storeId);
+  const allVariants = productsRepo.variantsForStore(storeId, false);
+  const variantsByProductId = new Map<string, Array<{
+    id: string;
+    sku: string;
+    name: string;
+    priceDeltaCents: number;
+    stockQty: number;
+    active: boolean;
+  }>>();
+  for (const v of allVariants) {
+    const list = variantsByProductId.get(v.productId) ?? [];
+    list.push({
+      id: v.id,
+      sku: v.sku,
+      name: v.name,
+      priceDeltaCents: v.priceDeltaCents,
+      stockQty: v.stockQty,
+      active: v.active === 1,
+    });
+    variantsByProductId.set(v.productId, list);
+  }
   const categories = categoriesRepo.list(storeId);
   const categoryById = new Map(categories.map((category) => [category.id, category]));
   const sp = await searchParams;
@@ -89,6 +110,7 @@ export default async function ProductsPage({
       trackStock: p.trackStock === 1,
       onlinePublished: p.onlinePublished === 1,
       images,
+      variants: variantsByProductId.get(p.id) ?? [],
     };
   });
 

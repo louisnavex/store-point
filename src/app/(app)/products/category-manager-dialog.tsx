@@ -293,7 +293,7 @@ export function CategoryManagerDialog({
           <Tag className="h-4 w-4" /> Categories
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Product categories &amp; subcategories</DialogTitle>
           <DialogDescription>
@@ -359,7 +359,7 @@ export function CategoryManagerDialog({
               </p>
             </div>
           ) : (
-            <ul className="max-h-64 divide-y overflow-y-auto rounded-lg border scroll-thin">
+            <ul className="max-h-72 divide-y overflow-y-auto rounded-lg border scroll-thin sm:max-h-80">
               {topCategories.map((cat) => {
                 const subs = subCategoriesMap.get(cat.id) ?? [];
                 return (

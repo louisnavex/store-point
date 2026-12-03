@@ -47,7 +47,7 @@ export function ConfirmDialog({
     >
       <DialogContent
         showClose={!busy}
-        className="rounded-t-2xl sm:max-w-md sm:rounded-2xl"
+        className="rounded-t-2xl sm:max-w-md sm:rounded-2xl sm:p-5"
       >
         <DialogHeader className="gap-3 sm:flex-row sm:items-start">
           <div
@@ -65,7 +65,7 @@ export function ConfirmDialog({
               <HelpCircle className="h-5 w-5" />
             )}
           </div>
-          <div className="min-w-0 space-y-1.5">
+          <div className="min-w-0 space-y-1">
             <DialogTitle className="text-base font-semibold leading-snug">
               {title}
             </DialogTitle>
@@ -77,7 +77,7 @@ export function ConfirmDialog({
           </div>
         </DialogHeader>
 
-        <DialogFooter className="mt-2 gap-2">
+        <DialogFooter className="gap-2">
           <Button
             type="button"
             variant="outline"

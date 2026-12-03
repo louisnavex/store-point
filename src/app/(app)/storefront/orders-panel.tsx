@@ -101,7 +101,7 @@ export function OrdersPanel({
           order.customerEmail,
           order.customerPhone ?? '',
           order.shippingAddress ?? '',
-          items.map((i) => `${i.productName} x ${i.qty}`).join('; '),
+          items.map((i) => `${i.productName}${i.variantLabel ? ` (${i.variantLabel})` : ''} x ${i.qty}`).join('; '),
           order.couponCode ?? '',
           (order.subtotalCents / 100).toFixed(2),
           ((order.discountCents ?? 0) / 100).toFixed(2),
@@ -241,7 +241,7 @@ export function OrdersPanel({
                     {order.customerPhone ? ` · ${order.customerPhone}` : ''}
                   </div>
                   <div className="text-xs text-muted-foreground">
-                    {items.map((item) => `${item.productName} × ${item.qty}`).join(' · ')}
+                    {items.map((item) => `${item.productName}${item.variantLabel ? ` (${item.variantLabel})` : ''} × ${item.qty}`).join(' · ')}
                   </div>
                   {(order.discountCents ?? 0) > 0 ? (
                     <div className="text-xs text-emerald-700 dark:text-emerald-400">

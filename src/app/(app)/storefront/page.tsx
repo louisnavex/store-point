@@ -34,6 +34,7 @@ export default async function StorefrontAdminPage() {
   const canReadInquiries = can(roles, Permission.StorefrontInquiriesRead);
   const canManageInquiries = can(roles, Permission.StorefrontInquiriesManage);
   const canDeleteInquiries = can(roles, Permission.StorefrontInquiriesDelete);
+  const canShareToChat = can(roles, Permission.MessagingWrite);
 
   if (!canReadConfig && !canManageProducts && !canManageOrders && !canReadInquiries) {
     redirect('/dashboard');
@@ -375,6 +376,7 @@ export default async function StorefrontAdminPage() {
           contacts={contacts}
           canManage={canManageInquiries}
           canDelete={canDeleteInquiries}
+          canShareToChat={canShareToChat}
         />
       ),
     });

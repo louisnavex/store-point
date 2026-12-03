@@ -134,7 +134,7 @@ export function ReceiveOrderDialog({
           <PackageCheck className="h-4 w-4" /> Receive stock
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-3xl lg:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Receive stock · {orderNumber}</DialogTitle>
           <DialogDescription>

@@ -5,6 +5,7 @@ import { activeRolesFor, requireUser } from '@/lib/auth/guards';
 import { customersRepo } from '@/lib/db/repositories/customers.repo';
 import { can } from '@/lib/rbac';
 import { Permission } from '@/lib/rbac';
+import type { Customer } from '@/lib/types';
 
 const inputSchema = z.object({
   name: z.string().trim().min(1, 'Name is required').max(120),
@@ -17,7 +18,9 @@ const updateSchema = inputSchema.extend({
   id: z.string().min(1),
 });
 
-export type CustomerActionResult = { ok: true } | { ok: false; error: string };
+export type CustomerActionResult =
+  | { ok: true; customer?: Customer }
+  | { ok: false; error: string };
 
 async function authWrite(): Promise<{ ok: true; storeId: string } | { ok: false; error: string }> {
   const session = await requireUser();
@@ -32,7 +35,9 @@ async function authWrite(): Promise<{ ok: true; storeId: string } | { ok: false;
   return { ok: true, storeId: session.activeStoreId };
 }
 
-export async function createCustomer(raw: z.infer<typeof inputSchema>): Promise<CustomerActionResult> {
+export async function createCustomer(
+  raw: z.infer<typeof inputSchema>,
+): Promise<{ ok: true; customer: Customer } | { ok: false; error: string }> {
   const auth = await authWrite();
   if (!auth.ok) return auth;
 
@@ -45,10 +50,10 @@ export async function createCustomer(raw: z.infer<typeof inputSchema>): Promise<
   if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message };
 
   try {
-    customersRepo.create(auth.storeId, parsed.data);
+    const customer = customersRepo.create(auth.storeId, parsed.data);
     revalidatePath('/customers');
     revalidatePath('/pos');
-    return { ok: true };
+    return { ok: true, customer };
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }

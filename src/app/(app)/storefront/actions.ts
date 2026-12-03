@@ -8,6 +8,7 @@ import type { SessionData } from '@/lib/auth/session';
 import { can, Permission, type PermissionKey } from '@/lib/rbac';
 import type { Role } from '@/lib/types';
 import { storefrontRepo } from '@/lib/db/repositories/storefront.repo';
+import { messagingRepo } from '@/lib/db/repositories/messaging.repo';
 import { auditRepo } from '@/lib/db/repositories/audit.repo';
 import { checkDomainTxt } from '@/lib/storefront/domain-verification';
 
@@ -656,4 +657,78 @@ export async function deleteContactAction(storeId: string, contactId: string): P
     return { error: (e as Error).message };
   }
 }
+
+export async function replyToContactAction(
+  storeId: string,
+  input: { contactId: string; replyNote: string; shareToGeneral?: boolean },
+): Promise<ActionResult> {
+  const auth = await authorize(
+    storeId,
+    Permission.StorefrontInquiriesManage,
+    'You do not have permission to reply to customer inquiries.',
+  );
+  if ('error' in auth) return { error: auth.error };
+
+  const parsed = z
+    .object({
+      contactId: z.string().min(1),
+      replyNote: z.string().trim().min(2, 'Enter a reply message.').max(2000),
+      shareToGeneral: z.boolean().optional().default(false),
+    })
+    .safeParse(input);
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  if (parsed.data.shareToGeneral && !can(auth.roles, Permission.MessagingWrite)) {
+    return { error: 'You do not have permission to post to team chat.' };
+  }
+
+  try {
+    const updated = storefrontRepo.replyToContact(
+      storeId,
+      parsed.data.contactId,
+      auth.session.userId!,
+      parsed.data.replyNote,
+    );
+    if (!updated) return { error: 'Inquiry not found.' };
+
+    let sharedChannelSlug: string | null = null;
+    if (parsed.data.shareToGeneral) {
+      const channels = messagingRepo.ensureDefaultChannels(storeId, auth.session.userId!);
+      const general =
+        channels.find((c) => c.slug === 'general') ??
+        channels.find((c) => c.kind === 'general') ??
+        channels[0];
+      if (general) {
+        const subjectLine = updated.subject ? `Subject: ${updated.subject}\n` : '';
+        const body = `Customer inquiry reply — ${updated.customerName} (${updated.customerEmail})\n${subjectLine}Reply: ${parsed.data.replyNote}`;
+        messagingRepo.createMessage({
+          storeId,
+          channelId: general.id,
+          authorId: auth.session.userId!,
+          body,
+        });
+        sharedChannelSlug = general.slug;
+      }
+    }
+
+    auditRepo.record({
+      storeId,
+      actorId: auth.session.userId,
+      actorEmail: auth.session.email ?? null,
+      action: 'storefront.inquiry_reply',
+      entityType: 'StorefrontContact',
+      entityId: updated.id,
+      metadata: {
+        customerEmail: updated.customerEmail,
+        sharedToChat: sharedChannelSlug,
+      },
+    });
+    refreshStorefront();
+    revalidatePath('/messages');
+    return { ok: true };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 

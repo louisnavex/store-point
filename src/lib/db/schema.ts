@@ -1355,6 +1355,121 @@ export const MIGRATIONS: Migration[] = [
         ON store_quick_replies(storeId, deletedAt, position, createdAt);
     `,
   },
+  {
+    // Platform operational advances:
+    //  - split tender payments (sale_payments)
+    //  - POS till shift drawer sessions (pos_shifts)
+    //  - two-step inter-store transfer resolutions (append-only, preserving stock_transfers immutability)
+    //  - product variants (product_variants + sale_items / storefront_order_items snapshot columns)
+    //  - storefront contact inquiry reply tracking columns
+    id: '0026_platform_advances',
+    check: (d) => hasTable(d, 'sale_payments')
+      && hasIndex(d, 'idx_sale_payments_sale')
+      && hasIndex(d, 'idx_sale_payments_store')
+      && hasTable(d, 'pos_shifts')
+      && hasIndex(d, 'idx_pos_shifts_store_opened')
+      && hasTable(d, 'stock_transfer_resolutions')
+      && hasIndex(d, 'idx_stock_transfer_resolutions_transfer')
+      && hasTrigger(d, 'prevent_stock_transfer_resolution_update')
+      && hasTrigger(d, 'prevent_stock_transfer_resolution_delete')
+      && hasTable(d, 'product_variants')
+      && hasIndex(d, 'idx_product_variants_product')
+      && hasIndex(d, 'idx_product_variants_store_sku')
+      && hasColumn(d, 'sale_items', 'variantId')
+      && hasColumn(d, 'sale_items', 'variantLabel')
+      && hasColumn(d, 'storefront_order_items', 'variantId')
+      && hasColumn(d, 'storefront_order_items', 'variantLabel')
+      && hasColumn(d, 'storefront_contacts', 'replyNote')
+      && hasColumn(d, 'storefront_contacts', 'repliedById')
+      && hasColumn(d, 'storefront_contacts', 'repliedAt'),
+    sql: `
+      CREATE TABLE IF NOT EXISTS sale_payments (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        saleId TEXT NOT NULL,
+        method TEXT NOT NULL,
+        amountCents INTEGER NOT NULL,
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(saleId) REFERENCES sales(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_sale_payments_sale ON sale_payments(saleId);
+      CREATE INDEX IF NOT EXISTS idx_sale_payments_store ON sale_payments(storeId, createdAt);
+
+      CREATE TABLE IF NOT EXISTS pos_shifts (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        cashierId TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        openingFloatCents INTEGER NOT NULL DEFAULT 0,
+        expectedCashCents INTEGER,
+        countedCashCents INTEGER,
+        varianceCents INTEGER,
+        note TEXT NOT NULL DEFAULT '',
+        openedAt TEXT NOT NULL,
+        closedAt TEXT,
+        closedById TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(cashierId) REFERENCES users(id),
+        FOREIGN KEY(closedById) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_pos_shifts_store_opened ON pos_shifts(storeId, openedAt);
+
+      CREATE TABLE IF NOT EXISTS stock_transfer_resolutions (
+        id TEXT PRIMARY KEY,
+        transferId TEXT NOT NULL UNIQUE,
+        action TEXT NOT NULL,
+        actorId TEXT NOT NULL,
+        note TEXT NOT NULL DEFAULT '',
+        itemsJson TEXT NOT NULL DEFAULT '[]',
+        createdAt TEXT NOT NULL,
+        FOREIGN KEY(transferId) REFERENCES stock_transfers(id) ON DELETE CASCADE,
+        FOREIGN KEY(actorId) REFERENCES users(id)
+      );
+      CREATE INDEX IF NOT EXISTS idx_stock_transfer_resolutions_transfer
+        ON stock_transfer_resolutions(transferId, createdAt);
+      CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_resolution_update
+      BEFORE UPDATE ON stock_transfer_resolutions
+      BEGIN
+        SELECT RAISE(ABORT, 'stock transfer resolutions are append-only');
+      END;
+      CREATE TRIGGER IF NOT EXISTS prevent_stock_transfer_resolution_delete
+      BEFORE DELETE ON stock_transfer_resolutions
+      BEGIN
+        SELECT RAISE(ABORT, 'stock transfer resolutions are append-only');
+      END;
+
+      CREATE TABLE IF NOT EXISTS product_variants (
+        id TEXT PRIMARY KEY,
+        storeId TEXT NOT NULL,
+        productId TEXT NOT NULL,
+        sku TEXT NOT NULL,
+        name TEXT NOT NULL,
+        priceDeltaCents INTEGER NOT NULL DEFAULT 0,
+        stockQty INTEGER NOT NULL DEFAULT 0,
+        active INTEGER NOT NULL DEFAULT 1,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL,
+        deletedAt TEXT,
+        FOREIGN KEY(storeId) REFERENCES stores(id) ON DELETE CASCADE,
+        FOREIGN KEY(productId) REFERENCES products(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_product_variants_product ON product_variants(storeId, productId);
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_product_variants_store_sku
+        ON product_variants(storeId, sku COLLATE NOCASE)
+        WHERE deletedAt IS NULL;
+
+      ALTER TABLE sale_items ADD COLUMN variantId TEXT;
+      ALTER TABLE sale_items ADD COLUMN variantLabel TEXT;
+
+      ALTER TABLE storefront_order_items ADD COLUMN variantId TEXT;
+      ALTER TABLE storefront_order_items ADD COLUMN variantLabel TEXT;
+
+      ALTER TABLE storefront_contacts ADD COLUMN replyNote TEXT NOT NULL DEFAULT '';
+      ALTER TABLE storefront_contacts ADD COLUMN repliedById TEXT;
+      ALTER TABLE storefront_contacts ADD COLUMN repliedAt TEXT;
+    `,
+  },
 ];
 
-export { hasColumn, hasIndex, hasTable };
+export { hasColumn, hasIndex, hasTable, hasTrigger };

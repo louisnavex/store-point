@@ -307,12 +307,17 @@ export function ensureFinanceDefaults(storeId: string): void {
   }));
 }
 
-function accountForMethodInTx(d: DB, storeId: string, method: PaymentMethod): FinanceAccount {
+function accountForMethodInTx(
+  d: DB,
+  storeId: string,
+  method: PaymentMethod | 'split',
+): FinanceAccount {
+  const effectiveMethod: PaymentMethod = method === 'split' ? 'cash' : method;
   const mapping = d
     .prepare<[string, string], FinancePaymentAccount>(
       'SELECT * FROM finance_payment_accounts WHERE storeId=? AND method=?',
     )
-    .get(storeId, method);
+    .get(storeId, effectiveMethod);
   if (mapping) {
     const account = d
       .prepare<[string, string], FinanceAccount>(
@@ -450,7 +455,7 @@ export function postTransactionInTx(
 // Automatic sale / refund / purge postings
 // ---------------------------------------------------------------------------
 
-/** Credit the account mapped to the sale's payment method. Idempotent. */
+/** Credit the account(s) mapped to the sale's payment method(s). Idempotent. */
 export function postSaleInTx(d: DB, sale: Sale): OutboxEntry[] {
   const existing = d
     .prepare<[string, string], { id: string }>(
@@ -462,7 +467,44 @@ export function postSaleInTx(d: DB, sale: Sale): OutboxEntry[] {
   if (sale.totalCents <= 0) return [];
 
   const outbox = ensureFinanceDefaultsInTx(d, sale.storeId);
-  const account = accountForMethodInTx(d, sale.storeId, sale.paymentMethod);
+  const splitRows = d
+    .prepare<[string, string], { method: PaymentMethod; amountCents: number }>(
+      `SELECT method, amountCents FROM sale_payments WHERE storeId=? AND saleId=? ORDER BY rowid ASC`,
+    )
+    .all(sale.storeId, sale.id);
+
+  let entries: Array<{ accountId: string; amountCents: number; memo: string }>;
+  if (splitRows.length > 0) {
+    const byAccount = new Map<string, { amountCents: number; methods: Set<string> }>();
+    for (const sp of splitRows) {
+      if (sp.amountCents <= 0) continue;
+      const acct = accountForMethodInTx(d, sale.storeId, sp.method);
+      const cur = byAccount.get(acct.id) ?? { amountCents: 0, methods: new Set<string>() };
+      cur.amountCents += sp.amountCents;
+      cur.methods.add(sp.method);
+      byAccount.set(acct.id, cur);
+    }
+    entries = Array.from(byAccount.entries()).map(([accountId, agg]) => ({
+      accountId,
+      amountCents: agg.amountCents,
+      memo:
+        splitRows.length > 1
+          ? `Sale ${sale.receiptNumber} (${Array.from(agg.methods).join('+')})`
+          : `Sale ${sale.receiptNumber}`,
+    }));
+  } else {
+    const account = accountForMethodInTx(d, sale.storeId, sale.paymentMethod);
+    entries = [
+      {
+        accountId: account.id,
+        amountCents: sale.totalCents,
+        memo: `Sale ${sale.receiptNumber}`,
+      },
+    ];
+  }
+
+  if (entries.length === 0) return outbox;
+
   const posted = postTransactionInTx(d, {
     storeId: sale.storeId,
     type: 'sale',
@@ -479,20 +521,14 @@ export function postSaleInTx(d: DB, sale: Sale): OutboxEntry[] {
       subtotalCents: sale.subtotalCents,
       discountCents: sale.discountCents,
     },
-    entries: [
-      {
-        accountId: account.id,
-        amountCents: sale.totalCents,
-        memo: `Sale ${sale.receiptNumber}`,
-      },
-    ],
+    entries,
   });
   return [...outbox, ...posted.outbox];
 }
 
 /**
- * Debit the account that received the original sale (falling back to the
- * method mapping). Idempotent per refund id.
+ * Debit the account(s) that received the original sale (proportionally if split).
+ * Idempotent per refund id.
  */
 export function postRefundInTx(d: DB, refund: Refund, sale: Sale): OutboxEntry[] {
   const existing = d
@@ -505,18 +541,63 @@ export function postRefundInTx(d: DB, refund: Refund, sale: Sale): OutboxEntry[]
   if (refund.totalRefundCents <= 0) return [];
 
   const outbox = ensureFinanceDefaultsInTx(d, refund.storeId);
-  const original = d
-    .prepare<[string, string], { accountId: string }>(
-      `SELECT e.accountId AS accountId
+  const originals = d
+    .prepare<[string, string], { accountId: string; amountCents: number }>(
+      `SELECT e.accountId AS accountId, e.amountCents AS amountCents
        FROM finance_entries e
        JOIN finance_transactions t ON t.id=e.transactionId
        WHERE t.storeId=? AND t.sourceType='Sale' AND t.sourceId=? AND t.type='sale'
-       ORDER BY e.createdAt ASC LIMIT 1`,
+       ORDER BY e.createdAt ASC`,
     )
-    .get(refund.storeId, sale.id);
-  const account = original
-    ? { id: original.accountId }
-    : accountForMethodInTx(d, refund.storeId, sale.paymentMethod);
+    .all(refund.storeId, sale.id);
+
+  let entries: Array<{ accountId: string; amountCents: number; memo: string }>;
+  if (originals.length <= 1) {
+    const account = originals[0]
+      ? { id: originals[0].accountId }
+      : accountForMethodInTx(d, refund.storeId, sale.paymentMethod);
+    entries = [
+      {
+        accountId: account.id,
+        amountCents: -refund.totalRefundCents,
+        memo: `Refund · ${sale.receiptNumber}`,
+      },
+    ];
+  } else {
+    const totalOrig = originals.reduce((s, o) => s + Math.max(0, o.amountCents), 0);
+    if (totalOrig <= 0) {
+      const account = accountForMethodInTx(d, refund.storeId, sale.paymentMethod);
+      entries = [
+        {
+          accountId: account.id,
+          amountCents: -refund.totalRefundCents,
+          memo: `Refund · ${sale.receiptNumber}`,
+        },
+      ];
+    } else {
+      const shares = originals.map((o) => ({
+        accountId: o.accountId,
+        origCents: o.amountCents,
+        share: Math.floor((refund.totalRefundCents * Math.max(0, o.amountCents)) / totalOrig),
+      }));
+      const allocated = shares.reduce((s, x) => s + x.share, 0);
+      const remainder = refund.totalRefundCents - allocated;
+      if (remainder > 0) {
+        let largest = shares[0]!;
+        for (const s of shares) {
+          if (s.origCents > largest.origCents) largest = s;
+        }
+        largest.share += remainder;
+      }
+      entries = shares
+        .filter((s) => s.share > 0)
+        .map((s) => ({
+          accountId: s.accountId,
+          amountCents: -s.share,
+          memo: `Refund · ${sale.receiptNumber}`,
+        }));
+    }
+  }
 
   const posted = postTransactionInTx(d, {
     storeId: refund.storeId,
@@ -529,13 +610,7 @@ export function postRefundInTx(d: DB, refund: Refund, sale: Sale): OutboxEntry[]
     sourceType: 'Refund',
     sourceId: refund.id,
     metadata: { saleId: sale.id, reason: refund.reason },
-    entries: [
-      {
-        accountId: account.id,
-        amountCents: -refund.totalRefundCents,
-        memo: `Refund · ${sale.receiptNumber}`,
-      },
-    ],
+    entries,
   });
   return [...outbox, ...posted.outbox];
 }
@@ -558,47 +633,56 @@ export function postSalePurgeInTx(
     .get(sale.storeId, sale.id);
   if (existing) return [];
 
-  const original = d
+  const originals = d
     .prepare<[string, string], { accountId: string; amountCents: number }>(
       `SELECT e.accountId AS accountId, e.amountCents AS amountCents
        FROM finance_entries e
        JOIN finance_transactions t ON t.id=e.transactionId
        WHERE t.storeId=? AND t.sourceType='Sale' AND t.sourceId=? AND t.type='sale'
-       ORDER BY e.createdAt ASC LIMIT 1`,
+       ORDER BY e.createdAt ASC`,
     )
-    .get(sale.storeId, sale.id);
-  if (!original) return [];
+    .all(sale.storeId, sale.id);
+  if (originals.length === 0) return [];
 
-  const refunded = d
-    .prepare<[string, string], { total: number | null }>(
-      `SELECT COALESCE(SUM(-e.amountCents), 0) AS total
+  const refundEntries = d
+    .prepare<[string, string], { accountId: string; refunded: number }>(
+      `SELECT e.accountId AS accountId, COALESCE(SUM(-e.amountCents), 0) AS refunded
        FROM finance_entries e
        JOIN finance_transactions t ON t.id=e.transactionId
        WHERE t.storeId=? AND t.type='refund'
-         AND t.sourceId IN (SELECT id FROM refunds WHERE saleId=?)`,
+         AND t.sourceId IN (SELECT id FROM refunds WHERE saleId=?)
+       GROUP BY e.accountId`,
     )
-    .get(sale.storeId, sale.id);
-  const remaining = original.amountCents - (refunded?.total ?? 0);
-  if (remaining <= 0) return [];
+    .all(sale.storeId, sale.id);
+  const refundedByAccount = new Map(refundEntries.map((r) => [r.accountId, Number(r.refunded)]));
+
+  const entries: Array<{ accountId: string; amountCents: number; memo: string }> = [];
+  let totalRemaining = 0;
+  for (const orig of originals) {
+    const net = orig.amountCents - (refundedByAccount.get(orig.accountId) ?? 0);
+    if (net > 0) {
+      totalRemaining += net;
+      entries.push({
+        accountId: orig.accountId,
+        amountCents: -net,
+        memo: `Purged sale ${sale.receiptNumber}`,
+      });
+    }
+  }
+  if (totalRemaining <= 0 || entries.length === 0) return [];
 
   const posted = postTransactionInTx(d, {
     storeId: sale.storeId,
     type: 'sale_purge',
     category: 'sale_purge',
     description: `Sale purged · ${sale.receiptNumber}`,
-    amountCents: remaining,
+    amountCents: totalRemaining,
     occurredAt: nowISO(),
     createdBy: actorId,
     sourceType: 'SalePurge',
     sourceId: sale.id,
     metadata: { receiptNumber: sale.receiptNumber, reason },
-    entries: [
-      {
-        accountId: original.accountId,
-        amountCents: -remaining,
-        memo: `Purged sale ${sale.receiptNumber}`,
-      },
-    ],
+    entries,
   });
   return posted.outbox;
 }

@@ -179,7 +179,7 @@ export function RecordExpenseDialog({
           <ArrowUpFromLine className="h-4 w-4" /> Record money out
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-3xl lg:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Record money out</DialogTitle>
           <DialogDescription>

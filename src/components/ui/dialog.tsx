@@ -26,20 +26,20 @@ export const DialogContent = React.forwardRef<
       ref={ref}
       className={cn(
         // Mobile: bottom sheet.
-        'fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] w-full flex-col gap-4 overflow-y-auto',
-        'rounded-t-xl border-t bg-background p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl',
+        'fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] w-full flex-col gap-3.5 overflow-y-auto',
+        'rounded-t-xl border-t bg-background p-4 max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl',
         'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-bottom-4',
         'data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-bottom-4',
-        // Desktop: centered modal.
-        'sm:left-1/2 sm:top-1/2 sm:max-h-[calc(100vh-2rem)] sm:w-full sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2',
-        'sm:rounded-lg sm:border sm:p-6 sm:data-[state=open]:zoom-in-95 sm:data-[state=closed]:zoom-out-95',
+        // Desktop: centered content-sized modal (explicitly resets inset-x/bottom so top-1/2 never pairs with bottom-0).
+        'sm:inset-x-auto sm:bottom-auto sm:left-1/2 sm:top-1/2 sm:h-fit sm:max-h-[calc(100dvh-2rem)] sm:w-[calc(100vw-2rem)] sm:max-w-lg sm:-translate-x-1/2 sm:-translate-y-1/2',
+        'sm:gap-4 sm:rounded-xl sm:border sm:p-5 sm:data-[state=open]:zoom-in-95 sm:data-[state=closed]:zoom-out-95',
         className,
       )}
       {...props}
     >
       {children}
       {showClose && (
-        <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm bg-background/80 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2">
+        <DialogPrimitive.Close className="absolute right-3.5 top-3.5 rounded-md bg-background/80 p-1 opacity-70 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2">
           <X className="h-4 w-4" />
           <span className="sr-only">Close</span>
         </DialogPrimitive.Close>
@@ -50,7 +50,7 @@ export const DialogContent = React.forwardRef<
 DialogContent.displayName = 'DialogContent';
 
 export const DialogHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn('flex flex-col space-y-1.5 text-left', className)} {...props} />
+  <div className={cn('flex flex-col space-y-1 pr-7 text-left', className)} {...props} />
 );
 DialogHeader.displayName = 'DialogHeader';
 
@@ -58,7 +58,7 @@ export const DialogTitle = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Title>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>
 >(({ className, ...props }, ref) => (
-  <DialogPrimitive.Title ref={ref} className={cn('text-lg font-semibold leading-none tracking-tight', className)} {...props} />
+  <DialogPrimitive.Title ref={ref} className={cn('text-lg font-semibold leading-snug tracking-tight', className)} {...props} />
 ));
 DialogTitle.displayName = 'DialogTitle';
 
@@ -71,6 +71,6 @@ export const DialogDescription = React.forwardRef<
 DialogDescription.displayName = 'DialogDescription';
 
 export const DialogFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:space-x-2', className)} {...props} />
+  <div className={cn('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)} {...props} />
 );
 DialogFooter.displayName = 'DialogFooter';

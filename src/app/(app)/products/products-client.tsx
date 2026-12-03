@@ -1,8 +1,9 @@
 'use client';
 
 import * as React from 'react';
-import { Boxes, Search, X } from 'lucide-react';
+import { Boxes, Download, Search, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
@@ -11,6 +12,9 @@ import { formatMoney, marginPct } from '@/lib/utils';
 import { EditProductDialog } from './edit-product-dialog';
 import { QuickAddProductDialog } from './quick-add-dialog';
 import { StockAdjustDialog } from './stock-adjust-dialog';
+import { BulkImportDialog } from './bulk-import-dialog';
+import { StocktakeDialog } from './stocktake-dialog';
+import type { ProductVariantInit } from './product-form';
 
 export interface ProductListItem {
   id: string;
@@ -26,6 +30,7 @@ export interface ProductListItem {
   trackStock: boolean;
   onlinePublished: boolean;
   images: string[];
+  variants?: ProductVariantInit[];
 }
 
 export interface ProductCategoryItem {
@@ -251,6 +256,35 @@ export function ProductsClient({
         </div>
       </div>
 
+      {/* Operational Actions: Export CSV, Import CSV, Batch Stocktake */}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button asChild variant="outline" size="sm" className="h-9 gap-1.5">
+          <a href="/api/products/export">
+            <Download className="h-4 w-4" /> Export CSV
+          </a>
+        </Button>
+        {canEdit && (
+          <BulkImportDialog
+            storeId={storeId}
+            currency={currency}
+            sym={sym}
+            canSeeCost={canSeeCost}
+          />
+        )}
+        {canAdjust && (
+          <StocktakeDialog
+            storeId={storeId}
+            products={products.map((p) => ({
+              id: p.id,
+              sku: p.sku,
+              name: p.name,
+              stockQty: p.stockQty,
+              trackStock: p.trackStock,
+            }))}
+          />
+        )}
+      </div>
+
       {/* Category & Subcategory Filter Strip */}
       {(topCategories.length > 0 || uncategorizedCount > 0) && (
         <div className="space-y-2">
@@ -457,6 +491,11 @@ export function ProductsClient({
                                 Online
                               </Badge>
                             )}
+                            {(p.variants?.length ?? 0) > 0 && (
+                              <Badge variant="outline" className="text-[10px] tabular-nums">
+                                {p.variants!.length} variant{p.variants!.length === 1 ? '' : 's'}
+                              </Badge>
+                            )}
                           </div>
 
                           {peers.length > 0 && (
@@ -499,6 +538,7 @@ export function ProductsClient({
                                 active: p.active,
                                 trackStock: p.trackStock,
                                 images: p.images,
+                                variants: p.variants ?? [],
                               }}
                               storeId={storeId}
                               categories={categoryOptions}
@@ -556,6 +596,14 @@ export function ProductsClient({
                                       <span aria-hidden="true">·</span>
                                       <span className="tabular-nums">
                                         {p.images.length} photo{p.images.length === 1 ? '' : 's'}
+                                      </span>
+                                    </>
+                                  )}
+                                  {(p.variants?.length ?? 0) > 0 && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="tabular-nums text-primary">
+                                        {p.variants!.length} variant{p.variants!.length === 1 ? '' : 's'}
                                       </span>
                                     </>
                                   )}
@@ -647,6 +695,7 @@ export function ProductsClient({
                                       active: p.active,
                                       trackStock: p.trackStock,
                                       images: p.images,
+                                      variants: p.variants ?? [],
                                     }}
                                     storeId={storeId}
                                     categories={categoryOptions}

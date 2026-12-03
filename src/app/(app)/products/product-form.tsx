@@ -9,6 +9,8 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Button } from '@/components/ui/button';
 import { FormLabel } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import { ChevronDown, ChevronUp, Layers, Plus, Trash2 } from 'lucide-react';
 import { createProduct, updateProduct, deleteProduct, saveProductImages } from './actions';
 import {
   ProductMediaUploader,
@@ -30,6 +32,25 @@ const schema = z.object({
 });
 type Values = z.infer<typeof schema>;
 
+export interface ProductVariantInit {
+  id?: string;
+  sku: string;
+  name: string;
+  priceDeltaCents: number;
+  stockQty: number;
+  active: boolean;
+}
+
+interface VariantDraft {
+  key: string;
+  id?: string;
+  sku: string;
+  name: string;
+  priceDelta: string;
+  stockQty: string;
+  active: boolean;
+}
+
 interface Initial {
   id?: string;
   sku: string;
@@ -43,6 +64,7 @@ interface Initial {
   active: boolean;
   trackStock: boolean;
   images?: string[];
+  variants?: ProductVariantInit[];
 }
 
 export function ProductForm({
@@ -90,6 +112,20 @@ export function ProductForm({
   const initialImages = React.useMemo(() => initial?.images ?? [], [initial]);
   const [images, setImages] = React.useState<string[]>(initialImages);
   const [queuedFiles, setQueuedFiles] = React.useState<File[]>([]);
+  const [variantsOpen, setVariantsOpen] = React.useState(
+    () => (initial?.variants?.length ?? 0) > 0,
+  );
+  const [variantDrafts, setVariantDrafts] = React.useState<VariantDraft[]>(() =>
+    (initial?.variants ?? []).map((v, i) => ({
+      key: v.id ?? `init-${i}`,
+      id: v.id,
+      sku: v.sku,
+      name: v.name,
+      priceDelta: (v.priceDeltaCents / 100).toFixed(2),
+      stockQty: String(v.stockQty),
+      active: v.active,
+    })),
+  );
   const {
     register,
     handleSubmit,
@@ -121,6 +157,15 @@ export function ProductForm({
     // Services carry no inventory: zero the stock fields before saving.
     const payload = { ...v, stockQty: v.trackStock ? v.stockQty : 0, lowStockThreshold: v.trackStock ? v.lowStockThreshold : 0 };
     Object.entries(payload).forEach(([k, val]) => fd.append(k, String(val)));
+    const serializedVariants = variantDrafts.map((vd) => ({
+      ...(vd.id ? { id: vd.id } : {}),
+      sku: vd.sku.trim(),
+      name: vd.name.trim(),
+      priceDeltaCents: Math.round(Number(vd.priceDelta || 0) * 100) || 0,
+      stockQty: Math.max(0, Math.floor(Number(vd.stockQty || 0)) || 0),
+      active: vd.active,
+    }));
+    fd.append('variantsJson', JSON.stringify(serializedVariants));
     if (mode === 'edit' && initial?.id) {
       fd.append('id', initial.id);
       fd.append('imagesJson', JSON.stringify(images));
@@ -281,6 +326,155 @@ export function ProductForm({
           onQueuedFilesChange={setQueuedFiles}
           disabled={isSubmitting}
         />
+      </div>
+
+      {/* Expandable Options / Variants */}
+      <div className="sm:col-span-2 rounded-lg border bg-muted/20 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setVariantsOpen((o) => !o)}
+            className="flex items-center gap-2 text-sm font-medium"
+          >
+            <Layers className="h-4 w-4 text-primary" />
+            <span>Options &amp; variants</span>
+            <Badge variant="muted" className="tabular-nums">
+              {variantDrafts.length}
+            </Badge>
+            {variantsOpen ? (
+              <ChevronUp className="h-4 w-4 text-muted-foreground" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-muted-foreground" />
+            )}
+          </button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setVariantsOpen(true);
+              const baseSku = (watch('sku') || 'SKU').trim();
+              const nextNum = variantDrafts.length + 1;
+              setVariantDrafts((prev) => [
+                ...prev,
+                {
+                  key: `v-${Date.now()}-${nextNum}`,
+                  sku: `${baseSku}-V${nextNum}`,
+                  name: '',
+                  priceDelta: '0.00',
+                  stockQty: '0',
+                  active: true,
+                },
+              ]);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" /> Add variant
+          </Button>
+        </div>
+        {variantsOpen && (
+          <div className="mt-3 space-y-2.5">
+            {variantDrafts.length === 0 ? (
+              <p className="text-xs text-muted-foreground">
+                No variants added. Add sizes, colors, or pack sizes with separate SKUs and price deltas.
+              </p>
+            ) : (
+              variantDrafts.map((vd) => (
+                <div
+                  key={vd.key}
+                  className="grid gap-2 rounded-md border bg-background p-2.5 sm:grid-cols-[1.2fr_1fr_0.8fr_0.7fr_auto]"
+                >
+                  <div>
+                    <label className="mb-1 block text-[11px] text-muted-foreground">Option name</label>
+                    <Input
+                      placeholder="e.g. Large · Blue"
+                      value={vd.name}
+                      onChange={(e) =>
+                        setVariantDrafts((prev) =>
+                          prev.map((x) => (x.key === vd.key ? { ...x, name: e.target.value } : x)),
+                        )
+                      }
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-muted-foreground">Variant SKU</label>
+                    <Input
+                      placeholder="SKU-LG"
+                      value={vd.sku}
+                      onChange={(e) =>
+                        setVariantDrafts((prev) =>
+                          prev.map((x) => (x.key === vd.key ? { ...x, sku: e.target.value } : x)),
+                        )
+                      }
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-muted-foreground">Price delta (+/-)</label>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      className="text-right tabular-nums"
+                      value={vd.priceDelta}
+                      onChange={(e) =>
+                        setVariantDrafts((prev) =>
+                          prev.map((x) =>
+                            x.key === vd.key ? { ...x, priceDelta: e.target.value } : x,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] text-muted-foreground">Stock</label>
+                    <Input
+                      type="number"
+                      step="1"
+                      min="0"
+                      className="text-right tabular-nums"
+                      value={vd.stockQty}
+                      onChange={(e) =>
+                        setVariantDrafts((prev) =>
+                          prev.map((x) =>
+                            x.key === vd.key ? { ...x, stockQty: e.target.value } : x,
+                          ),
+                        )
+                      }
+                    />
+                  </div>
+                  <div className="flex items-end justify-between gap-2 sm:justify-end">
+                    <label className="flex h-10 items-center gap-1.5 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={vd.active}
+                        onChange={(e) =>
+                          setVariantDrafts((prev) =>
+                            prev.map((x) =>
+                              x.key === vd.key ? { ...x, active: e.target.checked } : x,
+                            ),
+                          )
+                        }
+                        className="h-4 w-4 rounded"
+                      />
+                      Active
+                    </label>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      aria-label="Remove variant"
+                      onClick={() =>
+                        setVariantDrafts((prev) => prev.filter((x) => x.key !== vd.key))
+                      }
+                    >
+                      <Trash2 className="h-4 w-4 text-destructive" />
+                    </Button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        )}
       </div>
 
       <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-3 border-t pt-4">

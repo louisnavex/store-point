@@ -779,7 +779,7 @@ export function MessagingWorkspace({
 
         {/* Mobile Full Channel Sheet Drawer */}
         <Dialog open={mobileDrawerOpen} onOpenChange={setMobileDrawerOpen}>
-          <DialogContent className="max-w-md rounded-t-2xl p-5 sm:rounded-2xl">
+          <DialogContent className="rounded-t-2xl p-5 sm:max-w-md sm:rounded-2xl">
             <DialogHeader>
               <DialogTitle className="flex items-center gap-2 text-base font-semibold">
                 <Layers className="h-4 w-4 text-primary" /> Store channels &amp; DMs
@@ -1371,7 +1371,7 @@ export function MessagingWorkspace({
 
       {/* Pinned Messages Modal */}
       <Dialog open={pinnedModalOpen} onOpenChange={setPinnedModalOpen}>
-        <DialogContent className="rounded-t-2xl sm:max-w-lg sm:rounded-2xl">
+        <DialogContent className="rounded-t-2xl sm:max-w-xl lg:max-w-2xl sm:rounded-2xl">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-semibold">
               <Pin className="h-4 w-4 text-amber-600" /> Pinned messages ({pinned.length})
@@ -2925,7 +2925,7 @@ function NewChannelDialog({ onCreated }: { onCreated: (channelId: string) => voi
               maxLength={160}
             />
           </div>
-          <DialogFooter className="pt-2">
+          <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
@@ -2988,7 +2988,7 @@ function NewDirectDialog({ targets, onStarted }: { targets: DirectTarget[]; onSt
               </option>
             ))}
           </select>
-          <DialogFooter className="pt-2">
+          <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
@@ -3170,7 +3170,7 @@ function StoreMessagingCustomizeDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[88dvh] overflow-y-auto rounded-t-2xl sm:max-w-xl sm:rounded-2xl">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-t-2xl sm:max-w-2xl lg:max-w-3xl sm:rounded-2xl">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
             <Settings2 className="h-4 w-4 text-primary" /> Store messaging kit

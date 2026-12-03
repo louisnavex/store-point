@@ -9,7 +9,7 @@ import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn, formatMoney } from '@/lib/utils';
-import type { PaymentMethod, SaleStatus } from '@/lib/types';
+import type { SalePaymentMethod, SaleStatus } from '@/lib/types';
 
 export interface SaleRowView {
   id: string;
@@ -18,7 +18,7 @@ export interface SaleRowView {
   itemCount: number;
   customerName: string | null;
   cashierName: string | null;
-  paymentMethod: PaymentMethod;
+  paymentMethod: SalePaymentMethod;
   totalCents: number;
   status: SaleStatus;
 }
@@ -32,7 +32,7 @@ interface Props {
 export function SalesListClient({ sales, currency, currencySymbol }: Props) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | SaleStatus>('all');
-  const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
+  const [methodFilter, setMethodFilter] = useState<'all' | SalePaymentMethod>('all');
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -105,13 +105,14 @@ export function SalesListClient({ sales, currency, currencySymbol }: Props) {
           <select
             aria-label="Filter by payment method"
             value={methodFilter}
-            onChange={(e) => setMethodFilter(e.target.value as 'all' | PaymentMethod)}
+            onChange={(e) => setMethodFilter(e.target.value as 'all' | SalePaymentMethod)}
             className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-ring"
           >
             <option value="all">All methods</option>
             <option value="cash">Cash</option>
             <option value="mobile">Mobile money</option>
             <option value="card">Card</option>
+            <option value="split">Split tender</option>
             <option value="other">Other</option>
           </select>
         </div>

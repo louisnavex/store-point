@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   ArrowLeftRight,
+  BarChart3,
   Boxes,
   Building2,
   Calculator,
@@ -86,6 +87,7 @@ const NAV: Item[] = [
   { href: '/sales', label: 'Sales history', icon: ClipboardList, category: 'Operations', roles: ['ROOT_ADMIN', 'MANAGER', 'SALES_AGENT', 'VIEWER'], perm: Permission.SalesRead },
   { href: '/reports/cashup', label: 'Daily cash-up', icon: Calculator, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.ReportsCashup },
   { href: '/reports/profit', label: 'Profit report', icon: Wallet, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.ReportsProfit },
+  { href: '/reports/network', label: 'Network report', icon: BarChart3, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER', 'SALES_AGENT', 'INVENTORY', 'VIEWER'], perms: [Permission.SalesRead, Permission.ReportsProfit, Permission.FinanceRead] },
   { href: '/finance', label: 'Finance & accounts', icon: Landmark, category: 'Reports', roles: ['ROOT_ADMIN', 'MANAGER', 'INVENTORY', 'SALES_AGENT', 'VIEWER'], perm: Permission.FinanceRead },
   { href: '/users', label: 'Staff & roles', icon: ShoppingCart, category: 'Administration', roles: ['ROOT_ADMIN', 'MANAGER'], perm: Permission.UsersManage },
   {
@@ -283,12 +285,16 @@ export function Sidebar({
   storeLogo,
   isMultiStore,
   unreadMessages = 0,
+  pendingStorefrontCount = 0,
+  lowStockCount = 0,
 }: {
   roles: Role[];
   storeName: string;
   storeLogo?: string;
   isMultiStore: boolean;
   unreadMessages?: number;
+  pendingStorefrontCount?: number;
+  lowStockCount?: number;
 }) {
   const pathname = usePathname() ?? '';
   const [collapsed, setCollapsedRaw] = useState(() => loadCollapsed());
@@ -305,10 +311,15 @@ export function Sidebar({
   const items = NAV.filter(
     (n) =>
       n.roles.some((r) => roles.includes(r)) &&
-      ((n.href !== '/stores' && n.href !== '/transfers') || isMultiStore) &&
+      ((n.href !== '/stores' && n.href !== '/transfers' && n.href !== '/reports/network') || isMultiStore) &&
       (!n.perm || can(roles, n.perm)) &&
       (!n.perms || canAny(roles, n.perms)),
-  ).map((item) => (item.href === '/messages' ? { ...item, badge: unreadMessages } : item));
+  ).map((item) => {
+    if (item.href === '/messages') return { ...item, badge: unreadMessages };
+    if (item.href === '/storefront') return { ...item, badge: pendingStorefrontCount };
+    if (item.href === '/products') return { ...item, badge: lowStockCount };
+    return item;
+  });
   const activeCategory = items.find((item) => pathname === item.href || pathname.startsWith(item.href + '/'))?.category;
 
   const toggleGroup = useCallback((category: NavCategory) => {

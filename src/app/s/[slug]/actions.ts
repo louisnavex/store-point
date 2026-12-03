@@ -24,6 +24,7 @@ const schema = z.object({
     .array(
       z.object({
         productId: z.string().min(1),
+        variantId: z.string().trim().min(1).nullable().optional(),
         qty: z.coerce.number().int().positive().max(25),
       }),
     )

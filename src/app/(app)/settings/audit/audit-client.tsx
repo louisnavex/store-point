@@ -1,8 +1,11 @@
 'use client';
 
 import * as React from 'react';
-import { ChevronRight, Search, ShieldCheck, X } from 'lucide-react';
+import { useRouter } from 'next/navigation';
+import { ChevronRight, Download, Filter, RotateCcw, Search, ShieldCheck, X } from 'lucide-react';
+import type { AuditDomainFilter } from './page';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { EmptyState } from '@/components/ui/empty-state';
 import { Input } from '@/components/ui/input';
@@ -18,7 +21,7 @@ export interface AuditEventItem {
   createdAt: string;
 }
 
-type DomainFilter = 'all' | 'auth' | 'catalog' | 'sales' | 'finance' | 'staff';
+type DomainFilter = AuditDomainFilter;
 
 function actionLabel(action: string): string {
   return action.replace(/[._]/g, ' ');
@@ -30,7 +33,8 @@ function actionVariant(action: string): 'success' | 'warning' | 'destructive' | 
     action.includes('remove') ||
     action.includes('suspend') ||
     action.includes('delete') ||
-    action.includes('purge')
+    action.includes('purge') ||
+    action.includes('cancel')
   ) {
     return 'destructive';
   }
@@ -38,14 +42,20 @@ function actionVariant(action: string): 'success' | 'warning' | 'destructive' | 
     action.includes('success') ||
     action.includes('reactivate') ||
     action.includes('create') ||
-    action.includes('assign')
+    action.includes('assign') ||
+    action.includes('receive') ||
+    action.includes('paid') ||
+    action.includes('open')
   ) {
     return 'success';
   }
   if (
     action.includes('role_change') ||
     action.includes('update') ||
-    action.includes('transfer')
+    action.includes('transfer') ||
+    action.includes('stocktake') ||
+    action.includes('bulk') ||
+    action.includes('close')
   ) {
     return 'warning';
   }
@@ -55,12 +65,20 @@ function actionVariant(action: string): 'success' | 'warning' | 'destructive' | 
 function classifyAction(action: string): Exclude<DomainFilter, 'all'> {
   if (action.startsWith('auth.') || action.includes('login') || action.includes('password')) return 'auth';
   if (action.startsWith('product.') || action.startsWith('inventory.') || action.includes('stock')) return 'catalog';
-  if (action.startsWith('sale.') || action.startsWith('refund.') || action.startsWith('storefront.')) return 'sales';
+  if (
+    action.startsWith('sale.') ||
+    action.startsWith('refund.') ||
+    action.startsWith('storefront.') ||
+    action.startsWith('pos.')
+  ) {
+    return 'sales';
+  }
   if (
     action.startsWith('finance.') ||
     action.startsWith('transfer.') ||
     action.startsWith('purchase.') ||
-    action.startsWith('supplier.')
+    action.startsWith('supplier.') ||
+    action.startsWith('procurement.')
   ) {
     return 'finance';
   }
@@ -83,46 +101,133 @@ function parseMetadata(metadataJson: string): Array<[string, string]> {
 export function AuditLogClient({
   events,
   isRoot,
+  selectedStoreFilter = 'all',
+  initialDomain = 'all',
+  initialActor = '',
+  initialFrom = '',
+  initialTo = '',
+  initialQuery = '',
 }: {
   events: AuditEventItem[];
   isRoot: boolean;
+  selectedStoreFilter?: string;
+  initialDomain?: DomainFilter;
+  initialActor?: string;
+  initialFrom?: string;
+  initialTo?: string;
+  initialQuery?: string;
 }) {
-  const [query, setQuery] = React.useState('');
-  const [domain, setDomain] = React.useState<DomainFilter>('all');
+  const router = useRouter();
+  const [query, setQuery] = React.useState(initialQuery);
+  const [domain, setDomain] = React.useState<DomainFilter>(initialDomain);
+  const [actor, setActor] = React.useState(initialActor);
+  const [from, setFrom] = React.useState(initialFrom);
+  const [to, setTo] = React.useState(initialTo);
 
+  React.useEffect(() => {
+    setQuery(initialQuery);
+    setDomain(initialDomain);
+    setActor(initialActor);
+    setFrom(initialFrom);
+    setTo(initialTo);
+  }, [initialQuery, initialDomain, initialActor, initialFrom, initialTo]);
+
+  function buildParams(nextDomain: DomainFilter = domain): URLSearchParams {
+    const params = new URLSearchParams();
+    if (isRoot && selectedStoreFilter && selectedStoreFilter !== 'all') {
+      params.set('store', selectedStoreFilter);
+    }
+    if (nextDomain !== 'all') params.set('domain', nextDomain);
+    if (actor.trim()) params.set('actor', actor.trim());
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if (query.trim()) params.set('q', query.trim());
+    return params;
+  }
+
+  function applyServerFilters(e: React.FormEvent) {
+    e.preventDefault();
+    const qs = buildParams().toString();
+    router.push(qs ? `/settings/audit?${qs}` : '/settings/audit');
+  }
+
+  function resetAllFilters() {
+    setQuery('');
+    setDomain('all');
+    setActor('');
+    setFrom('');
+    setTo('');
+    const params = new URLSearchParams();
+    if (isRoot && selectedStoreFilter && selectedStoreFilter !== 'all') {
+      params.set('store', selectedStoreFilter);
+    }
+    const qs = params.toString();
+    router.push(qs ? `/settings/audit?${qs}` : '/settings/audit');
+  }
+
+  function changeDomain(next: DomainFilter) {
+    setDomain(next);
+    const qs = buildParams(next).toString();
+    router.push(qs ? `/settings/audit?${qs}` : '/settings/audit');
+  }
+
+  const exportUrl = React.useMemo(() => {
+    const qs = buildParams().toString();
+    return qs ? `/api/audit/export?${qs}` : '/api/audit/export';
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isRoot, selectedStoreFilter, domain, actor, from, to, query]);
+
+  // Client-side instant filtering while user types before hitting Apply.
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
+    const act = actor.trim().toLowerCase();
     return events.filter((event) => {
       if (domain !== 'all' && classifyAction(event.action) !== domain) return false;
+      if (act && !(event.actorEmail?.toLowerCase().includes(act) ?? false)) return false;
       if (!q) return true;
       return (
         event.action.toLowerCase().includes(q) ||
         actionLabel(event.action).toLowerCase().includes(q) ||
         (event.actorEmail?.toLowerCase().includes(q) ?? false) ||
         (event.storeName?.toLowerCase().includes(q) ?? false) ||
+        (event.entityType?.toLowerCase().includes(q) ?? false) ||
+        (event.entityId?.toLowerCase().includes(q) ?? false) ||
         event.metadataJson.toLowerCase().includes(q)
       );
     });
-  }, [events, query, domain]);
+  }, [events, query, domain, actor]);
+
+  const hasActiveFilters =
+    domain !== 'all' || actor.trim() !== '' || from !== '' || to !== '' || query.trim() !== '';
 
   return (
     <Card>
-      <CardHeader className="pb-3">
+      <CardHeader className="space-y-3 pb-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <CardTitle className="text-base tabular-nums">
               {filtered.length} event{filtered.length === 1 ? '' : 's'}
             </CardTitle>
             <CardDescription>
-              Immutable record retained for compliance and dispute resolution. Tap any event to inspect details.
+              Immutable compliance feed. Filter by actor, date window, category, or export up to 500 matching events to CSV.
             </CardDescription>
           </div>
-          <div className="relative w-full lg:w-64">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild variant="outline" size="sm" className="h-9 shrink-0">
+              <a href={exportUrl}>
+                <Download className="h-4 w-4" /> Export CSV
+              </a>
+            </Button>
+          </div>
+        </div>
+
+        <form onSubmit={applyServerFilters} className="grid gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto_auto_auto]">
+          <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search user, action, detail…"
+              placeholder="Search action, entity, detail…"
               className="h-9 pl-9 pr-8"
               aria-label="Search audit events"
             />
@@ -137,35 +242,68 @@ export function AuditLogClient({
               </button>
             )}
           </div>
-        </div>
 
-        {events.length > 0 && (
-          <div className="scroll-thin mt-2 flex items-center gap-1 overflow-x-auto rounded-lg border bg-muted/40 p-1">
-            {(
-              [
-                { id: 'all', label: 'All events' },
-                { id: 'auth', label: 'Auth' },
-                { id: 'catalog', label: 'Catalog & stock' },
-                { id: 'sales', label: 'Sales & shop' },
-                { id: 'finance', label: 'Finance & transfers' },
-                { id: 'staff', label: 'Staff & store' },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setDomain(item.id)}
-                className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-md px-3 text-xs font-medium transition-colors ${
-                  domain === item.id
-                    ? 'bg-background text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
+          <Input
+            value={actor}
+            onChange={(e) => setActor(e.target.value)}
+            placeholder="Filter by actor email…"
+            className="h-9"
+            aria-label="Filter by actor email"
+          />
+
+          <Input
+            type="date"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+            aria-label="From date"
+            className="h-9 text-xs"
+          />
+
+          <Input
+            type="date"
+            value={to}
+            onChange={(e) => setTo(e.target.value)}
+            aria-label="To date"
+            className="h-9 text-xs"
+          />
+
+          <div className="flex items-center gap-1.5">
+            <Button type="submit" size="sm" variant="secondary" className="h-9 shrink-0">
+              <Filter className="h-3.5 w-3.5" /> Filter
+            </Button>
+            {hasActiveFilters && (
+              <Button type="button" size="sm" variant="ghost" onClick={resetAllFilters} className="h-9 shrink-0">
+                <RotateCcw className="h-3.5 w-3.5" /> Reset
+              </Button>
+            )}
           </div>
-        )}
+        </form>
+
+        <div className="scroll-thin flex items-center gap-1 overflow-x-auto rounded-lg border bg-muted/40 p-1">
+          {(
+            [
+              { id: 'all', label: 'All events' },
+              { id: 'auth', label: 'Auth' },
+              { id: 'catalog', label: 'Catalog & stock' },
+              { id: 'sales', label: 'Sales & shop' },
+              { id: 'finance', label: 'Finance & transfers' },
+              { id: 'staff', label: 'Staff & store' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => changeDomain(item.id)}
+              className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-md px-3 text-xs font-medium transition-colors ${
+                domain === item.id
+                  ? 'bg-background text-foreground shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
       </CardHeader>
 
       <CardContent className="p-0">
@@ -173,11 +311,11 @@ export function AuditLogClient({
           <div className="p-6">
             <EmptyState
               icon={<ShieldCheck className="h-6 w-6" />}
-              title={events.length === 0 ? 'No activity yet' : 'No matching events'}
+              title={events.length === 0 ? 'No matching activity' : 'No matching events'}
               description={
-                events.length === 0
-                  ? 'Security-relevant actions will appear here as they happen.'
-                  : 'Try another search query or event category.'
+                hasActiveFilters
+                  ? 'Try broadening your date range, actor filter, or search query.'
+                  : 'Security-relevant actions will appear here as they happen.'
               }
             />
           </div>

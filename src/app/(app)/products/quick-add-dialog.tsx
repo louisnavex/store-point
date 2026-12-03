@@ -29,7 +29,7 @@ export function QuickAddProductDialog({
           <Plus className="h-4 w-4" /> New product
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-3xl lg:max-w-4xl">
         <DialogHeader>
           <DialogTitle>New product</DialogTitle>
           <DialogDescription>

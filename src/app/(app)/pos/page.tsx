@@ -4,6 +4,7 @@ import { Permission } from '@/lib/rbac';
 import { productsRepo } from '@/lib/db/repositories/products.repo';
 import { categoriesRepo } from '@/lib/db/repositories/categories.repo';
 import { customersRepo } from '@/lib/db/repositories/customers.repo';
+import { salesRepo } from '@/lib/db/repositories/sales.repo';
 import { storesRepo } from '@/lib/db/repositories/stores.repo';
 import { getCurrencySymbol } from '@/lib/utils';
 import { PageHeader } from '@/components/ui/page-header';
@@ -29,21 +30,42 @@ export default async function PosPage() {
 
   const store = storesRepo.byId(storeId)!;
   const products = productsRepo.list(storeId);
+  const variants = productsRepo.variantsForStore(storeId, true);
   const categories = categoriesRepo.list(storeId);
   const categoryNameById = new Map(categories.map((c) => [c.id, c.name]));
   const customers = customersRepo.list(storeId);
+  const activeShift = salesRepo.activeShift(storeId) ?? null;
+  const shiftCash = activeShift
+    ? salesRepo.expectedCashForShift(storeId, activeShift.openedAt, activeShift.openingFloatCents)
+    : null;
   const sym = getCurrencySymbol(store.brandJson);
 
   return (
     <div>
       <PageHeader
         title="Cash Register"
-        description="Search products, filter by category, build the cart, then complete the sale."
+        description="Search products, scan SKUs, manage held carts, and complete single or split-tender sales."
       />
       <PosClient
         storeId={storeId}
         currency={store.currency}
         currencySymbol={sym}
+        canCreateCustomer={can(roles, Permission.CustomersWrite)}
+        canViewCashup={can(roles, Permission.ReportsCashup)}
+        initialShift={
+          activeShift && shiftCash
+            ? {
+                id: activeShift.id,
+                cashierName: activeShift.cashierName,
+                openingFloatCents: activeShift.openingFloatCents,
+                cashSalesCents: shiftCash.cashSalesCents,
+                cashRefundsCents: shiftCash.cashRefundsCents,
+                expectedCashCents: shiftCash.expectedCashCents,
+                openedAt: activeShift.openedAt,
+                note: activeShift.note,
+              }
+            : null
+        }
         categories={categories.map((c) => ({
           id: c.id,
           name: c.name,
@@ -61,6 +83,14 @@ export default async function PosPage() {
           lowStockThreshold: p.lowStockThreshold,
           active: p.active,
           trackStock: p.trackStock,
+        }))}
+        variants={variants.map((v) => ({
+          id: v.id,
+          productId: v.productId,
+          sku: v.sku,
+          name: v.name,
+          priceDeltaCents: v.priceDeltaCents,
+          stockQty: v.stockQty,
         }))}
         customers={customers.map((c) => ({
           id: c.id,

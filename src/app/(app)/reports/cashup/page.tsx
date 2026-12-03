@@ -28,6 +28,7 @@ export default async function CashUpPage() {
   const today = salesRepo.dailySummary(storeId, new Date());
   const series = salesRepo.dailyTimeSeries(storeId, 14);
   const lowStock = productsRepo.lowStock(storeId, 8);
+  const shifts = salesRepo.listShifts(storeId, 20);
 
   const paymentRows = Object.entries(today.byPaymentMethod).map(([k, v]) => ({ method: k, ...v }));
 
@@ -126,6 +127,88 @@ export default async function CashUpPage() {
                       <TableCell className="text-right tabular-nums">{p.lowStockThreshold}</TableCell>
                     </TableRow>
                   ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-3">
+          <CardHeader>
+            <CardTitle>Shift drawer sessions</CardTitle>
+            <CardDescription>Cash register opens, counts, and over/short variance history.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {shifts.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No shift drawer sessions recorded yet.</p>
+            ) : (
+              <Table className="min-w-[680px]">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Cashier</TableHead>
+                    <TableHead>Opened</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead className="text-right">Opening float</TableHead>
+                    <TableHead className="text-right">Expected</TableHead>
+                    <TableHead className="text-right">Counted</TableHead>
+                    <TableHead className="text-right">Variance</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {shifts.map((s) => {
+                    const liveExpected =
+                      s.status === 'open'
+                        ? salesRepo.expectedCashForShift(storeId, s.openedAt, s.openingFloatCents)
+                            .expectedCashCents
+                        : s.expectedCashCents;
+                    const variance = s.varianceCents;
+                    return (
+                      <TableRow key={s.id}>
+                        <TableCell>
+                          <div className="font-medium">{s.cashierName}</div>
+                          {s.note ? (
+                            <div className="text-xs text-muted-foreground">{s.note}</div>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground tabular-nums">
+                          {new Date(s.openedAt).toLocaleString()}
+                          {s.closedAt ? (
+                            <div>Closed {new Date(s.closedAt).toLocaleString()}</div>
+                          ) : null}
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant={s.status === 'open' ? 'secondary' : 'muted'} className="capitalize">
+                            {s.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {formatMoney(s.openingFloatCents, store.currency, sym)}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {liveExpected !== null ? formatMoney(liveExpected, store.currency, sym) : '—'}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {s.countedCashCents !== null
+                            ? formatMoney(s.countedCashCents, store.currency, sym)
+                            : '—'}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums">
+                          {variance === null ? (
+                            <span className="text-muted-foreground">Open</span>
+                          ) : (
+                            <Badge
+                              variant={
+                                variance === 0 ? 'secondary' : variance > 0 ? 'default' : 'destructive'
+                              }
+                            >
+                              {variance > 0 ? '+' : ''}
+                              {formatMoney(variance, store.currency, sym)}
+                            </Badge>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             )}

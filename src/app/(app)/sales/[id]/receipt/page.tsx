@@ -24,6 +24,7 @@ export default async function ReceiptPage({ params }: PageProps) {
   const sale = salesRepo.byId(storeId, id);
   if (!sale) notFound();
   const items = salesRepo.items(sale.id);
+  const payments = salesRepo.payments(sale.id);
   const cashier = usersRepo.byId(sale.cashierId);
   const customer = sale.customerId ? customersRepo.byId(storeId, sale.customerId) : null;
   const brand = parseBrand(store.brandJson);
@@ -73,6 +74,9 @@ export default async function ReceiptPage({ params }: PageProps) {
               <tr key={it.id}>
                 <td className="py-1 pr-2">
                   {it.productName}
+                  {it.variantLabel ? (
+                    <span className="text-[10px] text-black/75"> ({it.variantLabel})</span>
+                  ) : null}
                   <br />
                   <span className="text-[10px] text-black/60">SKU {it.productSku} · {formatMoney(it.sellCentsSnapshot, store.currency, sym)}</span>
                 </td>
@@ -93,6 +97,16 @@ export default async function ReceiptPage({ params }: PageProps) {
             <span>{formatMoney(sale.totalCents, store.currency, sym)}</span>
           </div>
           <div className="flex justify-between"><span>Payment</span><span className="capitalize">{sale.paymentMethod}</span></div>
+          {payments.length > 1 && (
+            <div className="space-y-0.5 pl-2 text-[11px] text-black/75">
+              {payments.map((pm) => (
+                <div key={pm.id} className="flex justify-between">
+                  <span className="capitalize">- {pm.method}</span>
+                  <span>{formatMoney(pm.amountCents, store.currency, sym)}</span>
+                </div>
+              ))}
+            </div>
+          )}
           <div className="flex justify-between"><span>Status</span><span className="uppercase">{sale.status}</span></div>
         </div>
         <hr className="my-3 border-dashed border-black/30" />

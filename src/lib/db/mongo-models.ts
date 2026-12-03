@@ -315,6 +315,9 @@ const StorefrontContactSchema = new Schema(
     subject: { type: String, default: '' },
     message: { type: String, required: true },
     status: { type: String, default: 'unread', index: true },
+    replyNote: { type: String, default: '' },
+    repliedById: String,
+    repliedAt: String,
     createdAt: ts,
     updatedAt: ts,
     deletedAt: String,
@@ -409,11 +412,60 @@ const SaleItemSchema = new Schema(
     _id: { type: String, required: true },
     saleId: { type: String, required: true, index: true },
     productId: { type: String, required: true },
+    variantId: String,
+    variantLabel: String,
     productName: String,
     productSku: String,
     qty: Number,
     sellCentsSnapshot: Number,
     lineTotalCents: Number,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const SalePaymentSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    saleId: { type: String, required: true, index: true },
+    method: { type: String, required: true },
+    amountCents: { type: Number, required: true },
+    createdAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const PosShiftSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    cashierId: { type: String, required: true },
+    status: { type: String, default: 'open' },
+    openingFloatCents: { type: Number, default: 0 },
+    expectedCashCents: Number,
+    countedCashCents: Number,
+    varianceCents: Number,
+    note: { type: String, default: '' },
+    openedAt: ts,
+    closedAt: String,
+    closedById: String,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
+const ProductVariantSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    storeId: { type: String, required: true, index: true },
+    productId: { type: String, required: true, index: true },
+    sku: { type: String, required: true },
+    name: { type: String, required: true },
+    priceDeltaCents: { type: Number, default: 0 },
+    stockQty: { type: Number, default: 0 },
+    active: { type: Boolean, default: true },
+    createdAt: ts,
+    updatedAt: ts,
+    deletedAt: String,
   },
   { _id: false, versionKey: false, strict: false },
 );
@@ -510,6 +562,8 @@ const StorefrontOrderItemSchema = new Schema(
     storeId: { type: String, required: true, index: true },
     orderId: { type: String, required: true, index: true },
     productId: { type: String, required: true },
+    variantId: String,
+    variantLabel: String,
     productName: { type: String, default: '' },
     productSku: { type: String, default: '' },
     qty: { type: Number, required: true },
@@ -679,6 +733,19 @@ const StockTransferItemSchema = new Schema(
   { _id: false, versionKey: false, strict: false },
 );
 
+const StockTransferResolutionSchema = new Schema(
+  {
+    _id: { type: String, required: true },
+    transferId: { type: String, required: true, unique: true, index: true },
+    action: { type: String, required: true },
+    actorId: { type: String, required: true },
+    note: { type: String, default: '' },
+    itemsJson: { type: String, default: '[]' },
+    createdAt: ts,
+  },
+  { _id: false, versionKey: false, strict: false },
+);
+
 const StoreMessageEmojiSchema = new Schema(
   {
     _id: { type: String, required: true },
@@ -736,6 +803,7 @@ export const M = {
   FinanceReconciliation: mongoose.models.FinanceReconciliation || mongoose.model('FinanceReconciliation', FinanceReconciliationSchema),
   ProductCategory: mongoose.models.ProductCategory || mongoose.model('ProductCategory', ProductCategorySchema),
   Product: mongoose.models.Product || mongoose.model('Product', ProductSchema),
+  ProductVariant: mongoose.models.ProductVariant || mongoose.model('ProductVariant', ProductVariantSchema),
   Storefront: mongoose.models.Storefront || mongoose.model('Storefront', StorefrontSchema),
   StorefrontOrder: mongoose.models.StorefrontOrder || mongoose.model('StorefrontOrder', StorefrontOrderSchema),
   StorefrontOrderItem: mongoose.models.StorefrontOrderItem || mongoose.model('StorefrontOrderItem', StorefrontOrderItemSchema),
@@ -745,6 +813,8 @@ export const M = {
   Customer: mongoose.models.Customer || mongoose.model('Customer', CustomerSchema),
   Sale: mongoose.models.Sale || mongoose.model('Sale', SaleSchema),
   SaleItem: mongoose.models.SaleItem || mongoose.model('SaleItem', SaleItemSchema),
+  SalePayment: mongoose.models.SalePayment || mongoose.model('SalePayment', SalePaymentSchema),
+  PosShift: mongoose.models.PosShift || mongoose.model('PosShift', PosShiftSchema),
   Refund: mongoose.models.Refund || mongoose.model('Refund', RefundSchema),
   RefundItem: mongoose.models.RefundItem || mongoose.model('RefundItem', RefundItemSchema),
   Supplier: mongoose.models.Supplier || mongoose.model('Supplier', SupplierSchema),
@@ -754,4 +824,5 @@ export const M = {
   PurchaseReceiptLine: mongoose.models.PurchaseReceiptLine || mongoose.model('PurchaseReceiptLine', PurchaseReceiptLineSchema),
   StockTransfer: mongoose.models.StockTransfer || mongoose.model('StockTransfer', StockTransferSchema),
   StockTransferItem: mongoose.models.StockTransferItem || mongoose.model('StockTransferItem', StockTransferItemSchema),
+  StockTransferResolution: mongoose.models.StockTransferResolution || mongoose.model('StockTransferResolution', StockTransferResolutionSchema),
 };

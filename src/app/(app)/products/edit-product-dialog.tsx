@@ -9,7 +9,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog';
-import { ProductForm } from './product-form';
+import { ProductForm, type ProductVariantInit } from './product-form';
 import { Pencil } from 'lucide-react';
 
 interface ProductData {
@@ -25,6 +25,7 @@ interface ProductData {
   active: boolean;
   trackStock: boolean;
   images: string[];
+  variants?: ProductVariantInit[];
 }
 
 export function EditProductDialog({
@@ -46,7 +47,7 @@ export function EditProductDialog({
           <Pencil className="h-4 w-4" /> Edit
         </Button>
       </DialogTrigger>
-      <DialogContent className="sm:max-w-2xl">
+      <DialogContent className="sm:max-w-3xl lg:max-w-4xl">
         <DialogHeader>
           <DialogTitle>Edit · {product.name}</DialogTitle>
           <DialogDescription>
@@ -71,6 +72,7 @@ export function EditProductDialog({
             active: product.active,
             trackStock: product.trackStock,
             images: product.images,
+            variants: product.variants ?? [],
           }}
           onClose={() => setOpen(false)}
         />

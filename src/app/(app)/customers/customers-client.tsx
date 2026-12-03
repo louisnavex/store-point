@@ -350,7 +350,7 @@ export function CustomersClient({
 
       {/* Customer Detail & Purchase History Dialog */}
       <Dialog open={Boolean(selected)} onOpenChange={(open) => !open && setSelected(null)}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-2xl">
           {selected && (
             <>
               <DialogHeader>
@@ -400,7 +400,7 @@ export function CustomersClient({
                     No receipts linked to this customer yet.
                   </p>
                 ) : (
-                  <div className="max-h-60 divide-y overflow-y-auto rounded-lg border scroll-thin">
+                  <div className="max-h-72 divide-y overflow-y-auto rounded-lg border scroll-thin">
                     {(recentSales[selected.id] ?? []).map((sale) => (
                       <Link
                         key={sale.id}
@@ -551,7 +551,7 @@ function EditCustomerDialog({
             <FormLabel>Notes</FormLabel>
             <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} />
           </div>
-          <DialogFooter className="pt-2">
+          <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>
               Cancel
             </Button>

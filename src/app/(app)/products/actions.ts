@@ -48,6 +48,28 @@ function parseImagesField(raw: FormDataEntryValue | null): string[] | undefined 
   return checked.data;
 }
 
+const variantInputSchema = z.object({
+  id: z.string().min(1).optional(),
+  sku: z.string().trim().min(1, 'Variant SKU is required.').max(40),
+  name: z.string().trim().min(1, 'Variant name is required.').max(120),
+  priceDeltaCents: z.number().int().min(-100_000_000).max(100_000_000),
+  stockQty: z.number().int().nonnegative(),
+  active: z.boolean().default(true),
+});
+
+function parseVariantsField(raw: FormDataEntryValue | null) {
+  if (raw === null) return undefined;
+  const str = String(raw).trim();
+  if (!str) return [];
+  const parsedJson = JSON.parse(str) as unknown;
+  const checked = z
+    .array(variantInputSchema)
+    .max(50, 'Up to 50 variants per product.')
+    .safeParse(parsedJson);
+  if (!checked.success) throw new Error(checked.error.issues[0].message);
+  return checked.data;
+}
+
 function resolveCategoryId(storeId: string, raw: string | null): string | null {
   if (!raw) return null;
   const category = categoriesRepo.byId(storeId, raw);
@@ -201,6 +223,7 @@ export async function createProduct(storeId: string, fd: FormData) {
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   try {
     const images = parseImagesField(fd.get('imagesJson'));
+    const variants = parseVariantsField(fd.get('variantsJson'));
     const p = productsRepo.create(storeId, {
       sku: parsed.data.sku,
       name: parsed.data.name,
@@ -214,6 +237,9 @@ export async function createProduct(storeId: string, fd: FormData) {
       trackStock: parsed.data.trackStock,
       images,
     });
+    if (variants && variants.length > 0) {
+      productsRepo.saveVariantsForProduct(storeId, p.id, variants);
+    }
     auditRepo.record({
       storeId,
       actorId: session.userId,
@@ -227,9 +253,11 @@ export async function createProduct(storeId: string, fd: FormData) {
         categoryId: p.categoryId,
         costCents: p.costCents,
         sellCents: p.sellCents,
+        variantCount: variants?.length ?? 0,
       },
     });
     revalidatePath('/products');
+    revalidatePath('/pos');
     revalidatePath('/storefront');
     return { ok: true, id: p.id };
   } catch (e) {
@@ -263,6 +291,7 @@ export async function updateProduct(storeId: string, fd: FormData) {
   try {
     const before = productsRepo.byId(storeId, parsed.data.id);
     const images = parseImagesField(fd.get('imagesJson'));
+    const variants = parseVariantsField(fd.get('variantsJson'));
     const nextCostCents = can(roles, Permission.ProductsReadCost) ? parsed.data.costCents : before?.costCents;
     const p = productsRepo.update(storeId, parsed.data.id, {
       sku: parsed.data.sku,
@@ -277,6 +306,9 @@ export async function updateProduct(storeId: string, fd: FormData) {
       trackStock: parsed.data.trackStock,
       images,
     });
+    if (variants !== undefined) {
+      productsRepo.saveVariantsForProduct(storeId, parsed.data.id, variants);
+    }
     auditRepo.record({
       storeId,
       actorId: session.userId,
@@ -297,6 +329,7 @@ export async function updateProduct(storeId: string, fd: FormData) {
       },
     });
     revalidatePath('/products');
+    revalidatePath('/pos');
     revalidatePath('/storefront');
     revalidatePath('/', 'layout');
     revalidatePath(`/products/${parsed.data.id}/edit`);
@@ -377,6 +410,91 @@ export async function adjustStock(storeId: string, id: string, delta: number, re
     revalidatePath('/products');
     revalidatePath('/dashboard');
     return { ok: true };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+const bulkImportRowSchema = z.object({
+  sku: z.string().trim().min(1).max(40),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).optional(),
+  categoryName: z.string().trim().max(60).optional(),
+  costCents: z.number().int().nonnegative().optional(),
+  sellCents: z.number().int().nonnegative(),
+  stockQty: z.number().int().nonnegative().optional(),
+  lowStockThreshold: z.number().int().nonnegative().optional(),
+  active: z.boolean().optional(),
+  trackStock: z.boolean().optional(),
+});
+
+export type BulkImportRowPayload = z.infer<typeof bulkImportRowSchema>;
+
+export async function bulkImportProducts(storeId: string, rawRows: BulkImportRowPayload[]) {
+  const session = await requireUser();
+  if (!session.userId || session.activeStoreId !== storeId) return { error: 'Unauthorized' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.ProductsWrite)) return { error: 'Not allowed' };
+
+  const parsed = z.array(bulkImportRowSchema).min(1).max(1000).safeParse(rawRows);
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  try {
+    const res = productsRepo.bulkUpsertCatalog(
+      storeId,
+      session.userId,
+      session.email ?? null,
+      parsed.data,
+      can(roles, Permission.ProductsReadCost),
+    );
+    revalidatePath('/products');
+    revalidatePath('/pos');
+    revalidatePath('/storefront');
+    revalidatePath('/dashboard');
+    return { ok: true, ...res };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function submitStocktake(
+  storeId: string,
+  rawLines: Array<{ productId: string; countedQty: number }>,
+  reason: string,
+) {
+  const session = await requireUser();
+  if (!session.userId || session.activeStoreId !== storeId) return { error: 'Unauthorized' };
+  const roles = await activeRolesFor(session, storeId);
+  if (!can(roles, Permission.StockAdjust)) return { error: 'Not allowed' };
+
+  const parsed = z
+    .object({
+      reason: z.string().trim().min(2, 'Enter a reason for the stocktake.').max(240),
+      lines: z
+        .array(
+          z.object({
+            productId: z.string().min(1),
+            countedQty: z.number().int().nonnegative(),
+          }),
+        )
+        .min(1, 'Adjust at least one item.'),
+    })
+    .safeParse({ lines: rawLines, reason });
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  try {
+    const res = productsRepo.batchStocktake(
+      storeId,
+      session.userId,
+      session.email ?? null,
+      parsed.data.lines,
+      parsed.data.reason,
+    );
+    revalidatePath('/products');
+    revalidatePath('/pos');
+    revalidatePath('/dashboard');
+    revalidatePath('/reports/cashup');
+    return { ok: true, adjustedCount: res.adjustedCount, totalDelta: res.totalDelta };
   } catch (e) {
     return { error: (e as Error).message };
   }

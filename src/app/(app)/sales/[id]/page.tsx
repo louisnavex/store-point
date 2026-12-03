@@ -34,6 +34,7 @@ export default async function SaleDetailPage({ params }: PageProps) {
   const isPurged = !!sale.purgedAt;
   const purgedBy = isPurged && sale.purgedBy ? usersRepo.byId(sale.purgedBy) : null;
   const items = salesRepo.items(sale.id);
+  const payments = salesRepo.payments(sale.id);
   const refunds = salesRepo.refundsForSale(sale.id);
   const cashier = usersRepo.byId(sale.cashierId);
   const customer = sale.customerId ? customersRepo.byId(storeId, sale.customerId) : null;
@@ -106,7 +107,14 @@ export default async function SaleDetailPage({ params }: PageProps) {
                   return (
                     <TableRow key={it.id}>
                       <TableCell>
-                        <div className="font-medium">{it.productName}</div>
+                        <div className="font-medium">
+                          {it.productName}
+                          {it.variantLabel ? (
+                            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                              · {it.variantLabel}
+                            </span>
+                          ) : null}
+                        </div>
                         <div className="text-xs text-muted-foreground">SKU {it.productSku}</div>
                       </TableCell>
                       <TableCell className="text-right">{formatMoney(it.sellCentsSnapshot, store.currency, sym)}</TableCell>
@@ -152,6 +160,21 @@ export default async function SaleDetailPage({ params }: PageProps) {
                 <div>Customer: <span className="font-medium text-foreground">{customer?.name ?? 'Walk-in'}</span></div>
                 <div>Status: <Badge variant={sale.status === 'completed' ? 'secondary' : sale.status === 'refunded' ? 'destructive' : 'warning'}>{sale.status.replace('_', ' ')}</Badge></div>
               </div>
+              {payments.length > 0 && (
+                <div className="mt-3 border-t pt-2.5">
+                  <div className="mb-1 text-xs font-medium text-muted-foreground">Payment tender</div>
+                  <div className="space-y-1 text-xs">
+                    {payments.map((pm) => (
+                      <div key={pm.id} className="flex items-center justify-between">
+                        <span className="capitalize text-muted-foreground">{pm.method}</span>
+                        <span className="font-medium tabular-nums">
+                          {formatMoney(pm.amountCents, store.currency, sym)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </CardContent>
           </Card>
 
